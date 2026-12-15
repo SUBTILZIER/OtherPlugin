@@ -105,6 +105,7 @@ internal sealed partial class FinalCodePreviewGenerator
             NodeKind.BooleanAnd => string.Join(" AND ", GetVariadicPinNames(node).Select(pin => ResolveValueExpression(plan, node, pin, GetVariadicBoolFallback(node, pin), state, pureStack))),
             NodeKind.BooleanOr => string.Join(" OR ", GetVariadicPinNames(node).Select(pin => ResolveValueExpression(plan, node, pin, GetVariadicBoolFallback(node, pin), state, pureStack))),
             NodeKind.BooleanNot => $"NOT {ResolveValueExpression(plan, node, "value", node.Flag ? "true" : "false", state, pureStack)}",
+            NodeKind.GetVariable when node.Variable is { } variable => $"{variable.Scope}.{variable.Name}",
             NodeKind.StringConcat => string.Join(" + ", GetVariadicPinNames(node).Select(pin => ResolveStringInputExpression(plan, node, pin, GetVariadicFallback(node, pin), state, pureStack))),
             _ => node.Title,
         };

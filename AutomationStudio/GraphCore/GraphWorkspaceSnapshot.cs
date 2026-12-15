@@ -48,6 +48,7 @@ internal sealed record GraphParameterSnapshot(
 internal sealed class GraphNodeSnapshot
 {
     private readonly NodeFileModel _model;
+    public bool Disabled => _model.Disabled;
 
     public GraphNodeSnapshot(NodeFileModel model)
     {

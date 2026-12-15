@@ -22,6 +22,6 @@ public sealed class PrintLogNodeExecutor : INodeExecutor
         }
 
         Logger.Info($"打印log：{message}");
-        return NodeExecutionResult.Ok($"已打印log：{message}");
+        return NodeExecutionResult.Ok($"已输出：{message}");
     }
 }

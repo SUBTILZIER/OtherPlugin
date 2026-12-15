@@ -2,6 +2,7 @@ using System.Drawing;
 using System.IO;
 using System.Text.Json;
 using AutomationStudioWpf.Graph;
+using AutomationStudioWpf.Services;
 using AutomationStudioWpf.Logging;
 using AutomationStudioWpf.Runtime;
 
@@ -11,9 +12,15 @@ public sealed class FindImageNodeExecutor : INodeExecutor
 {
     public NodeKind NodeKind => NodeKind.FindImage;
 
-    public NodeExecutionResult Execute(NodeExecutionRequest request)
+    public NodeExecutionResult Execute(NodeExecutionRequest request) => Execute(request, null);
+
+    internal NodeExecutionResult Execute(NodeExecutionRequest request, Action<ImageRecognitionReport>? report)
     {
         GraphRuntimeNode node = request.Node;
+        // A miss in a later loop iteration must not reuse the last hit.
+        request.Context.Remove(node.Id, "center");
+        request.Context.Remove(node.Id, "score");
+        request.Context.Remove(node.Id, "matches");
         string rawImagePath;
         if (request.Context.TryResolveStringInput(request.Plan, node, "image_path", out string resolvedImagePath, out bool hasImageConnection))
         {
@@ -37,7 +44,7 @@ public sealed class FindImageNodeExecutor : INodeExecutor
             return NodeExecutionResult.Warn($"找图未执行：{node.Title} 未设置查找目标");
         }
 
-        string imagePath = ResolvePath(rawImagePath, request.BaseDirectory);
+        string imagePath = ImageAssetStore.Resolve(rawImagePath, request.BaseDirectory);
         request.Context.Set(node.Id, "image_path", imagePath);
         if (!File.Exists(imagePath))
         {
@@ -63,7 +70,7 @@ public sealed class FindImageNodeExecutor : INodeExecutor
         }
 
         string sourcePath = node.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage
-            ? ResolvePath(rawSourcePath, request.BaseDirectory)
+            ? ImageAssetStore.Resolve(rawSourcePath, request.BaseDirectory)
             : string.Empty;
         if (node.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage &&
             (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)))
@@ -86,7 +93,7 @@ public sealed class FindImageNodeExecutor : INodeExecutor
             ? $"区域：({node.FindImageRegionX:0},{node.FindImageRegionY:0},{node.FindImageRegionWidth:0},{node.FindImageRegionHeight:0})"
             : "区域：全屏";
         string sourceLabel = node.ImageSearchSourceMode == ImageSearchSourceMode.RealtimeScreenshot ? "实时截屏" : sourcePath;
-        Logger.Info($"找图开始：源={sourceLabel}，目标={imagePath}，相似度阈值：{threshold}%，{regionLabel}");
+        if (report is null) Logger.Info($"找图开始：源={sourceLabel}，目标={imagePath}，相似度阈值：{threshold}%，{regionLabel}");
         var result = request.Adapters.Python.RunJsonScript(
             scriptPath,
             new
@@ -100,6 +107,9 @@ public sealed class FindImageNodeExecutor : INodeExecutor
                 region_y = node.FindImageRegionY,
                 region_width = node.FindImageRegionWidth,
                 region_height = node.FindImageRegionHeight,
+                algorithm = node.FindImageAlgorithm.ToString().ToLowerInvariant(),
+                multi_scale = node.FindImageMultiScale,
+                max_matches = node.FindImageMaxMatches,
             },
             TimeSpan.FromSeconds(30),
             request.CancellationToken);
@@ -117,37 +127,23 @@ public sealed class FindImageNodeExecutor : INodeExecutor
 
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(result.Stdout);
-            JsonElement root = doc.RootElement;
-            bool found = root.TryGetProperty("found", out JsonElement foundProp) && foundProp.GetBoolean();
-            request.Context.Set(node.Id, "result", found);
-
-            if (found)
-            {
-                int cx = root.GetProperty("centerX").GetInt32();
-                int cy = root.GetProperty("centerY").GetInt32();
-                request.Context.Set(node.Id, "center", new Point(cx, cy));
-                Logger.Info($"找图成功：({cx},{cy})");
-                return NodeExecutionResult.Ok($"找图成功：{node.Title} -> ({cx},{cy})");
-            }
-
-            Logger.Info($"找图未命中：{Path.GetFileName(imagePath)}。继续执行。");
-            return NodeExecutionResult.Ok($"未找到图像：{Path.GetFileName(imagePath)}，继续执行");
+            var data = ImageRecognitionReport.Parse(result.Stdout);
+            report?.Invoke(data);
+            request.Context.Set(node.Id, "result", data.Found);
+            request.Context.Set(node.Id, "score", data.Score * 100);
+            request.Context.Set(node.Id, "matches", data.Hits.Select(h => new Point(h.CenterX, h.CenterY)).ToArray());
+            if (data.TooLarge) return NodeExecutionResult.Warn(data.Summary);
+            if (data.Found)
+                request.Context.Set(node.Id, "center", new Point(data.Hits[0].CenterX, data.Hits[0].CenterY));
+            if (report is null) Logger.Info($"找图：{data.Summary}");
+            return NodeExecutionResult.Ok(data.Summary);
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
             request.Context.Set(node.Id, "result", false);
             Logger.Error($"找图失败：Python 输出 JSON 无效：{ex.Message}");
             return NodeExecutionResult.Fatal($"执行失败：找图输出 JSON 无效：{ex.Message}");
         }
-    }
-
-    private static string ResolvePath(string? path, string baseDirectory)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return string.Empty;
-
-        return Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(baseDirectory, path));
     }
 
     private static string ExtractPythonError(string stdout)

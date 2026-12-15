@@ -29,16 +29,16 @@ public sealed partial class InspectorController
             commonNode.Text3 = ReadCommonTextValue(commonNode.NodeKind, 3, _commonText3Box);
 
         if (_commonNumberBox.Visibility == Visibility.Visible && _commonNumberBox.IsEnabled &&
-            double.TryParse(_commonNumberBox.Text.Trim(), out double number))
+            TryFinite(_commonNumberBox.Text.Trim(), out double number))
             commonNode.Number = number;
         if (_commonNumber2Box.Visibility == Visibility.Visible && _commonNumber2Box.IsEnabled &&
-            double.TryParse(_commonNumber2Box.Text.Trim(), out double number2))
+            TryFinite(_commonNumber2Box.Text.Trim(), out double number2))
             commonNode.Number2 = number2;
         if (_commonNumber3Box.Visibility == Visibility.Visible && _commonNumber3Box.IsEnabled &&
-            double.TryParse(_commonNumber3Box.Text.Trim(), out double number3))
+            TryFinite(_commonNumber3Box.Text.Trim(), out double number3))
             commonNode.Number3 = number3;
         if (_commonNumber4Box.Visibility == Visibility.Visible && _commonNumber4Box.IsEnabled &&
-            double.TryParse(_commonNumber4Box.Text.Trim(), out double number4))
+            TryFinite(_commonNumber4Box.Text.Trim(), out double number4))
             commonNode.Number4 = number4;
 
         if (_commonFlagCheckBox.Visibility == Visibility.Visible && _commonFlagCheckBox.IsEnabled)
@@ -263,10 +263,7 @@ public sealed partial class InspectorController
             return;
         }
 
-        commonNode.SetVariadicInputDefault(pinName, textBox.Text);
-        commonNode.RefreshDescription();
-        _markDirty();
-        _setStatus($"节点已自动保存：{commonNode.Title}");
+        EditValue(() => commonNode.SetVariadicInputDefault(pinName, textBox.Text));
     }
 
     private void VariadicDefaultComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -280,10 +277,7 @@ public sealed partial class InspectorController
             return;
         }
 
-        commonNode.SetVariadicInputDefault(pinName, value);
-        commonNode.RefreshDescription();
-        _markDirty();
-        _setStatus($"节点已自动保存：{commonNode.Title}");
+        EditValue(() => commonNode.SetVariadicInputDefault(pinName, value));
     }
 
     private void ApplyVariadicDefaultRows(CommonNodeViewModel node)
@@ -408,10 +402,13 @@ public sealed partial class InspectorController
 
         if (_editorService.Nodes.FirstOrDefault(node => node.IsSelected) is CommonNodeViewModel commonNode)
         {
-            ClearConnectionsForHiddenCommonEnumPins(commonNode);
-            UpdateCommonEnumDependentVisibility(commonNode);
-            ApplyChanges();
-            LockCommonInputs(commonNode);
+            EditStructure("切换节点模式", () =>
+            {
+                ClearConnectionsForHiddenCommonEnumPins(commonNode);
+                UpdateCommonEnumDependentVisibility(commonNode);
+                ApplyChanges();
+                LockCommonInputs(commonNode);
+            });
         }
     }
 

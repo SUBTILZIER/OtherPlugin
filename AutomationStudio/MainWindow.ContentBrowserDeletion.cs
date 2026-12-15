@@ -83,7 +83,11 @@ public partial class MainWindow
         foreach (var item in deletingItems)
             ContentBrowserItems.Remove(item);
 
+        _appSettings.RecentAssetIds.RemoveAll(id => plan.DeleteIds.Contains(id));
+        RefreshRecentItems();
         CloseEditorSessionsForAssetIds(plan.DeleteIds.ToHashSet(StringComparer.Ordinal));
+        if (EmptyEditorPanel.Child is ScriptPropertiesSummaryControl preview && plan.DeleteIds.Contains(preview.Asset.Id))
+            RestoreEmptyEditorDefaultPanelIfIdle();
         _contentBrowserContextTargetAsset = null;
         _contentBrowserContextTargetsAsset = false;
         _contentFolderSelectionActive = false;
@@ -91,7 +95,7 @@ public partial class MainWindow
         ContentBrowserListBox.SelectedItems.Clear();
         ContentFolderListBox.SelectedItem = null;
         RefreshContentBrowserViews();
-        PersistAssetLibrary();
+        CheckpointWorkspace();
         SetStatus($"已删除 {deletingItems.Count} 个资产。");
         return true;
     }

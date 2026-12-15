@@ -96,7 +96,6 @@ public partial class MainWindow
         ContentBrowserBodyGrid.AddHandler(WpfUIElement.PreviewMouseLeftButtonUpEvent, new WpfMouseButtonEventHandler(ContentBrowserEnhanced_PreviewMouseLeftButtonUp), true);
         ContentBrowserBodyGrid.AddHandler(WpfDragDrop.PreviewDragOverEvent, new WpfDragEventHandler(ContentBrowserEnhanced_PreviewDragOver), true);
         ContentBrowserBodyGrid.AddHandler(WpfDragDrop.PreviewDropEvent, new WpfDragEventHandler(ContentBrowserEnhanced_PreviewDrop), true);
-        ContentBrowserListBox.AddHandler(WpfKeyboard.PreviewKeyDownEvent, new WpfKeyEventHandler(ContentBrowserEnhanced_PreviewKeyDown), true);
         ContentBrowserListBox.GiveFeedback += ContentBrowserEnhanced_GiveFeedback;
     }
 
@@ -115,7 +114,6 @@ public partial class MainWindow
         ContentBrowserBodyGrid.RemoveHandler(WpfUIElement.PreviewMouseLeftButtonUpEvent, new WpfMouseButtonEventHandler(ContentBrowserEnhanced_PreviewMouseLeftButtonUp));
         ContentBrowserBodyGrid.RemoveHandler(WpfDragDrop.PreviewDragOverEvent, new WpfDragEventHandler(ContentBrowserEnhanced_PreviewDragOver));
         ContentBrowserBodyGrid.RemoveHandler(WpfDragDrop.PreviewDropEvent, new WpfDragEventHandler(ContentBrowserEnhanced_PreviewDrop));
-        ContentBrowserListBox.RemoveHandler(WpfKeyboard.PreviewKeyDownEvent, new WpfKeyEventHandler(ContentBrowserEnhanced_PreviewKeyDown));
         ContentBrowserListBox.GiveFeedback -= ContentBrowserEnhanced_GiveFeedback;
         StopContentDragPreview();
         EndContentBoxSelection();
@@ -238,40 +236,6 @@ public partial class MainWindow
         }
 
         _contentDragCandidate = null;
-    }
-
-    private void ContentBrowserEnhanced_PreviewKeyDown(object sender, WpfKeyEventArgs e)
-    {
-        if (WpfKeyboard.FocusedElement is WpfTextBox)
-            return;
-
-        bool ctrl = (WpfKeyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
-        if (ctrl && e.Key == WpfKey.C)
-        {
-            CopySelectedContentAssets();
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == WpfKey.V)
-        {
-            PasteContentAssetsToCurrentFolder();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == WpfKey.Delete)
-        {
-            DeleteSelectedContentAssets();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == WpfKey.F2)
-        {
-            StartRenameSelectedContentAssetEnhanced();
-            e.Handled = true;
-        }
     }
 
     private void ContentBrowserContextMenu_EnhancedOpened(object sender, WpfRoutedEventArgs e)
@@ -617,7 +581,7 @@ public partial class MainWindow
         RefreshContentBrowserTreeKeepingExpansion();
         RefreshContentVisibleItemsForCurrentFolder();
         SelectVisibleContentAssets(affectedAssets);
-        PersistAssetLibrary();
+        CheckpointWorkspace();
         SetStatus(copy ? $"已复制 {affectedAssets.Count} 个资产。" : $"已移动 {affectedAssets.Count} 个资产。");
     }
 
@@ -738,7 +702,7 @@ public partial class MainWindow
 
         RefreshContentBrowserViews();
         SelectVisibleContentAssets(pastedAssets);
-        PersistAssetLibrary();
+        CheckpointWorkspace();
         SetStatus($"已粘贴 {pastedAssets.Count} 个资产。");
     }
 

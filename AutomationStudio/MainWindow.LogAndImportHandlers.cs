@@ -26,11 +26,11 @@ public partial class MainWindow
 
     private void Window_DragEnter(object sender, DragEventArgs e)
     {
-        _graphImportDropController.HandleDragEnter(e);
+        if (!IsExecuting) _graphImportDropController.HandleDragEnter(e);
     }
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
-        _graphImportDropController.HandleDrop(e);
+        if (!IsExecuting) _graphImportDropController.HandleDrop(e);
     }
 }

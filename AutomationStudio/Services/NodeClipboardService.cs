@@ -78,6 +78,7 @@ public sealed class NodeClipboardService
         foreach (var source in _clipboardNodes)
             nodeIdMap[source.Id] = createNodeId();
 
+        var annotationIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var customEventIdMap = _clipboardNodes
             .Where(node => node.NodeTypeKey == "custom_event")
             .GroupBy(node => string.IsNullOrWhiteSpace(node.CustomEventId) ? node.Id : node.CustomEventId!)
@@ -95,6 +96,14 @@ public sealed class NodeClipboardService
             // 创建新的文件模型副本，使用新的ID
             var newModel = JsonSerializer.Deserialize<NodeFileModel>(JsonSerializer.Serialize(source))!;
             newModel.Id = newId;
+            if (newModel.Annotation is { Id.Length: > 0 } annotation)
+            {
+                if (!annotationIds.TryGetValue(annotation.Id, out var id))
+                    annotationIds[annotation.Id] = id = Guid.NewGuid().ToString("N");
+                newModel.Annotation = annotation with { Id = id };
+            }
+            if (newModel.TargetNodeId is { } oldTarget && nodeIdMap.TryGetValue(oldTarget, out var newTarget))
+                newModel.TargetNodeId = newTarget;
             if (newModel.NodeTypeKey == "custom_event")
                 newModel.CustomEventId = newId;
             else if (newModel.NodeTypeKey == "custom_event_call" &&

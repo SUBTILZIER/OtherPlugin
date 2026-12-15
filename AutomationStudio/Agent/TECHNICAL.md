@@ -8,6 +8,12 @@
 
 ## 大纲 / 索引
 
+- 1.2.0 图像工作流、正式保存与草稿、变量、分图历史、手动调试、项目包和运行器：见文末。取代旧的「切图清空所有历史」「编译即写正式资产库」等对应条目。
+
+- 1.1.1 冻结拾取：以文末规则替代 1.1.0 及更早的实时 GetPixel / 鼠标钩子方案。
+
+- 2026-12-15 工作台：先看文末 1.1.0，覆盖旧布局、命令、手动试跑与编译后重载规则。
+
 - 文档迁移记录：唯一技术文档位置、旧文档删除规则、后续维护入口。
 - 架构设计：模块边界、Interaction / Services / Runtime 职责。
 - 运行态 / 日志 / 找图：`ExecutionController`、`RuntimeContext`、结构化日志、Python 找图桥接。
@@ -1546,3 +1552,45 @@ This section is the source of truth for packaging and process-lifecycle work. Re
 - 普通矩形节点选中态只允许修改最外层节点边框；不得通过内部 Halo、整节点透明度或正文覆盖层伪造选中态。重定向点的点状选中环是无节点外框场景的例外。
 - 函数库参数行与函数调用输入必须共享三列网格、固定类型/默认值列宽和字段框规范。调用输入的名称、类型虽为只读，仍必须使用动态主题资源绘制字段边界；禁止用裸 `TextBlock` 作为无边界字段。默认值编辑器继续复用现有控件和提交事件，不能为视觉重排重建输入焦点链。
 - 本次问题根因：删除逻辑在普通菜单、多选和主题菜单中重复实现；收藏状态同时存在设置、资产 ViewModel 和搜索 token；调用输入名称/类型使用裸文本；节点内部 Halo 叠加到正文。后续修改优先收敛到共享规划器、单一状态源和可复用 Inspector 字段构造器，先加 CoreTests 再改 WPF 入口。
+
+## 2026-12-15：1.1.0 画布工作台
+
+以下规则取代早期条目中矛盾的部分。
+
+- 主窗口保留 WindowChrome、原生 GridSplitter 和每 session 一个 EditorSurfaceControl。页签整合到标题栏。MainWindow.Workbench.cs 管理底部抽屉、最近资产和专注模式。尺寸用 DIP；单图窄窗口默认隐藏左栏，多个图表或函数库在空间足够时展开。显式切换优先。收起面板时不把 0 存成偏好尺寸；原有用户布局可从文件菜单重置。
+- MainWindow.WorkbenchCommands.cs 是窗口键盘入口。EditorCommandRouter 在 AppSettings.Normalize() 后编译快捷键映射，按焦点区分资产和画布。空字符串表示用户解绑；数字必须先归一为 D0…D9，不能直接用 Enum.TryParse 解析数字。保留文本编辑、调色板和脚本热键捕获的输入边界。不得再按可见按钮文字移除或重挂处理器。
+- 取消 ThemedDialogOverrides 和 ContentBrowserShortcutFix 的二次接线。资产拖放的移动/复制/取消由 ContentBrowserEnhanced_PreviewDrop 消费选择结果。文件导入与 JSON 拖放共用 ImportGraphFromPath；跨类型导入前提交原控制器，成功后记住目标。图重命名 LostFocus 为被动事件，隐藏的旧 session 不得被重新激活。
+- 按下不等于拖动。达到系统拖动距离才吸附，按主节点的偏移移动整个选择，Alt 精调。网格步长 20。布局历史按节点 ID 记录前后坐标，普通属性只记录单节点快照并按当前输入框合并；可能影响连接的结构编辑仍记录整图。历史保留容量上限，恢复时要保留图类型、辅助事件角色和选中 ID。布局撤销不能触发逻辑编译脏。编译仅在实际结构变化时刷新受影响 session，并将修复记录为可撤销动作；不得无条件 Clear()。
+- GraphArrangeService 只生成位置方案，不接触 JSON 与连接。节点面板按 NodeRegistry 元数据搜索；拖线优先精确类型，执行与数据通道不能混用。插入执行节点只拆分选中视觉路径中距离最近的逻辑段。ConnectionPaths 保持视觉专用。节点引脚使用 Loaded 校准，避免每个 Pin 订阅整个 WPF 树的 LayoutUpdated。节点缩放细节、运行标记、引脚兼容反馈均不入文件。
+- 试跑由 ExecutionController.RunAsync 负责单次运行；下拉菜单的按配置运行与热键共用 ScriptRunManager 的循环、重入保护和停止语义。运行时只读，保留平移、缩放和查看。Esc 只取消手动调试；顶部停止结束全部。ExecutionJournal 是可选、线程安全、有界的内存记录；步骤由同一次执行的分支共享 runId，以 graphId + nodeId 定位。UI 定时批量获取，不从执行线程改变 WPF 对象。诊断携带结构化 ID，不解析报错文字来猜目标。
+- 找图单测复用 FindImageNodeExecutor，只构造一个节点的计划，不跟随下游。禁止为预览被动读取网络图片或自动截屏。实时截屏必须来自用户按钮。外部图片预览限本地路径、格式和大小；切换节点和卸载取消异步请求。已连接输入的占位字不能覆盖原默认值。
+- 设置窗口实时预览只影响主题资源；确认后才调用持久化回调。程序启动时使用原资产库路径，新版仅扩展设置字段。发布依赖的中文语言文件与许可证保持 LF，由 .gitattributes 固定；不能改清单中的 SHA 来适应换行转换。
+- 新增 WorkbenchCommandTests、WorkbenchFlowTests、WorkbenchInputTests、WorkbenchLayoutTests。WPF 验收请使用独立 release-test-root，覆盖首次脚本、查找/快捷编辑、撤销、诊断定位、真实分支及中止、函数跨图修复、缩放、独立窗口和小尺寸。构建与运行隔离的 Release 自检仍不等于安装升级和干净 VM 发布门禁。
+
+## 1.1.1：冻结拾取
+
+- 仅在用户启动拾取时，对每块显示器按物理像素截取一次。所有屏幕先完成截图，再显示每屏一个不透明、可命中、无边框的 WPF 窗口；不再让鼠标移动穿透到底层，也不通过禁用原按钮改变外观。
+- ScreenPixelSampler 将原始 BGR32 复制进冻结的 BitmapSource，立刻释放 GDI 资源。显示、移动预览、确认和复制共用同一帧，不从当前桌面或浮窗二次读色。坐标保持物理屏幕坐标，允许负原点；提示和选择面板在所在屏幕转换为 DIP。拾取画面不落盘。
+- 复制选择面板在同一屏幕内呈现，取消或面板 Esc 继续原帧；右键、拾取态 Esc、应用失活、关闭或显示布局变化终止拾取。释放脚本触发暂停令牌，关闭所有冻结窗口。捕获失败不回退到实时取色。拾取器已不再安装 WH_MOUSE_LL，脚本热键系统仍独立。
+
+## 1.2.0：图像工作流、编辑历史与交付边界
+
+### 屏幕与识别
+
+- 拾取沿用 1.1.1 每屏 BGR32 只读帧。MousePickController 是会话与触发暂停令牌的唯一持有者，MousePickOverlayWindow 仅显示、路由输入。移动、放大镜、颜色、矩形均从同一帧读取。空格临时显露桌面时用额外输入盾保持底层静止，松开先同步桌面再整批换帧。拖动矩形包含终点；跨屏按物理像素拼接，拒绝间隙。完整帧不写磁盘，仅确认后的模板裁片按 SHA-256 保存为 asset:// 标识。
+- NodePickBinding 从节点与引脚判断是否可回填，返回时再次校验活动会话、选中节点、前置连接和执行状态。InspectorController.ApplyExternal 把四个范围字段写成一次历史。测试仅创建一个节点的计划，隐藏本节点模板，结果未触发设备输入。ImageActionBuilder 只为未接线的实时找图添加 If.True → 单次点击；中心和结果为数据线，直接检查 Connections，不能仅依赖 UI 的 HasConnection。
+- Python/find_image.py 保留一次性文件协议。桌面模式只做一次虚拟桌面原点转换；手动源图原点固定为 (0,0)。先裁选区，再按有效尺寸尝试尺度。整块像素验证的快捷路径只接受逐像素相同的单目标；未命中必须回退完整搜索。低纹理/透明蒙版走 RGB 平方差，近满分复核；模板过大返回 template_larger_than_region，不视为等待消失成功。多个命中去重后最多 20 项。
+- 仅可信内置找图路径使用 VisionWorker。每个 PythonEnvironmentService 串行复用一个受 Job 管理的子进程，JSON 行校验请求 ID；超时预算含排队、启动和读写。取消等待者不杀别人的请求；取消运行中的请求结束对应 worker。同步调用者可能占满 ThreadPool，协议交换与 stderr 排空必须使用 worker 生命周期内独立的两个长驻线程，不能让管道任务和等待者互相抢线程。空闲约 60 秒回收；只缓存模板，32 项 / 64 MiB 双上限。其他 Python 仍走原单次路径。不要把命中时的快捷路径数据等同于模糊匹配、真实截屏或多尺度性能。
+
+### 持久化与项目
+
+- SaveAllAssets 是正式保存入口。其他编辑流程调用 CheckpointWorkspace / TryCheckpointWorkspace，仅写 graph-library.draft.json。后台写入前在 UI 线程分离 DTO，窗口退出放弃、手动保存或新的写入通过版本号和互斥锁淘汰排队草稿。恢复前对照正式库基线哈希，提示冲突；恢复后先禁用热键，保留未保存状态。历史为前一正式库备份，最多 12 份。图库不按当前画布引用自动删除，以保护撤销、关闭的标签及保存历史。
+- ProjectArchive 只封装当前脚本、递归引用的库函数与固定图片。项目清单上限 16 MiB、单图 32 MiB、图片合计 128 MiB，最多 256 项。校验入口名、签名、内容哈希和引用集合，不解压任意路径。导入走 AssetCloneService 重映射函数 ID，默认停用。运行器 --runner 与编辑器使用同一单实例入口；只载入正式库中的已启用脚本并按用户指令单次运行，不建立编辑会话、热键或托盘。
+
+### 图表与运行时
+
+- GraphCommandService 对当前图及最多 16 份非活动历史做预算管理，切换时用图类型、ID、入口角色与内容指纹隔离；被后台编译修复的非活动图不沿用旧历史。注释框为成员元数据，GraphAnnotationLayer 不响应鼠标、不生成执行节点，复制会重映射组 ID。单独节点插线与接续删除都要保持真实执行链，不允许默猜分支或丢失外部数据输出。
+- FunctionExtraction 先在独立图构造边界与参数，再把主图替换和新增函数记录为一个撤销项。只折叠一条连续执行链；跳转、局部变量、复杂控制流和不支持的跨界类型保留原图。撤销时保护已经编辑、公开或被其他图引用的函数。
+- 变量新键为 variable_read / variable_write，保留旧 set_variable 的废弃语义。RuntimeVariables 由 RuntimeContext 持有；每次运行重新初始化，函数和自定义事件 Child 只继承脚本作用域，Fork 复制两个作用域且不回写。纯读取每次按需求值。新增 PinKind 只追加，不改旧枚举顺序与函数参数协议。
+- ManualDebugSession 只经手动执行入口注入，热键、按配置运行和独立运行器不等待断点。暂停发生在下一执行节点前，正在执行的动作通过原取消通道停止。并行分支按到达顺序排队，单步只放行一个等待者。ExecutionJournal 保留 500 个步骤；DebugValues 只预览已存在的值，不额外运行纯节点，文本截断，无桌面数据或运行上下文引用。禁用节点跳过动作并清除旧结果。
+- 测试入口：现有 CoreTests 加 VisionWorkspaceTests、GraphAutomationTests、ProjectRecoveryTests；Tests/Vision/test_matching.py 使用合成场景及模拟 ImageGrab。真机多屏、DPI、不同桌面内容和干净虚拟机安装升级仍须独立验证。

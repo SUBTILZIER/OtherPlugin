@@ -44,7 +44,11 @@ public sealed class ExecutionController
         _ensurePythonReady = ensurePythonReady;
     }
 
-    internal async Task RunAsync(GraphWorkspaceReadModel readModel, string scriptAssetId)
+    internal Action<IReadOnlyList<GraphValidationIssue>>? PreflightCompleted { get; set; }
+
+    internal ManualDebugSession? DebugSession { get; private set; }
+
+    internal async Task RunAsync(GraphWorkspaceReadModel readModel, string scriptAssetId, DebugLaunch? launch = null)
     {
         if (RuntimeShutdownGate.IsShutdownStarted)
         {
@@ -59,6 +63,7 @@ public sealed class ExecutionController
 
         try
         {
+            var debug = DebugSession = new ManualDebugSession(launch ?? new());
             _executionCts = new CancellationTokenSource();
             var ct = _executionCts.Token;
             SetRunButtonRunning();
@@ -72,6 +77,7 @@ public sealed class ExecutionController
 
             GraphExecutionPreflightResult preflight = _preflightService.Prepare(readModel, scriptAssetId);
             LogPreflightIssues(preflight.Issues);
+            PreflightCompleted?.Invoke(preflight.Issues);
             if (!preflight.Success)
             {
                 _setStatus("执行前检查失败，执行已取消。");
@@ -79,6 +85,11 @@ public sealed class ExecutionController
             }
 
             GraphExecutionPlan plan = preflight.MainPlan!;
+            if (ManualDebugSession.ValidateEntry(plan, debug.Launch) is { } problem)
+            {
+                _setStatus(problem);
+                return;
+            }
             RuntimeAssetLibrary assetLibrary = preflight.AssetLibrary!;
             var baseDirectory = ResolveBaseDirectory();
 
@@ -92,8 +103,11 @@ public sealed class ExecutionController
                 }
             }
 
+            // Let the editor hide target thumbnails before the first desktop capture.
+            if (preflight.Reachability.RequiresPython)
+                await _owner.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle, ct);
             _setStatus("执行开始...");
-            var result = await Task.Run(() => _runtimeExecutor.Execute(plan, baseDirectory, assetLibrary, ct), ct);
+            var result = await Task.Run(() => _runtimeExecutor.Execute(plan, baseDirectory, assetLibrary, ct, debug), ct);
             _setStatus(result.Message);
         }
         catch (OperationCanceledException)
@@ -108,6 +122,8 @@ public sealed class ExecutionController
         }
         finally
         {
+            DebugSession = null;
+            _executionCts?.Dispose();
             _executionCts = null;
             RestoreRunButton();
         }
@@ -139,6 +155,8 @@ public sealed class ExecutionController
                 return GraphExecutionResult.Fatal("Python 环境未就绪，执行已取消。");
         }
 
+        if (preflight.Reachability.RequiresPython)
+            await _owner.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle, linkedCts.Token);
         return await Task.Run(() => _runtimeExecutor.Execute(plan, baseDirectory, assetLibrary, linkedCts.Token), linkedCts.Token);
     }
 

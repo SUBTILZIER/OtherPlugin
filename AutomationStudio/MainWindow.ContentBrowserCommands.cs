@@ -80,18 +80,6 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    private void ContentFolderListBox_KeyDown(object sender, KeyEventArgs e)
-    {
-        _contentFolderSelectionActive = true;
-        HandleContentKeyDown(e);
-    }
-
-    private void ContentBrowserListBox_KeyDown(object sender, KeyEventArgs e)
-    {
-        _contentFolderSelectionActive = false;
-        HandleContentKeyDown(e);
-    }
-
     private void ContentAsset_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         _contentFolderSelectionActive = false;
@@ -269,9 +257,16 @@ public partial class MainWindow
             }
         }
 
+        bool wasDirty = asset.IsDirty;
         asset.IsDirty = true;
-        PersistAssetLibrary();
-        RefreshScriptHotkeys();
+        if (!TryCheckpointWorkspace(showPrompt: true))
+        {
+            asset.IsScriptEnabled = !enabled;
+            asset.IsDirty = wasDirty;
+            UpdateScriptEnabledMenuItem(asset);
+            return false;
+        }
+        UpdateEditorSessionChrome();
         UpdateScriptEnabledMenuItem(asset);
         SetStatus(enabled
             ? $"已启用脚本热键监听：{asset.Name}"
@@ -325,15 +320,20 @@ public partial class MainWindow
 
     private void AddContentAsset(ContentAssetKind kind, string namePrefix)
     {
+        if (IsExecuting) return;
+        OpenDrawer(Drawer.Assets);
+        if (_contentTypeFilter is not null) _contentTypeFilter.SelectedIndex = 0;
+        _contentBrowserSearchBox?.Clear();
         var asset = CreateContentAsset(kind, CreateUniqueContentName(namePrefix, _currentContentFolderId));
         asset.ParentFolderId = _currentContentFolderId;
         ContentBrowserItems.Add(asset);
         asset.IsEditing = true;
         RefreshContentBrowserViews();
         ContentBrowserListBox.SelectedItem = asset;
+        ContentBrowserListBox.ScrollIntoView(asset);
         _contentFolderSelectionActive = false;
         FocusContentRenameTextBox(asset);
-        PersistAssetLibrary();
+        CheckpointWorkspace();
     }
 
     private ContentAssetViewModel CreateContentAsset(ContentAssetKind kind, string name)
@@ -347,6 +347,7 @@ public partial class MainWindow
         if (asset.Kind == ContentAssetKind.Script)
         {
             asset.RunSettings.Normalize();
+            asset.EventGraphs.Add(GraphStructureNormalizer.CreateMainEventGraph("主事件图"));
             GraphStructureNormalizer.NormalizeContentAsset(asset);
         }
 
@@ -445,30 +446,6 @@ public partial class MainWindow
         SetStatus(folder is null ? "已进入内容根目录。" : $"已进入文件夹：{folder.Name}");
     }
 
-    private void HandleContentKeyDown(KeyEventArgs e)
-    {
-        if (Keyboard.FocusedElement is TextBox)
-            return;
-
-        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Alt) != 0)
-        {
-            ShowSelectedScriptProperties();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.Delete)
-        {
-            DeleteSelectedContentAsset();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.F2)
-        {
-            StartRenameSelectedContentAsset();
-            e.Handled = true;
-        }
-    }
-
     private ContentAssetViewModel? GetSelectedContentAsset()
     {
         if (_contentFolderSelectionActive || IsFocusInside(ContentFolderListBox))
@@ -523,7 +500,7 @@ public partial class MainWindow
         {
             item.Name = newName;
             item.IsDirty = true;
-            PersistAssetLibrary();
+            CheckpointWorkspace();
             SetStatus($"已重命名资产：{newName}");
         }
 
@@ -588,7 +565,7 @@ public partial class MainWindow
         }
 
         RefreshContentBrowserViews();
-        PersistAssetLibrary();
+        CheckpointWorkspace();
     }
 
     private AssetCloneResult? TryCloneContentAssets(
@@ -616,77 +593,16 @@ public partial class MainWindow
 
     private ContentDropAction ShowContentDropActionDialog(string assetName)
     {
-        var result = ContentDropAction.Cancel;
-        var dialog = new Window
+        var result = ThemedDialog.ShowCustom(this, $"选择对“{assetName}”的操作：", "拖拽资产", MessageBoxImage.Question,
+            new ThemedDialogButton("移动到此处", MessageBoxResult.Yes, true),
+            new ThemedDialogButton("复制到此处", MessageBoxResult.No),
+            new ThemedDialogButton("取消", MessageBoxResult.Cancel));
+        return result switch
         {
-            Owner = this,
-            Title = "拖拽资产",
-            Width = 360,
-            Height = 150,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize,
-            Background = ThemeResourceHelper.Brush("EditorPanelBackgroundBrush"),
-            Foreground = ThemeResourceHelper.Brush("EditorTextBrush"),
-            Content = CreateContentDropDialogContent(assetName, action =>
-            {
-                result = action;
-            }),
+            MessageBoxResult.Yes => ContentDropAction.Move,
+            MessageBoxResult.No => ContentDropAction.Copy,
+            _ => ContentDropAction.Cancel,
         };
-
-        if (dialog.Content is FrameworkElement root)
-        {
-            foreach (var button in FindVisualChildren<System.Windows.Controls.Button>(root))
-            {
-                button.Click += (_, _) => dialog.Close();
-            }
-        }
-
-        dialog.ShowDialog();
-        return result;
-    }
-
-    private static FrameworkElement CreateContentDropDialogContent(string assetName, Action<ContentDropAction> setResult)
-    {
-        var panel = new StackPanel { Margin = new Thickness(16) };
-        panel.Children.Add(new TextBlock
-        {
-            Text = $"选择对资产“{assetName}”的操作：",
-            Foreground = ThemeResourceHelper.Brush("EditorTextBrush"),
-            Margin = new Thickness(0, 0, 0, 16),
-        });
-
-        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-        AddDropDialogButton(buttons, "移动到此处", ContentDropAction.Move, setResult);
-        AddDropDialogButton(buttons, "复制到此处", ContentDropAction.Copy, setResult);
-        AddDropDialogButton(buttons, "取消", ContentDropAction.Cancel, setResult);
-        panel.Children.Add(buttons);
-        return panel;
-    }
-
-    private static void AddDropDialogButton(System.Windows.Controls.Panel panel, string text, ContentDropAction action, Action<ContentDropAction> setResult)
-    {
-        var button = new System.Windows.Controls.Button
-        {
-            Content = text,
-            Margin = new Thickness(6, 0, 0, 0),
-            Padding = new Thickness(10, 5, 10, 5),
-            MinWidth = 78,
-        };
-        button.Click += (_, _) => setResult(action);
-        panel.Children.Add(button);
-    }
-
-    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is T target)
-                yield return target;
-
-            foreach (var nested in FindVisualChildren<T>(child))
-                yield return nested;
-        }
     }
 
     private bool IsDescendantFolder(string? candidateFolderId, string sourceFolderId)

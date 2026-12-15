@@ -148,7 +148,28 @@ public sealed partial class InspectorController : IDisposable
     private readonly TextBlock _commonHelpTextBlock;
     private StackPanel? _commonVariadicDefaultsPanel;
 
+    internal GraphCommandService? Commands { get; set; }
+    private NodeBaseViewModel? _displayedNode;
     private bool _isLoading;
+
+    private void EditStructure(string name, Action edit)
+    {
+        if (Commands is not null)
+            Commands.Execute(name, () => _editorService.RunBatchedEdit(edit));
+        else
+            _editorService.RunBatchedEdit(edit);
+    }
+
+    private void EditValue(Action edit)
+    {
+        if (_isLoading || _displayedNode is not { IsSelected: true } node || !_editorService.Nodes.Contains(node))
+            return;
+
+        var before = NodeSerializer.ToFileModel(node);
+        edit();
+        CompleteApply(node, before);
+    }
+
     private readonly InspectorViewModel _structuredInspector = new();
     private readonly IReadOnlyList<INodeInspectorProvider> _structuredProviders =
     [
@@ -159,6 +180,7 @@ public sealed partial class InspectorController : IDisposable
     private INodeInspectorProvider? _activeStructuredProvider;
 
     public InspectorViewModel StructuredInspector => _structuredInspector;
+    internal event Action<NodeBaseViewModel?>? DisplayChanged;
 
     private enum ScreenshotSaveMode
     {
@@ -441,6 +463,10 @@ public sealed partial class InspectorController : IDisposable
 
     public void LoadNode(NodeBaseViewModel? node)
     {
+        if (!ReferenceEquals(node, _displayedNode)) Commands?.EndEditGroup();
+        _displayedNode = node;
+        _nodeTitleTextBox.Visibility = node is null ? Visibility.Collapsed : Visibility.Visible;
+        _hintTextBlock.Visibility = node is null ? Visibility.Visible : Visibility.Collapsed;
         _isLoading = true;
         try
         {
@@ -651,6 +677,7 @@ public sealed partial class InspectorController : IDisposable
         finally
         {
             _isLoading = false;
+            DisplayChanged?.Invoke(node);
         }
     }
 
@@ -659,9 +686,34 @@ public sealed partial class InspectorController : IDisposable
         _structuredInspectorHost.IsKeyboardFocusWithin ||
         _inspectorPanels.Any(panel => panel.IsKeyboardFocusWithin);
 
+    internal bool ApplyExternal(NodeBaseViewModel node, Action change, bool reload = true)
+    {
+        if (_isLoading || !node.IsSelected || !ReferenceEquals(node, _displayedNode) ||
+            !_editorService.Nodes.Contains(node)) return false;
+        var before = NodeSerializer.ToFileModel(node);
+        change();
+        CompleteApply(node, before);
+        if (reload) LoadNode(node);
+        return true;
+    }
+
+    internal bool ApplyInline(NodeBaseViewModel node, string text)
+    {
+        if (!_editorService.Nodes.Contains(node)) return false;
+        var before = NodeSerializer.ToFileModel(node);
+        if (InlineNodeValue.Apply(node, text) is { } error)
+        {
+            _setStatus(error);
+            return false;
+        }
+        CompleteApply(node, before);
+        if (ReferenceEquals(node, _displayedNode)) LoadNode(node);
+        return true;
+    }
+
     public void ApplyChanges()
     {
-        if (_editorService.Nodes.FirstOrDefault(n => n.IsSelected) is not { } node || _isLoading)
+        if (_isLoading || _displayedNode is not { IsSelected: true } node || !_editorService.Nodes.Contains(node))
             return;
 
         NodeFileModel before = NodeSerializer.ToFileModel(node);
@@ -683,27 +735,29 @@ public sealed partial class InspectorController : IDisposable
 
             case FindImageNodeViewModel findImage:
                 findImage.SourceMode = GetFindImageSourceMode();
-                findImage.SourceImagePath = _findImageSourcePathTextBox.Text.Trim();
-                findImage.ImagePath = _findImagePathTextBox.Text.Trim();
-                if (int.TryParse(_findImageThresholdTextBox.Text.Trim(), out var threshold))
+                if (!IsInputPinConnected(findImage, "source_image_path"))
+                    findImage.SourceImagePath = _findImageSourcePathTextBox.Text.Trim();
+                if (!IsInputPinConnected(findImage, "image_path"))
+                    findImage.ImagePath = _findImagePathTextBox.Text.Trim();
+                if (int.TryParse(_findImageThresholdTextBox.Text.Trim(), out var threshold) && threshold is >= 1 and <= 100)
                     findImage.SimilarityThresholdPercent = threshold;
                 findImage.UseRegion = _findImageUseRegionCheckBox.IsChecked == true;
-                if (double.TryParse(_findImageRegionXTextBox.Text.Trim(), out var regionX))
+                if (TryFinite(_findImageRegionXTextBox.Text.Trim(), out var regionX))
                     findImage.RegionX = regionX;
-                if (double.TryParse(_findImageRegionYTextBox.Text.Trim(), out var regionY))
+                if (TryFinite(_findImageRegionYTextBox.Text.Trim(), out var regionY))
                     findImage.RegionY = regionY;
-                if (double.TryParse(_findImageRegionWidthTextBox.Text.Trim(), out var regionWidth))
+                if (TryFinite(_findImageRegionWidthTextBox.Text.Trim(), out var regionWidth))
                     findImage.RegionWidth = regionWidth;
-                if (double.TryParse(_findImageRegionHeightTextBox.Text.Trim(), out var regionHeight))
+                if (TryFinite(_findImageRegionHeightTextBox.Text.Trim(), out var regionHeight))
                     findImage.RegionHeight = regionHeight;
                 break;
 
             case MouseClickNodeViewModel mouseNode:
                 mouseNode.OperationMode = (PressReleaseMode)_mouseClickOperationModeComboBox.SelectedIndex;
                 mouseNode.MouseButton = (Graph.MouseButton)_mouseButtonComboBox.SelectedIndex;
-                if (double.TryParse(_mousePositionXTextBox.Text.Trim(), out var x))
+                if (TryFinite(_mousePositionXTextBox.Text.Trim(), out var x))
                     mouseNode.PositionX = x;
-                if (double.TryParse(_mousePositionYTextBox.Text.Trim(), out var y))
+                if (TryFinite(_mousePositionYTextBox.Text.Trim(), out var y))
                     mouseNode.PositionY = y;
                 if (int.TryParse(_mouseTriggerCountTextBox.Text.Trim(), out var mouseCount))
                     mouseNode.TriggerCount = Math.Max(0, mouseCount);
@@ -774,9 +828,9 @@ public sealed partial class InspectorController : IDisposable
                 break;
 
             case MouseMoveNodeViewModel moveNode:
-                if (double.TryParse(_mouseMovePositionXTextBox.Text.Trim(), out var moveX))
+                if (TryFinite(_mouseMovePositionXTextBox.Text.Trim(), out var moveX))
                     moveNode.PositionX = moveX;
-                if (double.TryParse(_mouseMovePositionYTextBox.Text.Trim(), out var moveY))
+                if (TryFinite(_mouseMovePositionYTextBox.Text.Trim(), out var moveY))
                     moveNode.PositionY = moveY;
                 break;
 
@@ -847,6 +901,7 @@ public sealed partial class InspectorController : IDisposable
         if (HasPersistedChanges(before, toDoNode))
         {
             _markDirty();
+            Commands?.RecordNodeEdit(before, toDoNode, null);
             _setStatus($"ToDo 目标已选择：{option.Title} {option.Number}");
         }
         return true;
@@ -905,9 +960,7 @@ public sealed partial class InspectorController : IDisposable
         if (NodeTraits.ShouldAssignNodeNumber(node.NodeKind))
             return string.IsNullOrWhiteSpace(node.NodeNumber) ? "未分配" : node.NodeNumber;
 
-        return node.NodeKind == NodeKind.Reroute
-            ? "无编号（路由点）"
-            : "无编号（纯运算节点）";
+        return node.NodeKind == NodeKind.Reroute ? "路由" : "纯运算";
     }
 
     private void HideAllPanels()
@@ -956,10 +1009,20 @@ public sealed partial class InspectorController : IDisposable
             return;
         }
 
+        object? group = System.Windows.Input.Keyboard.FocusedElement switch
+        {
+            WpfTextBox text => text,
+            Slider slider => slider,
+            _ => null,
+        };
+        Commands?.RecordNodeEdit(before, node, group);
         _markDirty();
-        _hintTextBlock.Text = $"当前选中：{node.Title}（已自动保存）";
-        _setStatus($"节点已自动保存：{node.Title}");
+        _hintTextBlock.Text = $"当前选中：{node.Title}";
+        _setStatus($"已修改：{node.Title}");
     }
+
+    private static bool TryFinite(string text, out double value) =>
+        double.TryParse(text, out value) && double.IsFinite(value);
 
     private static bool HasPersistedChanges(NodeFileModel before, NodeBaseViewModel after)
     {

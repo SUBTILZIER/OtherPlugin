@@ -241,7 +241,38 @@ public sealed class ContentAssetViewModel : ObservableObject
 
     public ObservableCollection<GraphListItemViewModel> Functions { get; set; } = [];
 
-    public ScriptRunSettings RunSettings { get; set; } = new();
+    private ScriptRunSettings _runSettings = new();
+    public ScriptRunSettings RunSettings
+    {
+        get => _runSettings;
+        set
+        {
+            if (SetProperty(ref _runSettings, value ?? new ScriptRunSettings()))
+                OnPropertyChanged(nameof(TriggerSummary));
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string KindLabel => Kind switch
+    {
+        ContentAssetKind.Script => "脚本",
+        ContentAssetKind.Folder => "文件夹",
+        ContentAssetKind.FunctionLibrary => "函数库",
+        _ => "",
+    };
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string TriggerSummary => Kind != ContentAssetKind.Script ? "" :
+        RunSettings.StartHotkey.IsConfigured ? $"启动  {RunSettings.StartHotkey}" +
+            (RunSettings.StopHotkey.IsConfigured ? $"   ·   终止  {RunSettings.StopHotkey}" : "") : "未设置热键";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string RunSummary => Kind != ContentAssetKind.Script ? "" : RunSettings.LoopMode switch
+    {
+        ScriptLoopMode.UntilStopped => "持续运行",
+        ScriptLoopMode.Duration => $"{RunSettings.DurationHours:00}:{RunSettings.DurationMinutes:00}:{RunSettings.DurationSeconds:00}",
+        _ => $"运行 {RunSettings.LoopCount} 次",
+    };
 
     public bool IsScriptEnabled
     {
@@ -430,7 +461,7 @@ public sealed class GraphLibraryService
 
     public string LibraryPath { get; }
 
-    public GraphLibraryService()
+    internal static string ResolveLibraryDirectory()
     {
         string? dir = Environment.GetEnvironmentVariable("AUTOMATION_STUDIO_LIBRARY_DIR");
         if (string.IsNullOrWhiteSpace(dir))
@@ -448,7 +479,12 @@ public sealed class GraphLibraryService
             dir = ApplicationPaths.UserDataRoot;
             Directory.CreateDirectory(dir);
         }
-        LibraryPath = Path.Combine(dir, "graph-library.json");
+        return Path.GetFullPath(dir);
+    }
+
+    public GraphLibraryService()
+    {
+        LibraryPath = Path.Combine(ResolveLibraryDirectory(), "graph-library.json");
         _repository = new GraphLibraryRepository(LibraryPath, JsonOptions);
     }
 
@@ -491,9 +527,10 @@ public sealed class GraphLibraryService
         _repository.Save(state);
     }
 
-    public ObservableCollection<ContentAssetViewModel> LoadContentLibrary()
+    public ObservableCollection<ContentAssetViewModel> LoadContentLibrary() => MapContentLibrary(Load());
+
+    internal static ObservableCollection<ContentAssetViewModel> MapContentLibrary(GraphLibraryState state)
     {
-        var state = Load();
         if (state.ContentAssets.Count == 0 && (state.Graphs.Count > 0 || state.Functions.Count > 0))
         {
             state.ContentAssets.Add(new ContentAssetModel

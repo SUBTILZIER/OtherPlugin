@@ -27,6 +27,6 @@ public sealed class DelayNodeViewModel : NodeBaseViewModel
 
     public override void RefreshDescription()
     {
-        Description = $"{DelayMs}ms";
+        Description = $"{DelayMs} ms";
     }
 }

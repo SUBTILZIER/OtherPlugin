@@ -202,7 +202,7 @@ public sealed class GraphDependencyIndex
             if (!visited.Add(currentGraphId) || !_graphsById.TryGetValue(currentGraphId, out var currentGraph))
                 continue;
 
-            requiresPython |= currentGraph.Nodes.Any(node => PythonNodeTypeKeys.Contains(node.NodeTypeKey));
+            requiresPython |= currentGraph.Nodes.Any(node => !node.Disabled && PythonNodeTypeKeys.Contains(node.NodeTypeKey));
             if (!_edgesBySourceGraphId.TryGetValue(currentGraphId, out var edges))
                 continue;
 

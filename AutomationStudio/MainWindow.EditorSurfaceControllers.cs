@@ -45,8 +45,16 @@ public partial class MainWindow
     private void InitializeControllers()
     {
         RebuildEditorControllers();
-        _mousePickController = new MousePickController(this, SetStatus);
         _scriptHotkeyService = new ScriptHotkeyService(this, HandleScriptHotkey);
+        _mousePickController = new MousePickController(this, SetStatus, _scriptHotkeyService.SuspendTriggers);
+        PreviewKeyUp += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Space && _mousePickController.IsLive)
+            {
+                e.Handled = true;
+                _mousePickController.FreezeAgain();
+            }
+        };
         _scriptRunManager = new ScriptRunManager(
             CompileScriptAssetForRunAsync,
             (asset, readModel, ct) => _executionController.RunScriptAssetOnceAsync(asset, readModel, ct),
@@ -91,7 +99,7 @@ public partial class MainWindow
             surface.GraphListBox,
             GraphListItems,
             SyncNodeFactorySequence,
-            PersistAssetLibrary,
+            CheckpointWorkspace,
             GraphAssetKind.EventGraph,
             "事件图",
             "事件图",
@@ -105,7 +113,7 @@ public partial class MainWindow
             surface.FunctionListBox,
             FunctionListItems,
             SyncNodeFactorySequence,
-            PersistAssetLibrary,
+            CheckpointWorkspace,
             GraphAssetKind.Function,
             "函数",
             "新函数_",
@@ -127,6 +135,7 @@ public partial class MainWindow
             SetStatus,
             _pythonEnvironmentService.EnsureReadyAsync);
         _executionController.ExecutionStateChanged += OnExecutionStateChanged;
+        _executionController.PreflightCompleted = CapturePreflight;
     }
 
     private GraphCommandService GetOrCreateActiveCommandService()
@@ -159,7 +168,6 @@ public partial class MainWindow
         _inspectorController = context.InspectorController;
         _pinConnectionController = context.PinConnectionController;
         _nodePaletteController = context.NodePaletteController;
-        _graphImportDropController = context.GraphImportDropController;
     }
 
     private void RebuildInteractionControllers()
@@ -315,6 +323,7 @@ public partial class MainWindow
             surface.CommonFlagCheckBox,
             surface.CommonHelpTextBlock);
 
+        _inspectorController.Commands = _graphCommandService;
         _pinConnectionController = new PinConnectionController(
             _editorService,
             _graphCommandService,
@@ -329,7 +338,6 @@ public partial class MainWindow
             _nodeDragSelectionController.SetCanvasFocusActive,
             SetStatus);
 
-        _graphImportDropController = new GraphImportDropController(this, _graphListController);
     }
 
     private EditorSurfaceControl? TryGetActiveEditorSurface()
@@ -402,11 +410,36 @@ public partial class MainWindow
         RebuildEditorControllers();
         AttachGraphCollectionChangeHandlers();
         UpdateCompileButtonState();
+        UpdateEditorToolbarVisibility();
         return true;
     }
 
     internal void HandleEditorSurfaceEvent(EditorSessionViewModel session, EditorSurfaceEvent surfaceEvent, object sender, EventArgs e, bool promoteToActive)
     {
+        if (session.Surface?.IsExecutionFrozen == true)
+        {
+            // Running surfaces are read-only. Navigation never promotes another session.
+            switch (surfaceEvent)
+            {
+                case EditorSurfaceEvent.GraphViewportPreviewMouseWheel:
+                    session.SurfaceContext!.CanvasPanZoomController.Zoom((MouseWheelEventArgs)e);
+                    ((MouseWheelEventArgs)e).Handled = true;
+                    break;
+                case EditorSurfaceEvent.GraphViewportPreviewMouseRightButtonDown:
+                    var down = (MouseButtonEventArgs)e;
+                    session.SurfaceContext!.CanvasPanZoomController.BeginPan(down);
+                    down.Handled = true;
+                    break;
+                case EditorSurfaceEvent.GraphViewportPreviewMouseMove:
+                    session.SurfaceContext!.CanvasPanZoomController.MovePan((WpfMouseEventArgs)e);
+                    break;
+                case EditorSurfaceEvent.GraphViewportPreviewMouseRightButtonUp:
+                    session.SurfaceContext!.CanvasPanZoomController.EndPan();
+                    ((MouseButtonEventArgs)e).Handled = true;
+                    break;
+            }
+            return;
+        }
         if (promoteToActive && !ActivateEditorSessionForSurfaceInteraction(session))
             return;
 
@@ -415,7 +448,7 @@ public partial class MainWindow
             if (session.SurfaceContext is { } activeContext)
                 ApplyEditorSurfaceContext(activeContext);
             HandleEditorSurfaceEvent(surfaceEvent, sender, e);
-            if (session.SurfaceContext is { } updatedContext)
+            if (ReferenceEquals(session, _activeEditorSession) && session.SurfaceContext is { } updatedContext)
                 ApplyEditorSurfaceContext(updatedContext);
             return;
         }
@@ -443,7 +476,6 @@ public partial class MainWindow
         var previousInspectorController = _inspectorController;
         var previousPinConnectionController = _pinConnectionController;
         var previousNodePaletteController = _nodePaletteController;
-        var previousGraphImportDropController = _graphImportDropController;
 
         try
         {
@@ -484,7 +516,6 @@ public partial class MainWindow
                 _inspectorController = previousInspectorController;
                 _pinConnectionController = previousPinConnectionController;
                 _nodePaletteController = previousNodePaletteController;
-                _graphImportDropController = previousGraphImportDropController;
             }
         }
     }
@@ -552,7 +583,6 @@ public partial class MainWindow
             case EditorSurfaceEvent.SelectWindowAutoComboBoxSelectionChanged: SelectWindowAutoComboBox_SelectionChanged(sender, (SelectionChangedEventArgs)e); break;
             case EditorSurfaceEvent.FindImageSourceModeComboBoxSelectionChanged: FindImageSourceModeComboBox_SelectionChanged(sender, (SelectionChangedEventArgs)e); break;
             case EditorSurfaceEvent.PinAnchorLoaded: PinAnchor_Loaded(sender, (RoutedEventArgs)e); break;
-            case EditorSurfaceEvent.PinAnchorLayoutUpdated: PinAnchor_LayoutUpdated(sender, e); break;
             case EditorSurfaceEvent.NodePaletteSearchBoxTextChanged: NodePaletteSearchBox_TextChanged(sender, (TextChangedEventArgs)e); break;
         }
     }
@@ -560,10 +590,12 @@ public partial class MainWindow
     private void ConfigureEditorSurface(EditorSessionViewModel session)
     {
         var context = session.EnsureSurfaceContext();
-        bool wasConfigured = context.IsConfigured;
-        context.Configure(this, CreateEditorSurfaceHostServices(session));
-        if (!wasConfigured)
+        if (!context.IsConfigured)
+        {
+            context.Configure(this, CreateEditorSurfaceHostServices(session));
+            context.NodeDragSelectionController.Router = _editorCommandRouter;
             ApplyLayoutSettings(context.Surface);
+        }
         context.Surface.IsExecutionFrozen = IsExecuting;
         if (ReferenceEquals(session, _activeEditorSession))
             ApplyEditorSurfaceContext(context);
@@ -577,7 +609,7 @@ public partial class MainWindow
         () =>
         {
             CommitSessionToAsset(session);
-            PersistAssetLibrary();
+            CheckpointWorkspace();
         },
         () => SnapshotSession(session),
         () => MarkSessionDirty(session),
@@ -595,7 +627,6 @@ public partial class MainWindow
     {
         ApplyMainLayoutSettings();
         LoadGraphLibrary();
-        InitializeNodePalette();
         EnsureCanvasLargeEnough();
     }
 }

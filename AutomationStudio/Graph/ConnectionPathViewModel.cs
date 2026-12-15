@@ -14,6 +14,14 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
     private bool _disposed;
     private bool _pathUpdateQueued;
     private bool _isSelected;
+    private bool _wasExecuted;
+    private bool _isDropTarget;
+    public bool IsDropTarget { get => _isDropTarget; internal set => SetProperty(ref _isDropTarget, value); }
+    public bool WasExecuted
+    {
+        get => _wasExecuted;
+        internal set => SetProperty(ref _wasExecuted, value);
+    }
     private Geometry? _pathGeometry;
     private IDisposable? _pendingPathUpdate;
     private readonly IRenderUpdateScheduler _renderUpdateScheduler;
@@ -41,6 +49,7 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
     public IReadOnlyList<ConnectionViewModel> Connections { get; }
 
     public Brush StrokeBrush { get; }
+    public bool IsExecutionPath => Connections.Count > 0 && Connections[0].SourcePin.IsExecution;
 
     public bool IsSelected
     {
@@ -59,7 +68,7 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
 
     public double SelectionOpacity => IsSelected ? 1.0 : 0.0;
 
-    public double StrokeThickness => IsSelected ? 6.0 : 4.5;
+    public double StrokeThickness => IsSelected ? 4.6 : 3.1;
 
     public double OutlineThickness => StrokeThickness + 2.5;
 

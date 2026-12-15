@@ -20,6 +20,7 @@ public partial class MainWindow
 
         _currentContentFolderId = null;
         RefreshContentBrowserViews();
+        InitializeDrafts();
         RefreshScriptHotkeys();
         if (_editorSessions.Count == 0)
             ClearEditorSurface();
@@ -243,6 +244,12 @@ public partial class MainWindow
 
     private void CloseEditorSession(EditorSessionViewModel session)
     {
+        if (!_editorSessions.Contains(session)) return;
+        if (IsExecuting && !_isClosing)
+        {
+            SetStatus("请先停止运行再关闭编辑窗口。");
+            return;
+        }
         bool wasActive = ReferenceEquals(session, _activeEditorSession);
         CommitSessionToAsset(session, applyInspector: ReferenceEquals(session, _activeEditorSession));
 
@@ -261,7 +268,10 @@ public partial class MainWindow
             var next = _mainEditorSessions.LastOrDefault() ?? _editorSessions.LastOrDefault();
             if (next is not null)
             {
-                ActivateEditorSession(next);
+                if (next.DockMode == EditorDockMode.Tab)
+                    ActivateEditorSessionFromMainTab(next);
+                else
+                    ActivateEditorSession(next);
             }
             else
             {
@@ -272,7 +282,7 @@ public partial class MainWindow
         session.Dispose();
 
         UpdateEditorSessionChrome();
-        PersistAssetLibrary();
+        CheckpointWorkspace();
     }
 
     private void CloseAllEditorSessions()
@@ -334,6 +344,7 @@ public partial class MainWindow
 
     private void MarkCurrentContentDirty()
     {
+        ScheduleDraft();
         var session = GetOperationEditorSession();
         if (session is not null)
         {

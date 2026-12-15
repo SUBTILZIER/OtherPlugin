@@ -146,8 +146,9 @@ internal sealed class GraphValidationService
         GraphSnapshot item,
         IReadOnlyDictionary<string, ContentAssetSnapshot> assetsById,
         GraphDependencyIndex dependencyIndex,
-        ICollection<GraphValidationIssue> issues)
+        ICollection<GraphValidationIssue> output)
     {
+        var issues = new List<GraphValidationIssue>();
         string graphName = $"{BuildContentPath(owner, assetsById)}/{item.Name}";
         var nodesById = new Dictionary<string, NodeBaseViewModel>(StringComparer.Ordinal);
         var rawNodeIds = new HashSet<string>(StringComparer.Ordinal);
@@ -161,7 +162,7 @@ internal sealed class GraphValidationService
             NodeBaseViewModel? node = NodeSerializer.FromFileModel(fileNode);
             if (node is null)
             {
-                issues.Add(Error(graphName, $"未知节点类型：{fileNode.NodeTypeKey}。"));
+                issues.Add(Error(graphName, $"未知节点类型：{fileNode.NodeTypeKey}。") with { NodeId = fileNode.Id });
                 continue;
             }
             nodesById.TryAdd(fileNode.Id, node);
@@ -177,6 +178,15 @@ internal sealed class GraphValidationService
         ValidateConnections(graphName, item.Connections, nodesById, issues);
         ValidateToDoTargets(graphName, item.Connections, nodesById.Values, issues);
         ValidateCallReferences(dependencyIndex, owner.Id, item.Nodes, graphName, issues);
+        foreach (var image in nodesById.Values.OfType<FindImageNodeViewModel>())
+        {
+            if (string.IsNullOrWhiteSpace(image.ImagePath) && !IsInputConnected(item.Connections, image.Id, "image_path"))
+                issues.Add(new GraphValidationIssue(GraphValidationSeverity.Warning, $"{graphName}: 找图缺少目标图片，运行时将跳过。") { NodeId = image.Id });
+            if (image.UseRegion && (image.RegionWidth <= 0 || image.RegionHeight <= 0))
+                issues.Add(new GraphValidationIssue(GraphValidationSeverity.Warning, $"{graphName}: 识别区域的宽度和高度必须大于零。") { NodeId = image.Id });
+        }
+        foreach (var issue in issues)
+            output.Add(issue with { AssetId = owner.Id, GraphId = item.Id });
     }
 
     private static void ValidateGraphEntrypoints(
@@ -230,12 +240,12 @@ internal sealed class GraphValidationService
         {
             if (!nodesById.TryGetValue(connection.SourceNodeId, out NodeBaseViewModel? sourceNode))
             {
-                issues.Add(Error(graphName, $"连线源节点不存在：{connection.SourceNodeId}。"));
+                issues.Add(Error(graphName, $"连线源节点不存在：{connection.SourceNodeId}。") with { NodeId = connection.SourceNodeId });
                 continue;
             }
             if (!nodesById.TryGetValue(connection.TargetNodeId, out NodeBaseViewModel? targetNode))
             {
-                issues.Add(Error(graphName, $"连线目标节点不存在：{connection.TargetNodeId}。"));
+                issues.Add(Error(graphName, $"连线目标节点不存在：{connection.TargetNodeId}。") with { NodeId = connection.TargetNodeId });
                 continue;
             }
 
@@ -243,15 +253,15 @@ internal sealed class GraphValidationService
             PinViewModel? targetPin = targetNode.InputPins.FirstOrDefault(pin => pin.Name == connection.TargetPinName);
             if (sourcePin is null)
             {
-                issues.Add(Error(graphName, $"连线源引脚不存在：{connection.SourceNodeId}.{connection.SourcePinName}。"));
+                issues.Add(Error(graphName, $"连线源引脚不存在：{connection.SourceNodeId}.{connection.SourcePinName}。") with { NodeId = connection.SourceNodeId });
                 continue;
             }
             if (targetPin is null)
             {
-                issues.Add(Error(graphName, $"连线目标引脚不存在：{connection.TargetNodeId}.{connection.TargetPinName}。"));
+                issues.Add(Error(graphName, $"连线目标引脚不存在：{connection.TargetNodeId}.{connection.TargetPinName}。") with { NodeId = connection.TargetNodeId });
                 continue;
             }
-            if (sourcePin.Kind != targetPin.Kind && targetPin.Kind != PinKind.String)
+            if (!GraphEditorService.CompatibleKinds(sourcePin.Kind, targetPin.Kind))
             {
                 issues.Add(Error(
                     graphName,
@@ -265,7 +275,7 @@ internal sealed class GraphValidationService
                      .GroupBy(connection => (connection.File.SourceNodeId, connection.File.SourcePinName))
                      .Where(group => group.Count() > 1))
         {
-            issues.Add(Error(graphName, $"执行输出引脚存在多条连线：{group.Key.SourceNodeId}.{group.Key.SourcePinName}。"));
+            issues.Add(Error(graphName, $"执行输出引脚存在多条连线：{group.Key.SourceNodeId}.{group.Key.SourcePinName}。") with { NodeId = group.Key.SourceNodeId });
         }
 
         foreach (var group in validConnections
@@ -273,7 +283,7 @@ internal sealed class GraphValidationService
                      .GroupBy(connection => (connection.File.TargetNodeId, connection.File.TargetPinName))
                      .Where(group => group.Count() > 1))
         {
-            issues.Add(Error(graphName, $"数据输入引脚存在多条入线：{group.Key.TargetNodeId}.{group.Key.TargetPinName}。"));
+            issues.Add(Error(graphName, $"数据输入引脚存在多条入线：{group.Key.TargetNodeId}.{group.Key.TargetPinName}。") with { NodeId = group.Key.TargetNodeId });
         }
     }
 
@@ -296,12 +306,12 @@ internal sealed class GraphValidationService
             if (node.NodeTypeKey == "function_call" &&
                 (string.IsNullOrWhiteSpace(node.FunctionId) || !functions.Contains(node.FunctionId)))
             {
-                issues.Add(Error(graphName, $"函数调用不可用或未公开：{node.Title}。"));
+                issues.Add(Error(graphName, $"函数调用不可用或未公开：{node.Title}。") with { NodeId = node.Id });
             }
             else if (node.NodeTypeKey == "custom_event_call" &&
                      (string.IsNullOrWhiteSpace(node.CustomEventId) || !customEvents.Contains(node.CustomEventId)))
             {
-                issues.Add(Error(graphName, $"自定义事件调用不存在：{node.Title}。"));
+                issues.Add(Error(graphName, $"自定义事件调用不存在：{node.Title}。") with { NodeId = node.Id });
             }
         }
     }
@@ -323,7 +333,7 @@ internal sealed class GraphValidationService
             if (string.IsNullOrWhiteSpace(toDo.TargetNodeTitle) ||
                 string.IsNullOrWhiteSpace(toDo.TargetNodeNumber))
             {
-                issues.Add(Error(graphName, $"ToDo 节点缺少目标节点名或编号：{toDo.Title}。"));
+                issues.Add(Error(graphName, $"ToDo 节点缺少目标节点名或编号：{toDo.Title}。") with { NodeId = toDo.Id });
                 continue;
             }
 
@@ -333,11 +343,11 @@ internal sealed class GraphValidationService
                 .Take(2)
                 .ToList();
             if (matches.Count == 0)
-                issues.Add(Error(graphName, $"ToDo 目标不存在：{toDo.Title} -> {toDo.TargetNodeTitle} {toDo.TargetNodeNumber}。"));
+                issues.Add(Error(graphName, $"ToDo 目标不存在：{toDo.Title} -> {toDo.TargetNodeTitle} {toDo.TargetNodeNumber}。") with { NodeId = toDo.Id });
             else if (matches.Count > 1)
-                issues.Add(Error(graphName, $"ToDo 目标不唯一：{toDo.Title} -> {toDo.TargetNodeTitle} {toDo.TargetNodeNumber}。"));
+                issues.Add(Error(graphName, $"ToDo 目标不唯一：{toDo.Title} -> {toDo.TargetNodeTitle} {toDo.TargetNodeNumber}。") with { NodeId = toDo.Id });
             else if (matches[0].Id == toDo.Id)
-                issues.Add(Error(graphName, $"ToDo 不能跳转到自身：{toDo.Title}。"));
+                issues.Add(Error(graphName, $"ToDo 不能跳转到自身：{toDo.Title}。") with { NodeId = toDo.Id });
         }
     }
 

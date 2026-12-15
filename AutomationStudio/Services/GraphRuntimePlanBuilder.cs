@@ -112,7 +112,7 @@ internal sealed class GraphRuntimePlanBuilder
 
         GraphExecutionPlan? plan = issues.Any(issue => issue.Severity == GraphValidationSeverity.Error)
             ? null
-            : new GraphExecutionPlan(runtimeNodes, runtimeConnections);
+            : new GraphExecutionPlan(runtimeNodes, runtimeConnections) { GraphId = snapshot.Id };
         return new GraphRuntimePlanBuildResult(plan, issues.AsReadOnly());
     }
 

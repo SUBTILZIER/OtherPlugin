@@ -21,6 +21,8 @@ public sealed class DetachedEditorWindow : Window
     private DockPanel _toolbar = null!;
     private WpfButton _dockButton = null!;
     private bool _closingFromOwner;
+    private readonly MainWindow? _main;
+    private readonly List<WpfButton> _commands = [];
 
     public DetachedEditorWindow(
         EditorSessionViewModel session,
@@ -30,13 +32,16 @@ public sealed class DetachedEditorWindow : Window
         Action<EditorSessionViewModel, MouseButtonEventArgs> previewMouseDownRequested)
     {
         _session = session;
+        _main = owner as MainWindow;
         _dockRequested = dockRequested;
         _closeRequested = closeRequested;
         _previewMouseDownRequested = previewMouseDownRequested;
 
         Title = session.DisplayTitle;
-        Width = Math.Max(760, session.Width);
-        Height = Math.Max(480, session.Height);
+        MinWidth = 800;
+        MinHeight = 480;
+        Width = Math.Max(MinWidth, Math.Min(session.Width, SystemParameters.WorkArea.Width - 24));
+        Height = Math.Max(MinHeight, Math.Min(session.Height, SystemParameters.WorkArea.Height - 24));
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = owner.Left + 90;
         Top = owner.Top + 90;
@@ -103,7 +108,7 @@ public sealed class DetachedEditorWindow : Window
     {
         _toolbar = new DockPanel
         {
-            Height = 34,
+            Height = 40,
             LastChildFill = true,
         };
 
@@ -111,6 +116,12 @@ public sealed class DetachedEditorWindow : Window
         _dockButton.Click += (_, _) => _dockRequested(_session);
         DockPanel.SetDock(_dockButton, Dock.Right);
         _toolbar.Children.Add(_dockButton);
+        AddCommand("属性", EditorShortcutAction.ToggleInspector);
+        AddCommand("全览", EditorShortcutAction.FitGraph);
+        AddCommand("查找", EditorShortcutAction.SearchGraph);
+        AddCommand("添加节点", EditorShortcutAction.AddNode);
+        AddCommand("图表", EditorShortcutAction.ToggleGraphSidebar);
+        _titleText.TextTrimming = TextTrimming.CharacterEllipsis;
 
         _titleText.FontWeight = FontWeights.SemiBold;
         _titleText.VerticalAlignment = VerticalAlignment.Center;
@@ -118,6 +129,27 @@ public sealed class DetachedEditorWindow : Window
         _titleText.Text = _session.DisplayTitle;
         _toolbar.Children.Add(_titleText);
         return _toolbar;
+    }
+
+    private void AddCommand(string label, EditorShortcutAction action)
+    {
+        if (_main is null) return;
+        var button = new WpfButton
+        {
+            Content = label, Margin = new Thickness(1,4,1,4),
+            Padding = new Thickness(10,1,10,1),
+            Style = (Style)_main.FindResource("TopToolbarButtonStyle"),
+        };
+        button.Click += (_, _) => _main.DetachedCommand(_session, action);
+        DockPanel.SetDock(button, Dock.Right);
+        _toolbar.Children.Add(button);
+        _commands.Add(button);
+    }
+
+    internal void SetRunning(bool running)
+    {
+        _dockButton.IsEnabled = !running;
+        foreach (var button in _commands) button.IsEnabled = !running;
     }
 
     private static WpfButton CreateButton(string text) => new()

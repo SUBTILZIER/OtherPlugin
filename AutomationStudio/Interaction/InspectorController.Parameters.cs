@@ -17,10 +17,13 @@ public sealed partial class InspectorController
         if (_editorService.Nodes.FirstOrDefault(node => node.IsSelected) is not ParameterNodeBaseViewModel node)
             return;
 
-        node.AddParameter("NewParam");
-        _editorService.RebindConnectionsToCurrentPins();
-        LoadParameterNode(node);
-        _markDirty();
+        EditStructure("添加参数", () =>
+        {
+            node.AddParameter("NewParam");
+            _editorService.RebindConnectionsToCurrentPins();
+            LoadParameterNode(node);
+            _markDirty();
+        });
     }
 
     private void LoadParameterNode(ParameterNodeBaseViewModel node)
@@ -57,7 +60,7 @@ public sealed partial class InspectorController
         var nameBox = new WpfTextBox
         {
             Text = parameter.Name,
-            Margin = new Thickness(0, 0, 4, 0),
+            Margin = new Thickness(0, 0, 4, 4),
             Tag = nameEdit,
         };
         nameBox.TextChanged += (_, _) =>
@@ -82,57 +85,70 @@ public sealed partial class InspectorController
                 e.Handled = true;
             }
         };
+        Grid.SetColumnSpan(nameBox, 2);
         row.Children.Add(nameBox);
 
-        var typeBox = new WpfComboBox { Margin = new Thickness(0, 0, 4, 0) };
+        var typeBox = new WpfComboBox { Margin = new Thickness(0, 0, 4, 4) };
         foreach (var type in Enum.GetValues<GraphParameterType>())
             typeBox.Items.Add(new WpfComboBoxItem { Content = type.ToString(), Tag = type });
         typeBox.SelectedItem = typeBox.Items.OfType<WpfComboBoxItem>().FirstOrDefault(item => item.Tag is GraphParameterType t && t == parameter.Type);
         typeBox.SelectionChanged += (_, _) =>
         {
             if (_isLoading || typeBox.SelectedItem is not WpfComboBoxItem { Tag: GraphParameterType type }) return;
-            var oldType = parameter.Type;
-            bool shouldResetDefault = string.IsNullOrWhiteSpace(parameter.DefaultValue) ||
-                                      parameter.DefaultValue == GraphParameterDefinition.DefaultValueForType(oldType);
-            ClearConnectionsForParameter(node, parameter.Id);
-            parameter.Type = type;
-            if (shouldResetDefault)
-                parameter.DefaultValue = GraphParameterDefinition.DefaultValueForType(type);
-            node.SyncPins();
-            _editorService.RebindConnectionsToCurrentPins();
-            _markDirty();
-            LoadParameterNode(node);
+            EditStructure("修改参数类型", () =>
+            {
+                var oldType = parameter.Type;
+                bool shouldResetDefault = string.IsNullOrWhiteSpace(parameter.DefaultValue) ||
+                                          parameter.DefaultValue == GraphParameterDefinition.DefaultValueForType(oldType);
+                ClearConnectionsForParameter(node, parameter.Id);
+                parameter.Type = type;
+                if (shouldResetDefault)
+                    parameter.DefaultValue = GraphParameterDefinition.DefaultValueForType(type);
+                node.SyncPins();
+                _editorService.RebindConnectionsToCurrentPins();
+                _markDirty();
+                LoadParameterNode(node);
+            });
         };
-        Grid.SetColumn(typeBox, 1);
+        Grid.SetRow(typeBox, 1);
         row.Children.Add(typeBox);
 
         bool valueLocked = node is FunctionReturnNodeViewModel &&
                            IsInputPinConnected(node, parameter.Id);
         var defaultEditor = CreateParameterValueEditor(parameter, valueLocked, () => LoadParameterNode(node));
-        Grid.SetColumn(defaultEditor, 2);
+        SetValueCell(defaultEditor);
         row.Children.Add(defaultEditor);
 
-        AddSmallButton(row, 3, "▲", () =>
+        AddSmallButton(row, 2, "▲", () =>
         {
-            node.MoveParameter(parameter, -1);
-            _editorService.RebindConnectionsToCurrentPins();
-            LoadParameterNode(node);
-            _markDirty();
+            EditStructure("上移参数", () =>
+            {
+                node.MoveParameter(parameter, -1);
+                _editorService.RebindConnectionsToCurrentPins();
+                LoadParameterNode(node);
+                _markDirty();
+            });
         });
-        AddSmallButton(row, 4, "▼", () =>
+        AddSmallButton(row, 3, "▼", () =>
         {
-            node.MoveParameter(parameter, 1);
-            _editorService.RebindConnectionsToCurrentPins();
-            LoadParameterNode(node);
-            _markDirty();
+            EditStructure("下移参数", () =>
+            {
+                node.MoveParameter(parameter, 1);
+                _editorService.RebindConnectionsToCurrentPins();
+                LoadParameterNode(node);
+                _markDirty();
+            });
         });
-        AddSmallButton(row, 5, "×", () =>
+        AddSmallButton(row, 4, "×", () =>
         {
-            ClearConnectionsForParameter(node, parameter.Id);
-            node.RemoveParameter(parameter);
-            _editorService.RebindConnectionsToCurrentPins();
-            LoadParameterNode(node);
-            _markDirty();
+            EditStructure("删除参数", () =>
+            {
+                ClearConnectionsForParameter(node, parameter.Id);
+                node.RemoveParameter(parameter);
+                _editorService.RebindConnectionsToCurrentPins();
+                LoadParameterNode(node);
+                _markDirty();
+            });
         });
 
         return row;
@@ -140,9 +156,10 @@ public sealed partial class InspectorController
 
     private void CommitParameterName(ParameterNameEditContext edit, WpfTextBox nameBox)
     {
+        if (_isLoading) return;
         string normalized = nameBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(normalized) && edit.Node.RenameParameter(edit.Parameter, normalized))
-            _markDirty();
+        if (!string.IsNullOrWhiteSpace(normalized) && normalized != edit.Parameter.Name && ReferenceEquals(edit.Node, _displayedNode))
+            EditValue(() => edit.Node.RenameParameter(edit.Parameter, normalized));
 
         edit.CommittedName = edit.Parameter.Name;
         edit.Node.PreviewParameterName(edit.Parameter, edit.CommittedName);
@@ -184,7 +201,7 @@ public sealed partial class InspectorController
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         var nameField = CreateReadOnlyParameterField(nameText, "EditorTextBrush");
-        Grid.SetColumn(nameField, 0);
+        Grid.SetColumnSpan(nameField, 2);
         row.Children.Add(nameField);
 
         var typeText = new TextBlock
@@ -193,26 +210,33 @@ public sealed partial class InspectorController
             VerticalAlignment = VerticalAlignment.Center,
         };
         var typeField = CreateReadOnlyParameterField(typeText, "EditorMutedTextBrush");
-        Grid.SetColumn(typeField, 1);
+        Grid.SetRow(typeField, 1);
         row.Children.Add(typeField);
 
         var editor = CreateParameterValueEditor(parameter, IsInputPinConnected(node, parameter.Id), null);
-        Grid.SetColumn(editor, 2);
+        SetValueCell(editor);
         row.Children.Add(editor);
         return row;
     }
 
+    // Keep the parameter name editable even at 300 DIP. Put type + default
+    // underneath; the definitions and call sites share the same two-row layout.
     private static void AddParameterColumns(Grid row, bool includeActions)
     {
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(94) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
-        if (!includeActions)
-            return;
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (includeActions)
+            for (int i = 0; i < 3; i++)
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+    }
 
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+    private static void SetValueCell(UIElement element)
+    {
+        Grid.SetRow(element, 1);
+        Grid.SetColumn(element, 1);
+        Grid.SetColumnSpan(element, 4);
     }
 
     private static WpfBorder CreateReadOnlyParameterField(UIElement content, string foregroundKey)
@@ -223,7 +247,7 @@ public sealed partial class InspectorController
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(8, 4, 8, 4),
-            Margin = new Thickness(0, 0, 4, 0),
+            Margin = new Thickness(0, 0, 4, 4),
             Child = content,
         };
         ThemeResourceHelper.SetResource(field, WpfBorder.BackgroundProperty, "EditorFieldCardBrush");
@@ -240,7 +264,7 @@ public sealed partial class InspectorController
     {
         if (locked)
         {
-            var lockedBox = new WpfTextBox { Margin = new Thickness(0, 0, 4, 0), ToolTip = "前置输入" };
+            var lockedBox = new WpfTextBox { Margin = new Thickness(0, 0, 4, 4), ToolTip = "前置输入" };
             LockTextBox(lockedBox, locked: true, restoreValue: parameter.DefaultValue);
             return lockedBox;
         }
@@ -258,15 +282,14 @@ public sealed partial class InspectorController
 
     private UIElement CreateBooleanValueEditor(GraphParameterDefinition parameter)
     {
-        var comboBox = new WpfComboBox { Margin = new Thickness(0, 0, 4, 0) };
+        var comboBox = new WpfComboBox { Margin = new Thickness(0, 0, 4, 4) };
         comboBox.Items.Add(new WpfComboBoxItem { Content = "False", Tag = "False" });
         comboBox.Items.Add(new WpfComboBoxItem { Content = "True", Tag = "True" });
         comboBox.SelectedIndex = bool.TryParse(parameter.DefaultValue, out bool value) && value ? 1 : 0;
         comboBox.SelectionChanged += (_, _) =>
         {
             if (_isLoading) return;
-            parameter.DefaultValue = comboBox.SelectedIndex == 1 ? "True" : "False";
-            _markDirty();
+            EditValue(() => parameter.DefaultValue = comboBox.SelectedIndex == 1 ? "True" : "False");
         };
         return comboBox;
     }
@@ -280,15 +303,14 @@ public sealed partial class InspectorController
         var textBox = new WpfTextBox
         {
             Text = parameter.DefaultValue,
-            Margin = new Thickness(0, 0, 4, 0),
+            Margin = new Thickness(0, 0, 4, 4),
             ToolTip = numeric ? "数值默认值" : "默认值",
         };
         ConfigureFreeTextBox(textBox, multiline);
         textBox.TextChanged += (_, _) =>
         {
             if (_isLoading) return;
-            parameter.DefaultValue = textBox.Text;
-            _markDirty();
+            EditValue(() => parameter.DefaultValue = textBox.Text);
         };
         textBox.LostFocus += (_, _) =>
         {
@@ -298,8 +320,8 @@ public sealed partial class InspectorController
             var normalized = parameter.DefaultValue.Trim();
             if (normalized.EndsWith("f", StringComparison.OrdinalIgnoreCase))
                 normalized = normalized[..^1];
-            if (!double.TryParse(normalized, out _))
-                parameter.DefaultValue = GraphParameterDefinition.DefaultValueForType(parameter.Type);
+            if (!TryFinite(normalized, out _))
+                EditValue(() => parameter.DefaultValue = GraphParameterDefinition.DefaultValueForType(parameter.Type));
             reload?.Invoke();
         };
         return textBox;
@@ -308,14 +330,15 @@ public sealed partial class InspectorController
     private UIElement CreateVectorValueEditor(GraphParameterDefinition parameter, int componentCount)
     {
         var values = SplitVectorDefault(parameter.DefaultValue, componentCount);
-        var panel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 4, 0) };
+        var panel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 4, 4) };
         for (int i = 0; i < componentCount; i++)
         {
             int index = i;
             var box = new WpfTextBox
             {
                 Text = values[index],
-                Width = componentCount > 3 ? 28 : 36,
+                Width = componentCount > 3 ? 31 : 38,
+                Padding = new Thickness(2, 2, 2, 2),
                 Margin = new Thickness(index == 0 ? 0 : 3, 0, 0, 0),
                 ToolTip = index switch
                 {
@@ -329,8 +352,7 @@ public sealed partial class InspectorController
             {
                 if (_isLoading) return;
                 values[index] = box.Text.Trim();
-                parameter.DefaultValue = string.Join(",", values);
-                _markDirty();
+                EditValue(() => parameter.DefaultValue = string.Join(",", values));
             };
             panel.Children.Add(box);
         }

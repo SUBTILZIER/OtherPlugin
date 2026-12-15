@@ -30,7 +30,10 @@ public static class PinBrushes
         PinKind.Execution => ExecutionBrush,
         PinKind.Boolean => BooleanBrush,
         PinKind.Vector2D => Vector2DBrush,
-        PinKind.String => StringBrush,
+        PinKind.String or PinKind.Window or PinKind.Image => StringBrush,
+        PinKind.Integer or PinKind.Float => CompletionExecutionBrush,
+        PinKind.Color or PinKind.Rect => Vector2DBrush,
+        PinKind.DateTime or PinKind.Array => DefaultBrush,
         _ => DefaultBrush,
     };
 

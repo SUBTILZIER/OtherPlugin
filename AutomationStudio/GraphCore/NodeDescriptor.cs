@@ -59,7 +59,8 @@ public static class NodeDescriptorCatalog
     private static readonly IReadOnlyList<NodeDescriptor> DescriptorList =
     [
         BuiltIn(NodeKind.Start, "start", [OutExec()], canCreate: false, canDelete: false),
-        Executor(NodeKind.FindImage, "find_image", [InExec(), InString("source_image_path", "查找源"), InString("image_path", "查找目标"), OutExec(), OutBool("result", "结果"), OutVector("center", "中心点")]),
+        Executor(NodeKind.FindImage, "find_image", [InExec(), InString("source_image_path", "查找源"), InString("image_path", "查找目标"), OutExec(), OutBool("result", "结果"), OutVector("center", "中心点"),
+            new("score", "相似度", PinKind.Float, PinDirection.Output), new("matches", "坐标集", PinKind.Array, PinDirection.Output)]),
         Executor(NodeKind.MouseClick, "mouse_click", [InExec(), InVector("position", "点击位置"), OutExec(), OutBool("result", "结果")]),
         Executor(NodeKind.Delay, "delay", [InExec(), OutExec()]),
         Executor(NodeKind.MouseMove, "mouse_move", [InExec(), InVector("position", "目标坐标"), OutExec(), OutBool("result", "结果"), OutVector("position", "当前位置")]),
@@ -87,6 +88,8 @@ public static class NodeDescriptorCatalog
         Executor(NodeKind.WindowExists, "window_exists", [InExec(), InString("process_name", "进程名"), OutExec(), OutString("process_name", "进程名"), OutBool("result", "结果")]),
         Executor(NodeKind.GetForegroundWindow, "get_foreground_window", [InExec(), OutExec(), OutString("process_name", "进程名"), OutString("window_title", "窗口标题"), OutBool("result", "结果")]),
         Removed(NodeKind.Comment, "comment"),
+        Pure(NodeKind.GetVariable, "variable_read", [OutString("value", "值")], dynamicPins: true),
+        Executor(NodeKind.SetVariable, "variable_write", [InExec(), InString("input", "新值"), OutExec(), OutString("value", "值")]),
         Executor(NodeKind.SaveScreenshot, "save_screenshot", [InExec(), InString("path", "保存路径"), OutExec(), OutString("image_path", "图像路径")]),
         Executor(NodeKind.ShowMessage, "show_message", [InExec(), InString("text", "文本"), OutExec(), OutBool("result", "结果")]),
         BuiltIn(NodeKind.FunctionEntry, "function_entry", [OutExec()], canCreate: false, canDelete: false),

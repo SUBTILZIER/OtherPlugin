@@ -30,7 +30,7 @@ internal sealed class ScriptExecutionCoordinator
         _prepareReadModel = prepareReadModel ?? throw new ArgumentNullException(nameof(prepareReadModel));
     }
 
-    public async Task<ScriptExecutionStartResult> RunActiveAsync()
+    public async Task<ScriptExecutionStartResult> RunActiveAsync(Runtime.DebugLaunch? launch = null)
     {
         ContentAssetViewModel? asset = _getActiveAsset();
         if (asset?.Kind != ContentAssetKind.Script)
@@ -40,7 +40,7 @@ internal sealed class ScriptExecutionCoordinator
         if (readModel is null)
             return ScriptExecutionStartResult.CompilationNotReady;
 
-        await _getExecutionController().RunAsync(readModel, asset.Id);
+        await _getExecutionController().RunAsync(readModel, asset.Id, launch);
         return ScriptExecutionStartResult.Started;
     }
 }

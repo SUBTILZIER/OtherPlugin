@@ -46,11 +46,12 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
 
     private static NodeExecutionResult ExecuteWaitImage(NodeExecutionRequest request, bool waitDisappear)
     {
+        request.Context.Remove(request.Node.Id, "center");
         string rawPath = ResolveString(request, "image_path", request.Node.Text, out bool missingInput);
         if (missingInput)
             return WarnResult(request, "图像节点：查找目标输入已连接，但上游没有输出。继续执行。");
 
-        string imagePath = ResolvePath(rawPath, request.BaseDirectory);
+        string imagePath = ImageAssetStore.Resolve(rawPath, request.BaseDirectory);
         request.Context.Set(request.Node.Id, "image_path", imagePath);
 
         if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
@@ -61,7 +62,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         if (sourceMode == ImageSearchSourceMode.ManualImage && missingSourceInput)
             return WarnResult(request, "图像节点：查找源输入已连接，但上游没有输出。继续执行。");
 
-        string sourcePath = sourceMode == ImageSearchSourceMode.ManualImage ? ResolvePath(rawSourcePath, request.BaseDirectory) : string.Empty;
+        string sourcePath = sourceMode == ImageSearchSourceMode.ManualImage ? ImageAssetStore.Resolve(rawSourcePath, request.BaseDirectory) : string.Empty;
         if (sourceMode == ImageSearchSourceMode.ManualImage && (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)))
             return WarnResult(request, $"图像节点：查找源不存在：{sourcePath}。继续执行。");
 
@@ -74,11 +75,16 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         string sourceLabel = sourceMode == ImageSearchSourceMode.RealtimeScreenshot ? "实时截屏" : sourcePath;
         Logger.Info($"等待图片开始：源={sourceLabel}，目标={imagePath}，超时={(timeoutMs == 0 ? "不超时" : timeoutMs + "ms")}，间隔={intervalMs}ms，阈值={threshold}%");
 
-        while (timeoutMs == 0 || Environment.TickCount64 - start <= timeoutMs)
+        while (timeoutMs == 0 || Environment.TickCount64 - start < timeoutMs)
         {
             request.CancellationToken.ThrowIfCancellationRequested();
             attempt++;
-            var match = RunFindImage(request, imagePath, sourceMode, sourcePath, threshold);
+            long remaining = timeoutMs == 0 ? 30000 : timeoutMs - (Environment.TickCount64 - start);
+            if (remaining <= 0) break;
+            var match = RunFindImage(request, imagePath, sourceMode, sourcePath, threshold,
+                TimeSpan.FromMilliseconds(Math.Min(30000, remaining)));
+            request.CancellationToken.ThrowIfCancellationRequested();
+            if (timeoutMs != 0 && (Environment.TickCount64 - start >= timeoutMs || match.TimedOut && remaining <= 30000)) break;
             if (!match.ScriptSuccess)
             {
                 request.Context.Set(request.Node.Id, "result", false);
@@ -111,7 +117,9 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
                 return NodeExecutionResult.Ok("图像节点完成。");
             }
 
-            CancellationWait.WaitOrThrow(intervalMs, request.CancellationToken);
+            long sleep = timeoutMs == 0 ? intervalMs : Math.Min(intervalMs, timeoutMs - (Environment.TickCount64 - start));
+            if (sleep <= 0) break;
+            CancellationWait.WaitOrThrow((int)sleep, request.CancellationToken);
         }
 
         request.Context.Set(request.Node.Id, "result", false);
@@ -359,13 +367,6 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
     private static bool ParseBool(string? value) =>
         bool.TryParse(value, out bool result) && result;
 
-    private static string ResolvePath(string? path, string baseDirectory)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return string.Empty;
-        return Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(baseDirectory, path));
-    }
-
     private static ImageSearchSourceMode ParseImageSourceMode(string? value) =>
         Enum.TryParse(value, true, out ImageSearchSourceMode mode)
             ? mode
@@ -376,7 +377,8 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         string imagePath,
         ImageSearchSourceMode sourceMode,
         string sourcePath,
-        int threshold)
+        int threshold,
+        TimeSpan timeout)
     {
         string scriptPath = Path.Combine(AppContext.BaseDirectory, "Python", "find_image.py");
         var result = request.Adapters.Python.RunJsonScript(
@@ -388,20 +390,24 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
                 source_image_path = sourcePath,
                 threshold_percent = threshold,
             },
-            TimeSpan.FromSeconds(30),
+            timeout,
             request.CancellationToken);
 
         if (!result.Success)
-            return new ImageMatchResult(false, false, 0, 0, 0, result.Message);
+            return new ImageMatchResult(false, false, 0, 0, 0, result.Message, result.TimedOut);
 
-        using JsonDocument doc = JsonDocument.Parse(result.Stdout);
-        JsonElement root = doc.RootElement;
-        bool found = root.TryGetProperty("found", out JsonElement foundProp) && foundProp.GetBoolean();
-        int centerX = found ? root.GetProperty("centerX").GetInt32() : 0;
-        int centerY = found ? root.GetProperty("centerY").GetInt32() : 0;
-        double score = root.TryGetProperty("score", out JsonElement scoreProp) ? scoreProp.GetDouble() : 0;
-        return new ImageMatchResult(true, found, centerX, centerY, score, string.Empty);
+        try
+        {
+            var report = ImageRecognitionReport.Parse(result.Stdout);
+            if (report.TooLarge) return new(false, false, 0, 0, 0, report.Summary);
+            var hit = report.Hits.FirstOrDefault();
+            return new(true, report.Found, hit?.CenterX ?? 0, hit?.CenterY ?? 0, report.Score, "");
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
+        {
+            return new(false, false, 0, 0, 0, $"识别结果无效：{ex.Message}");
+        }
     }
 
-    private sealed record ImageMatchResult(bool ScriptSuccess, bool Found, int CenterX, int CenterY, double Score, string Message);
+    private sealed record ImageMatchResult(bool ScriptSuccess, bool Found, int CenterX, int CenterY, double Score, string Message, bool TimedOut = false);
 }

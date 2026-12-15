@@ -51,7 +51,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly FinalCodePreviewService _finalCodePreviewService = new();
     private readonly PythonEnvironmentService _pythonEnvironmentService = new();
     private readonly NodeRegistry _nodeRegistry = NodeRegistry.CreateDefault();
-    private readonly Interaction.EditorCommandRouter _editorCommandRouter = new();
+    private Interaction.EditorCommandRouter _editorCommandRouter => _appSettings.CommandRouter;
     private readonly LayoutStateService _layoutStateService = new();
     private readonly Adapters.RuntimeAdapters _runtimeAdapters;
     private readonly Runtime.GraphRuntimeExecutor _runtimeExecutor;
@@ -90,7 +90,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private InspectorController _inspectorController = null!;
     private PinConnectionController _pinConnectionController = null!;
     private LogPanelController _logPanelController = null!;
-    private GraphImportDropController _graphImportDropController = null!;
+    private readonly GraphImportDropController _graphImportDropController;
     private MousePickController _mousePickController = null!;
     private ScriptHotkeyService _scriptHotkeyService = null!;
     private HotkeyCaptureCoordinator _hotkeyCaptureCoordinator = null!;
@@ -130,13 +130,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow()
     {
         LoadAppSettings();
+        _graphImportDropController = new GraphImportDropController(this, ImportGraphFromPath);
         DataContext = this;
         _graphCompileService = new GraphCompileService(_callableGraphResolver);
         var wpfRuntimeUi = new WpfRuntimeUiAdapter(this);
         _pythonEnvironmentService.SetNotificationSink(wpfRuntimeUi);
         _runtimeAdapters = new Adapters.RuntimeAdapters(_pythonEnvironmentService, wpfRuntimeUi);
-        _runtimeExecutor = new Runtime.GraphRuntimeExecutor(_runtimeAdapters, _nodeRegistry);
+        _runtimeExecutor = new Runtime.GraphRuntimeExecutor(_runtimeAdapters, _nodeRegistry) { Journal = _journal };
         InitializeComponent();
+        // Keep the whole title bar and drawer on screen at the current desktop DPI.
+        Width = Math.Min(Width, Math.Max(MinWidth, SystemParameters.WorkArea.Width - 24));
+        Height = Math.Min(Height, Math.Max(MinHeight, SystemParameters.WorkArea.Height - 24));
         _workspaceCommitService = new WorkspaceCommitService(GetSessionActiveAssetController);
         _workspaceReadModelService = new WorkspaceReadModelService(() => ContentBrowserItems);
         _workspacePersistenceService = new WorkspacePersistenceService(
@@ -153,7 +157,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _workspaceCommitService,
             () => _editorSessions,
             () => _activeEditorSession,
-            () => _activeContentAsset,
+            () => _activeContentAsset ?? PreviewScript,
             () => ContentBrowserItems,
             ApplyInspectorChanges);
         _scriptExecutionCoordinator = new ScriptExecutionCoordinator(
@@ -164,6 +168,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         InitializeControllers();
         InitializeServices();
         InitializeEditor();
+        InitializeWorkbench();
         SetupNotifyIcon();
         UpdateChromeState();
     }
@@ -192,7 +197,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             bool isManualDebugRunning = _executionController?.IsManualDebugRunning ?? false;
             bool isHotkeyRunActive = _scriptRunManager.IsAnyHotkeyRunActive;
             IsExecuting = isManualDebugRunning || isHotkeyRunActive;
+            if (IsExecuting && _mousePickController.IsActive) _mousePickController.Stop();
             UpdateExecutionFreezeState();
+            if (IsExecuting) _journalTimer.Start();
+            else _journalTimer.Stop();
+            PumpJournal();
+            RefreshDebugControls();
             StopExecutionButton.Visibility = IsExecuting ? Visibility.Visible : Visibility.Collapsed;
             StopExecutionButton.ToolTip = isManualDebugRunning && isHotkeyRunActive
                 ? "停止手动调试和全部热键脚本"
@@ -237,15 +247,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         string message = isManualDebugRunning && isHotkeyRunActive
             ? "Esc 仅停止手动调试；终止热键停止对应脚本；顶部停止按钮停止全部。"
             : isHotkeyRunActive
-                ? "请使用对应终止热键或顶部停止按钮结束脚本。"
-                : "按 Esc 或顶部停止按钮结束调试。";
+                ? "按配置运行中  ·  使用终止热键或顶部停止按钮"
+                : "试跑中  ·  Esc 停止";
 
         foreach (var session in _editorSessions)
         {
             if (session.Surface is { } surface)
             {
+                if (IsExecuting)
+                {
+                    session.SurfaceContext?.CloseNodePalette();
+                    session.SurfaceContext?.NodeDragSelectionController.CancelDrag();
+                    session.SurfaceContext?.NodeDragSelectionController.CancelSelection();
+                    session.SurfaceContext?.PinConnectionController.Cancel(null);
+                }
+                session.DetachedWindow?.SetRunning(IsExecuting);
                 surface.IsExecutionFrozen = IsExecuting;
+                surface.UpdateFirstStep();
                 surface.ExecutionFreezeMessage = message;
+                surface.GraphSidebar.IsEnabled = surface.InspectorPanel.IsEnabled = !IsExecuting;
             }
         }
 
@@ -337,14 +357,28 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (EditorActionToolbarGroup is null || RunGraphButton is null)
             return;
 
-        bool hasEditableAsset = _activeContentAsset?.Kind is ContentAssetKind.Script or ContentAssetKind.FunctionLibrary;
-        EditorActionToolbarGroup.Visibility = hasEditableAsset ? Visibility.Visible : Visibility.Collapsed;
-
-        bool canRunScript = _activeContentAsset?.Kind == ContentAssetKind.Script;
-        RunGraphButton.IsEnabled = canRunScript && !IsExecuting;
-        RunGraphButton.ToolTip = canRunScript
-            ? "执行当前脚本的主事件图。"
-            : "只有脚本资产可执行。";
+        ObserveWorkbenchSession();
+        bool hasEditor = _activeEditorSession is not null;
+        bool hasGraph = hasEditor && _activeAssetController?.ActiveItem is not null;
+        bool script = _activeContentAsset?.Kind == ContentAssetKind.Script;
+        CommandStrip.Visibility = _focusMode && !IsExecuting ? Visibility.Collapsed : Visibility.Visible;
+        RestoreFocusButton.Visibility = _focusMode ? Visibility.Visible : Visibility.Collapsed;
+        GraphTools.Visibility = hasEditor ? Visibility.Visible : Visibility.Collapsed;
+        EditorActionToolbarGroup.Visibility = hasEditor || IsExecuting ? Visibility.Visible : Visibility.Collapsed;
+        RunOptionsButton.Visibility = RunGraphButton.Visibility = script && !IsExecuting ? Visibility.Visible : Visibility.Collapsed;
+        RunGraphButton.IsEnabled = script && !IsExecuting;
+        RunGraphButton.ToolTip = $"试跑一次主事件图，不使用循环设置。Esc 停止。    {ShortcutText(Interaction.EditorShortcutAction.TrialRun)}";
+        CompileGraphButton.IsEnabled = hasEditor && !IsExecuting;
+        AddNodeButton.IsEnabled = hasGraph && !IsExecuting;
+        ArrangeButton.IsEnabled = hasGraph && !IsExecuting && _editorService.Nodes.Count >= 2;
+        FitButton.IsEnabled = SearchGraphButton.IsEnabled = CodeButton.IsEnabled = hasGraph;
+        FileMenuButton.IsEnabled = SaveButton.IsEnabled = NewAssetButton.IsEnabled = !IsExecuting;
+        EditorWindowBar.IsEnabled = AssetsPanel.IsEnabled = EmptyEditorPanel.IsEnabled = !IsExecuting;
+        MousePickButton.IsEnabled = !IsExecuting;
+        FocusButton.IsEnabled = hasEditor;
+        PositionText.Text = hasGraph
+            ? $"{_activeAssetController!.ActiveItem!.Name}   ·   {_editorService.Nodes.Count} 个节点" : string.Empty;
+        UpdateHistoryButtons();
     }
 
     private void RefreshMainEditorSessions()

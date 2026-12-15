@@ -211,7 +211,8 @@ public partial class MainWindow
             {
                 item.Name = newName;
                 item.IsDirty = true;
-                PersistAssetLibrary();
+                CheckpointWorkspace();
+                RefreshRecentItems();
                 SetStatus($"已重命名资产：{newName}");
             }
 

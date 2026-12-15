@@ -21,13 +21,14 @@ public sealed class EditorSessionViewModel : ObservableObject, IDisposable
     private GraphListItemViewModel? _selectedFunctionItem;
     private double _left = 48;
     private double _top = 42;
-    private double _width = 920;
-    private double _height = 560;
+    private double _width = 1240;
+    private double _height = 780;
     private bool _disposed;
 
     public EditorSessionViewModel(ContentAssetViewModel contentAsset)
     {
         ContentAsset = contentAsset;
+        ContentAsset.PropertyChanged += AssetChanged;
         GraphListItems = new ObservableCollection<GraphListItemViewModel>(contentAsset.EventGraphs);
         FunctionListItems = new ObservableCollection<GraphListItemViewModel>(contentAsset.Functions);
         RefreshDirtyState();
@@ -71,6 +72,13 @@ public sealed class EditorSessionViewModel : ObservableObject, IDisposable
     public string? ActiveGraphItemId { get; set; }
 
     public GraphAssetKind? ActiveGraphKind { get; set; }
+
+    private void AssetChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ContentAsset.Name)) return;
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(DisplayTitle));
+    }
 
     public string Title => ContentAsset.Name;
 
@@ -167,6 +175,7 @@ public sealed class EditorSessionViewModel : ObservableObject, IDisposable
             return;
 
         _disposed = true;
+        ContentAsset.PropertyChanged -= AssetChanged;
         SurfaceContext?.Dispose();
         CommandService?.Clear();
         CommandService = null;

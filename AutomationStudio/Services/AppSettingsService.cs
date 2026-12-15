@@ -23,7 +23,7 @@ public sealed class AppSettings
     public string? ContentBrowserTypeFilter { get; set; }
     public AppThemeMode ThemeMode { get; set; } = AppThemeMode.Dark;
 
-    public string AccentColor { get; set; } = "#3E9BB5";
+    public string AccentColor { get; set; } = "#54C9B8";
 
     public double AccentOpacity { get; set; } = 0.62;
 
@@ -31,17 +31,22 @@ public sealed class AppSettings
 
     public bool HighContrastTooltips { get; set; } = true;
 
-    public double GraphSidebarWidth { get; set; } = 224;
-    public double InspectorWidth { get; set; } = 420;
-    public double LogPanelHeight { get; set; } = 280;
+    public double GraphSidebarWidth { get; set; } = 192;
+    public double InspectorWidth { get; set; } = 336;
+    public double LogPanelHeight { get; set; } = 220;
     public double ContentTreeWidth { get; set; } = 180;
+    public bool AssetListView { get; set; }
     public Dictionary<string, bool> InspectorSectionStates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> EditorShortcuts { get; set; } = Interaction.ShortcutBindingService.CreateDefaults();
+    public List<string> RecentAssetIds { get; set; } = [];
+    [JsonIgnore]
+    internal Interaction.EditorCommandRouter CommandRouter { get; } = new();
     public AppSettings Clone() => new()
     {
         ContentBrowserFilter = ContentBrowserFilter,
         ContentBrowserTypeFilter = ContentBrowserTypeFilter,
         ThemeMode = ThemeMode,
+        RecentAssetIds = RecentAssetIds?.Take(6).ToList() ?? [],
         AccentColor = AccentColor,
         AccentOpacity = AccentOpacity,
         WindowCloseAction = WindowCloseAction,
@@ -50,6 +55,7 @@ public sealed class AppSettings
         InspectorWidth = InspectorWidth,
         LogPanelHeight = LogPanelHeight,
         ContentTreeWidth = ContentTreeWidth,
+        AssetListView = AssetListView,
         InspectorSectionStates = InspectorSectionStates is null
             ? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, bool>(InspectorSectionStates, StringComparer.OrdinalIgnoreCase),
@@ -60,21 +66,23 @@ public sealed class AppSettings
 
     public void Normalize()
     {
+        RecentAssetIds = (RecentAssetIds ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(6).ToList();
         ContentBrowserFilter ??= string.Empty;
         ContentBrowserFilter = string.Join(
             " ",
             ContentBrowserFilter
                 .Split([' ', '\t', '/', '\\'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         if (!AppThemeService.TryParseColor(AccentColor, out _))
-            AccentColor = "#3E9BB5";
+            AccentColor = "#54C9B8";
         AccentOpacity = Math.Clamp(AccentOpacity, 0.18, 1.0);
-        GraphSidebarWidth = Math.Clamp(GraphSidebarWidth, 180, 420);
-        InspectorWidth = Math.Clamp(InspectorWidth, 420, 720);
-        LogPanelHeight = Math.Clamp(LogPanelHeight, 180, 2000);
+        GraphSidebarWidth = Math.Clamp(GraphSidebarWidth, 168, 420);
+        InspectorWidth = Math.Clamp(InspectorWidth, 300, 720);
+        LogPanelHeight = Math.Clamp(LogPanelHeight, 150, 2000);
         ContentTreeWidth = Math.Clamp(ContentTreeWidth, 120, 420);
         InspectorSectionStates ??= new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         EditorShortcuts ??= Interaction.ShortcutBindingService.CreateDefaults();
         Interaction.ShortcutBindingService.Normalize(EditorShortcuts);
+        CommandRouter.Configure(EditorShortcuts);
     }
 }
 

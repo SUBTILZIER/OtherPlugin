@@ -8,6 +8,13 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
+    // A preview is not an edit session. Only the visible preview owns these commands;
+    // selection in a hidden content browser must never start an unrelated script.
+    private ContentAssetViewModel? PreviewScript =>
+        _editorSessions.Count == 0 && EmptyEditorPanel is { Visibility: Visibility.Visible,
+            Child: ScriptPropertiesSummaryControl { Asset: { } script } } &&
+        ContentBrowserItems.Contains(script) ? script : null;
+
     private ScriptPropertiesSummaryControl CreateScriptPropertiesSummary(ContentAssetViewModel asset, bool overview = false) =>
         new(
             asset,
@@ -70,7 +77,6 @@ public partial class MainWindow
 
     internal void HideScriptPropertiesInInspector(EditorSurfaceControl surface)
     {
-        surface.ScriptPropertiesSummaryHost.Content = null;
         surface.ScriptPropertiesSummaryHost.Visibility = Visibility.Collapsed;
         surface.NodeBasicsSection.Visibility = Visibility.Visible;
         surface.NodeBasicsPanel.Visibility = Visibility.Visible;
@@ -87,20 +93,10 @@ public partial class MainWindow
         surface.InspectorHintTextBlock.Text = $"当前脚本：{asset.Name}";
         surface.NodeBasicsSection.Visibility = Visibility.Collapsed;
         surface.NodeBasicsPanel.Visibility = Visibility.Collapsed;
-        surface.ScriptPropertiesSummaryHost.Content = CreateScriptPropertiesSummary(asset);
+        if (surface.ScriptPropertiesSummaryHost.Content is not ScriptPropertiesSummaryControl current ||
+            !ReferenceEquals(current.Asset, asset))
+            surface.ScriptPropertiesSummaryHost.Content = CreateScriptPropertiesSummary(asset);
         surface.ScriptPropertiesSummaryHost.Visibility = Visibility.Visible;
         return true;
-    }
-
-    private void RefreshVisibleScriptPropertiesSummaries()
-    {
-        if (EmptyEditorPanel.Child is ScriptPropertiesSummaryControl emptySummary)
-            emptySummary.Refresh();
-
-        foreach (var session in _editorSessions)
-        {
-            if (session.Surface?.ScriptPropertiesSummaryHost.Content is ScriptPropertiesSummaryControl inspectorSummary)
-                inspectorSummary.Refresh();
-        }
     }
 }

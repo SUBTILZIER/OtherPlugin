@@ -38,6 +38,7 @@ public sealed class GraphEditorService
     public string? CurrentGraphPath { get; private set; }
 
     public GraphAssetKind CurrentAssetKind { get; private set; } = GraphAssetKind.EventGraph;
+    public GraphEntryRole? CurrentEntryRole { get; private set; } = GraphEntryRole.MainEvent;
 
     public event Action? GraphChanged;
     public event Action<string>? StatusChanged;
@@ -68,6 +69,7 @@ public sealed class GraphEditorService
 
     public void NewMainEventGraph()
     {
+        CurrentEntryRole = GraphEntryRole.MainEvent;
         CurrentAssetKind = GraphAssetKind.EventGraph;
         ClearNodesAndConnections();
         CurrentGraphPath = null;
@@ -81,6 +83,7 @@ public sealed class GraphEditorService
 
     public void NewAuxiliaryEventGraph()
     {
+        CurrentEntryRole = GraphEntryRole.AuxiliaryEvent;
         CurrentAssetKind = GraphAssetKind.EventGraph;
         ClearNodesAndConnections();
         CurrentGraphPath = null;
@@ -91,6 +94,7 @@ public sealed class GraphEditorService
 
     public void NewFunctionGraph()
     {
+        CurrentEntryRole = null;
         CurrentAssetKind = GraphAssetKind.Function;
         ClearNodesAndConnections();
         CurrentGraphPath = null;
@@ -115,7 +119,7 @@ public sealed class GraphEditorService
         StatusChanged?.Invoke("已新建函数，并创建开始和返回节点。");
     }
 
-    public void SaveGraph(string? path = null)
+    public void SaveGraph(string? path = null, string? name = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -127,7 +131,7 @@ public sealed class GraphEditorService
             throw new InvalidOperationException("未指定保存路径。");
         }
 
-        var file = ExportGraphModel("自动化蓝图图谱");
+        var file = ExportGraphModel(name ?? "自动化蓝图图谱", CurrentAssetKind, CurrentEntryRole);
 
         AtomicJsonFileStore.Write(path, file, _jsonOptions);
         CurrentGraphPath = path;
@@ -141,7 +145,7 @@ public sealed class GraphEditorService
     {
         CurrentAssetKind = kind;
         EnsureNodeNumbers(kind);
-        entryRole ??= kind == GraphAssetKind.EventGraph ? GraphEntryRole.MainEvent : null;
+        entryRole ??= kind == GraphAssetKind.EventGraph ? CurrentEntryRole ?? GraphEntryRole.MainEvent : null;
         return new GraphFileModel
         {
             Name = name,
@@ -171,9 +175,18 @@ public sealed class GraphEditorService
         StatusChanged?.Invoke($"图谱已加载：{Path.GetFileName(path)}");
     }
 
-    public void LoadFromModel(GraphFileModel file)
+    public void LoadFromModel(GraphFileModel file) => LoadFromModel(file, null);
+
+    internal void LoadFromModel(GraphFileModel file, IReadOnlySet<string>? selectedIds)
+    {
+        // Publish the connected graph once, after both endpoints and selection exist.
+        RunBatchedEdit(() => LoadGraphCore(file, selectedIds));
+    }
+
+    private void LoadGraphCore(GraphFileModel file, IReadOnlySet<string>? selectedIds)
     {
         CurrentAssetKind = file.AssetKind;
+        CurrentEntryRole = file.AssetKind == GraphAssetKind.EventGraph ? file.EntryRole ?? GraphEntryRole.MainEvent : null;
         ClearNodesAndConnections();
 
         var nodesById = new Dictionary<string, NodeBaseViewModel>();
@@ -188,6 +201,7 @@ public sealed class GraphEditorService
             var node = NodeSerializer.FromFileModel(nodeFile);
             if (node is null) continue;
 
+            node.IsSelected = selectedIds?.Contains(node.Id) == true;
             AddNodeCore(node, file.AssetKind);
             nodesById.Add(node.Id, node);
         }
@@ -464,6 +478,65 @@ public sealed class GraphEditorService
                 RemoveNode(node);
             }
         });
+    }
+
+    // Shift+Delete applies only to a single, unambiguous chain. It must never
+    // guess a branch, silently cut data consumers or connect a cycle to itself.
+    internal bool DeleteAndReconnect()
+    {
+        var selection = Nodes.Where(n => n.IsSelected).ToHashSet();
+        if (selection.Count == 0 || selection.Any(n => !n.CanDelete ||
+            n.InputPins.Count(p => p.IsExecution) != 1 || n.OutputPins.Count(p => p.IsExecution) != 1)) return false;
+        var incoming = Connections.Where(c => c.SourcePin.IsExecution && selection.Contains(c.TargetPin.Owner)).ToList();
+        var outgoing = Connections.Where(c => selection.Contains(c.SourcePin.Owner) && !selection.Contains(c.TargetPin.Owner)).ToList();
+        var entry = incoming.Where(c => !selection.Contains(c.SourcePin.Owner)).ToList();
+        if (entry.Count != 1 || outgoing.Count != 1 || !outgoing[0].SourcePin.IsExecution ||
+            incoming.Count != selection.Count ||
+            !CanConnect(entry[0].SourcePin, outgoing[0].TargetPin, out _)) return false;
+        var remaining = new HashSet<NodeBaseViewModel>(selection);
+        var current = entry[0].TargetPin.Owner;
+        while (remaining.Remove(current))
+        {
+            var next = Connections.Where(c => c.SourcePin.Owner == current && c.SourcePin.IsExecution).ToList();
+            if (next.Count != 1) return false;
+            current = next[0].TargetPin.Owner;
+        }
+        if (remaining.Count != 0 || current != outgoing[0].TargetPin.Owner) return false;
+        RunBatchedEdit(() =>
+        {
+            RemoveSelectedNodes();
+            CreateConnection(entry[0].SourcePin, outgoing[0].TargetPin);
+        });
+        return true;
+    }
+
+    internal bool InsertExecutionNode(ConnectionViewModel wire, NodeBaseViewModel node, bool existing = false)
+    {
+        // An implicit insertion must never guess a branch, drop another wire, or
+        // split a stale path that was rebuilt while the palette was open.
+        if (!Connections.Contains(wire) || !wire.SourcePin.IsExecution || !wire.TargetPin.IsExecution ||
+            !node.CanDelete || (existing
+                ? !Nodes.Contains(node) || Connections.Any(c => c.SourcePin.IsExecution &&
+                    (c.SourcePin.Owner == node || c.TargetPin.Owner == node))
+                : Nodes.Any(n => n.Id == node.Id)) ||
+            node.InputPins.Count(p => p.IsExecution) != 1 || node.OutputPins.Count(p => p.IsExecution) != 1 ||
+            Connections.Count(c => c.SourcePin == wire.SourcePin) != 1)
+            return false;
+        var input = node.InputPins.Single(p => p.IsExecution);
+        var output = node.OutputPins.Single(p => p.IsExecution);
+        if (!CanConnect(wire.SourcePin, input, out _) || !CanConnect(output, wire.TargetPin, out _))
+            return false;
+
+        RunBatchedEdit(() =>
+        {
+            if (!existing) AddNode(node);
+            RemoveConnection(wire);
+            CreateConnection(wire.SourcePin, input);
+            CreateConnection(output, wire.TargetPin);
+            UpdatePinConnectionStates();
+        });
+        StatusChanged?.Invoke($"已插入：{node.Title}。");
+        return true;
     }
 
     public void CreateConnection(PinViewModel sourcePin, PinViewModel targetPin)
@@ -851,6 +924,9 @@ public sealed class GraphEditorService
         });
     }
 
+    internal static bool CompatibleKinds(PinKind output, PinKind input) =>
+        output == input || (input == PinKind.String && output != PinKind.Execution);
+
     public bool CanConnect(PinViewModel sourcePin, PinViewModel targetPin, out string reason)
     {
         if (sourcePin.Owner == targetPin.Owner)
@@ -866,8 +942,7 @@ public sealed class GraphEditorService
         }
 
         // String input pins accept any type (Boolean, Vector2D, String) via ToString()
-        bool targetIsString = targetPin.Kind == PinKind.String;
-        if (sourcePin.Kind != targetPin.Kind && !targetIsString)
+        if (!CompatibleKinds(sourcePin.Kind, targetPin.Kind))
         {
             reason = $"引脚类型不匹配：{sourcePin.KindLabel} 不能连接到 {targetPin.KindLabel}。";
             return false;
@@ -906,6 +981,8 @@ public sealed class GraphEditorService
         _connectionPathsDirty = false;
         RebuildConnectionPaths();
     }
+
+    internal void NotifyMetadataChanged() => RaiseGraphChanged();
 
     private void RaiseGraphChanged()
     {

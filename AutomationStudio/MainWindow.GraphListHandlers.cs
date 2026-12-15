@@ -129,6 +129,8 @@ public partial class MainWindow
 
     private void LoadGraphItem(GraphListController controller, GraphListItemViewModel item, bool snapshotCurrent)
     {
+        if (snapshotCurrent && ReferenceEquals(_activeAssetController, controller) && ReferenceEquals(controller.ActiveItem, item))
+            return;
         if (snapshotCurrent)
             SnapshotActiveAsset();
 
@@ -136,7 +138,7 @@ public partial class MainWindow
         controller.LoadItem(item, snapshotCurrent: false, persistAfterLoad: false);
         var session = GetOperationEditorSession();
         SetSessionActiveGraphController(session, controller);
-        _graphCommandService.Clear();
+
     }
 
     private void GraphNameTextBox_KeyDown(object sender, KeyEventArgs e)
@@ -160,7 +162,7 @@ public partial class MainWindow
 
         item.IsDirty = true;
         MarkCurrentContentDirty();
-        PersistAssetLibrary();
+        CheckpointWorkspace();
         SetStatus(item.IsPublicToLibrary
             ? $"已公开到库：{item.Name}"
             : $"已取消公开到库：{item.Name}");
@@ -217,6 +219,7 @@ public partial class MainWindow
             return;
         }
 
+        surface.UpdateGraphContext();
         UpdateGraphSection(_graphListController, surface.EventGraphPanel, surface.EventGraphSection, surface.EventGraphSectionToggle, surface.GraphListBox, showEvent);
         UpdateGraphSection(_functionListController, surface.FunctionPanel, surface.FunctionSection, surface.FunctionSectionToggle, surface.FunctionListBox, showFunction);
         surface.EventGraphDirtyBadge.Visibility = showEvent && _graphListController.HasCompileDirtyItems ? Visibility.Visible : Visibility.Collapsed;

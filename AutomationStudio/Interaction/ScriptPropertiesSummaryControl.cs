@@ -35,13 +35,13 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
     private readonly Action? _compileAction;
     private readonly Action? _runAction;
     private readonly ScriptRunSettings _draft;
-    private readonly WpfRadioButton _countRadio = new() { Content = "按次数循环" };
-    private readonly WpfRadioButton _untilStoppedRadio = new() { Content = "循环到按终止键为止" };
-    private readonly WpfRadioButton _durationRadio = new() { Content = "循环一段时间" };
+    private readonly WpfRadioButton _countRadio = new() { Content = "重复执行" };
+    private readonly WpfRadioButton _untilStoppedRadio = new() { Content = "持续运行至终止热键" };
+    private readonly WpfRadioButton _durationRadio = new() { Content = "按时长运行" };
     private readonly WpfTextBox _loopCountBox = TextBox("1", 56);
-    private readonly WpfTextBox _hoursBox = TextBox("0", 52);
-    private readonly WpfTextBox _minutesBox = TextBox("0", 52);
-    private readonly WpfTextBox _secondsBox = TextBox("0", 52);
+    private readonly WpfTextBox _hoursBox = TextBox("0", 42);
+    private readonly WpfTextBox _minutesBox = TextBox("0", 42);
+    private readonly WpfTextBox _secondsBox = TextBox("0", 42);
     private readonly WpfCheckBox _preventDuplicateCheck = new() { Content = "禁止重复运行" };
     private readonly TextBlock _startHotkeyText = new();
     private readonly TextBlock _stopHotkeyText = new();
@@ -154,7 +154,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             _enabledBadgeText.Text = enabled ? "已启用" : "已停用";
             _enabledBadge.ToolTip = _asset.ScriptEnabledToolTip;
             SetResource(_enabledBadge, Border.BackgroundProperty, enabled ? "EditorSectionHeaderAccentBrush" : "EditorDisabledChipBrush");
-            SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, enabled ? "EditorSelectedAccentBrush" : "DisabledForegroundBrush");
+            SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, enabled ? "NodeEntryBrush" : "DisabledForegroundBrush");
         }
         finally
         {
@@ -167,8 +167,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         var root = new Border
         {
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(0, 0, 0, 12),
-            MaxWidth = 980,
+            Padding = _openMainGraphAction is null ? new Thickness(0, 0, 0, 6) : new Thickness(24, 20, 24, 22),
+            MaxWidth = 1020,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Top,
         };
@@ -203,11 +203,14 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
         var title = new TextBlock
         {
-            Text = "脚本工作台",
-            FontSize = 20,
+            Text = _openMainGraphAction is null ? "脚本设置" : _asset.Name,
+            FontSize = _openMainGraphAction is null ? 16 : 21,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             FontWeight = FontWeights.SemiBold,
         };
         SetResource(title, TextBlock.ForegroundProperty, "EditorTextBrightBrush");
+        if (_openMainGraphAction is not null)
+            title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(ContentAssetViewModel.Name)) { Source = _asset });
         var titleRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 2) };
         DockPanel.SetDock(enabledControls, Dock.Right);
         titleRow.Children.Add(enabledControls);
@@ -216,9 +219,10 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
         var assetName = new TextBlock
         {
-            Text = $"{_asset.Name}  ·  脚本设置与快捷键",
+            Text = _openMainGraphAction is null ? "循环设置仅用于按配置运行和热键启动。" : "脚本工作台  /  运行设置与热键",
+            TextTrimming = TextTrimming.CharacterEllipsis,
             FontSize = 12,
-            Margin = new Thickness(0, 3, 0, 18),
+            Margin = new Thickness(0, 5, 0, 14),
         };
         SetResource(assetName, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
         body.Children.Add(assetName);
@@ -231,11 +235,11 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
                 Margin = new Thickness(0, 0, 0, 16),
             };
             if (_openMainGraphAction is not null)
-                quickActions.Children.Add(ActionButton("打开主图", _openMainGraphAction));
+                quickActions.Children.Add(ActionButton("打开主图", _openMainGraphAction, primary: true));
             if (_compileAction is not null)
                 quickActions.Children.Add(ActionButton("编译", _compileAction));
             if (_runAction is not null)
-                quickActions.Children.Add(ActionButton("执行脚本", _runAction));
+                quickActions.Children.Add(ActionButton("试跑一次", _runAction));
             body.Children.Add(quickActions);
         }
 
@@ -247,13 +251,20 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         var settingsGrid = new Grid();
         settingsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         settingsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var runSection = Section("运行设置",
+        var duration = Row(_hoursBox, Label("时"), _minutesBox, Label("分"), _secondsBox, Label("秒"));
+        duration.Visibility = Visibility.Collapsed;
+        _durationRadio.Checked += (_, _) => duration.Visibility = Visibility.Visible;
+        _durationRadio.Unchecked += (_, _) => duration.Visibility = Visibility.Collapsed;
+        _countRadio.Checked += (_, _) => _loopCountBox.IsEnabled = true;
+        _countRadio.Unchecked += (_, _) => _loopCountBox.IsEnabled = false;
+        _loopCountBox.IsEnabled = false;
+        var runSection = Section("循环设置",
             Row(_countRadio, _loopCountBox, Label("次")),
             Row(_untilStoppedRadio),
-            Row(_durationRadio, _hoursBox, Label("小时"), _minutesBox, Label("分钟"), _secondsBox, Label("秒")),
+            Row(_durationRadio), duration,
             _preventDuplicateCheck);
 
-        var hotkeySection = Section("热键",
+        var hotkeySection = Section("全局热键",
             HotkeyRow("启动热键", _draft.StartHotkey, _startHotkeyText, _startPressCountBox, _startTriggerWindowBox),
             HotkeyRow("终止热键", _draft.StopHotkey, _stopHotkeyText, _stopPressCountBox, _stopTriggerWindowBox));
         Grid.SetColumn(runSection, 0);
@@ -264,7 +275,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         body.Children.Add(settingsGrid);
 
         SetResource(_statusText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-        _statusText.Margin = new Thickness(4, 0, 0, 10);
+        _statusText.Margin = new Thickness(4, 0, 0, 8);
+        _statusText.TextWrapping = TextWrapping.Wrap;
         body.Children.Add(_statusText);
 
         var buttons = new StackPanel
@@ -272,7 +284,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             Orientation = System.Windows.Controls.Orientation.Horizontal,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
         };
-        var save = Button("保存设置", 96);
+        var save = Button("保存设置", 94, primary: true);
         save.Click += (_, _) => Save();
         var reset = Button("还原", 72);
         SetResource(reset, WpfControl.BackgroundProperty, "InputBackgroundBrush");
@@ -407,17 +419,17 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         var keyBadge = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(5),
             Padding = new Thickness(10, 6, 10, 6),
-            MinWidth = 120,
+            MinWidth = 54,
             Child = keyText,
         };
         SetResource(keyBadge, Border.BackgroundProperty, "InputBackgroundBrush");
         SetResource(keyBadge, Border.BorderBrushProperty, "EditorPanelBorderBrush");
 
-        var change = Button("修改", 58);
+        var change = Button("设置", 52);
         change.Click += (_, _) => CaptureHotkey(settings, keyText);
-        var clear = Button("清空", 58);
+        var clear = Button("清空", 52);
         SetResource(clear, WpfControl.BackgroundProperty, "InputBackgroundBrush");
         clear.Click += (_, _) =>
         {
@@ -437,23 +449,23 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        AddToGrid(keyRow, Label("按键", 42), 0);
+
         AddToGrid(keyRow, keyBadge, 1);
         AddToGrid(keyRow, change, 2);
         AddToGrid(keyRow, clear, 3);
         stack.Children.Add(keyRow);
 
-        var triggerRow = new WrapPanel
+        var advanced = new StackPanel();
+        advanced.Children.Add(Row(Label("按下次数", 86), pressCount, Label("次")));
+        advanced.Children.Add(Row(Label("触发时间窗", 86), triggerWindow, Label("ms")));
+        var expander = new Expander
         {
-            Orientation = System.Windows.Controls.Orientation.Horizontal,
-            Margin = new Thickness(0, 2, 0, 0),
+            Header = "连续按键设置",
+            Content = advanced,
+            IsExpanded = settings.PressCount > 1,
         };
-        triggerRow.Children.Add(Label("按下次数", 66));
-        triggerRow.Children.Add(pressCount);
-        triggerRow.Children.Add(Label("触发时间阈值", 94));
-        triggerRow.Children.Add(triggerWindow);
-        triggerRow.Children.Add(Label("ms", 24));
-        stack.Children.Add(triggerRow);
+        SetResource(expander, WpfControl.ForegroundProperty, "EditorMutedTextBrush");
+        stack.Children.Add(expander);
 
         var hotkeyCard = new Border
         {
@@ -497,8 +509,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         var section = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(10),
             Margin = new Thickness(0, 0, 6, 12),
             Child = stack,
         };
@@ -543,8 +555,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             Text = text,
             Width = width,
             MinHeight = 30,
-            Margin = new Thickness(4, 0, 8, 0),
-            Padding = new Thickness(8, 5, 8, 5),
+            Margin = new Thickness(2, 0, 5, 0),
+            Padding = new Thickness(5, 3, 5, 3),
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         SetResource(textBox, WpfControl.BackgroundProperty, "InputBackgroundBrush");
@@ -553,7 +565,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         return textBox;
     }
 
-    private static WpfButton Button(string text, double width)
+    private static WpfButton Button(string text, double width, bool primary = false)
     {
         var button = new WpfButton
         {
@@ -561,19 +573,20 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             Width = width,
             MinHeight = 32,
             Margin = new Thickness(6, 0, 0, 0),
-            Padding = new Thickness(10, 5, 10, 5),
+            Padding = new Thickness(7, 4, 7, 4),
             FontWeight = FontWeights.SemiBold,
             Cursor = System.Windows.Input.Cursors.Hand,
         };
-        SetResource(button, WpfControl.BackgroundProperty, "AccentBrush");
-        SetResource(button, WpfControl.ForegroundProperty, "AccentForegroundBrush");
-        SetResource(button, WpfControl.BorderBrushProperty, "AccentBrush");
+        button.SetResourceReference(WpfButton.ContentTemplateProperty, "ActionCaption");
+        SetResource(button, WpfControl.BackgroundProperty, primary ? "AccentBrush" : "EditorFieldCardBrush");
+        SetResource(button, WpfControl.ForegroundProperty, primary ? "AccentForegroundBrush" : "EditorTextBrush");
+        SetResource(button, WpfControl.BorderBrushProperty, primary ? "AccentBrush" : "EditorPanelStrongBorderBrush");
         return button;
     }
 
-    private static WpfButton ActionButton(string text, Action action)
+    private static WpfButton ActionButton(string text, Action action, bool primary = false)
     {
-        var button = Button(text, text == "执行脚本" ? 96 : 88);
+        var button = Button(text, 92, primary);
         button.Click += (_, _) => action();
         return button;
     }

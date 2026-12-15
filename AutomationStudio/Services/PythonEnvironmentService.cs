@@ -35,6 +35,9 @@ internal sealed class PythonEnvironmentService : IDisposable
     private IUserNotificationSink _notificationSink = NullUserNotificationSink.Instance;
 
     public static PythonEnvironmentService Shared { get; } = new();
+    internal VisionWorker Vision { get; }
+
+    public PythonEnvironmentService() => Vision = new VisionWorker(this);
 
     internal void SetNotificationSink(IUserNotificationSink sink)
     {
@@ -246,6 +249,7 @@ internal sealed class PythonEnvironmentService : IDisposable
         }
 
         processJob?.Dispose();
+        Vision.Dispose();
         lock (_processGate)
             _activeProcesses.Clear();
     }

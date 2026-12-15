@@ -40,6 +40,7 @@ public sealed class NodeFactory
             NodeKind.WhileLoop => CreateWhileLoopNode(),
             NodeKind.ToDo => CreateToDoNode(),
             NodeKind.MultiThread => CreateMultiThreadNode(),
+            NodeKind.GetVariable or NodeKind.SetVariable => new VariableNodeViewModel(CreateNodeId(), kind),
             NodeKind.GetMousePosition => CreateCommonNode(NodeKind.GetMousePosition),
             NodeKind.KeyChord => CreateKeyChordNode(),
             NodeKind.WaitImage => CreateCommonNode(NodeKind.WaitImage),

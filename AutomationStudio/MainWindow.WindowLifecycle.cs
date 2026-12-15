@@ -12,6 +12,14 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
+    private bool _isReallyClosing;
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        InstallWindowPlacementHook();
+        InstallContentBrowserEnhancedInteractions();
+    }
+
     private WinFormsNotifyIcon? _notifyIcon;
     private TrayMenuWindow? _trayMenuWindow;
     private int _exitCleanupStarted;
@@ -83,6 +91,7 @@ public partial class MainWindow
 
     private void MinimizeToTray()
     {
+        _mousePickController.Stop();
         if (_notifyIcon is not null)
             _notifyIcon.Visible = true;
         Hide();
@@ -107,8 +116,8 @@ public partial class MainWindow
             NotifyLayoutChanged(layoutSurface);
             LayoutSaveTimer_Tick(null, EventArgs.Empty);
         }
-        if (ContentBrowserItems.Any(item => item.IsDirty) ||
-            GraphListItems.Concat(FunctionListItems).Any(item => item.IsDirty))
+        if (!HasUnsavedAssets()) ClearUnneededDraft();
+        else
         {
             bool resumeMousePickOnCancel = _mousePickController.IsActive;
             if (resumeMousePickOnCancel)
@@ -116,25 +125,16 @@ public partial class MainWindow
 
             MessageBoxResult result = ThemedDialog.ShowCustom(
                 this,
-                "存在未保存的资产，是否保存？",
+                "当前工作区有未保存的修改，包括已关闭的编辑页。\n选择「不保存」会放弃草稿，保留上次保存的版本。",
                 "是否保存",
                 MessageBoxImage.Question,
                 new ThemedDialogButton("保存", MessageBoxResult.Yes, true),
                 new ThemedDialogButton("不保存", MessageBoxResult.No),
                 new ThemedDialogButton("取消", MessageBoxResult.Cancel));
-            if (result == MessageBoxResult.Cancel)
+            if (!ApplyExitDecision(result))
             {
                 e.Cancel = true;
-                if (resumeMousePickOnCancel)
-                    _mousePickController.Start();
-                return;
-            }
-
-            if (result == MessageBoxResult.Yes && !SaveAllAssets())
-            {
-                e.Cancel = true;
-                if (resumeMousePickOnCancel)
-                    _mousePickController.Start();
+                if (resumeMousePickOnCancel) _mousePickController.Start();
                 return;
             }
         }
@@ -147,11 +147,30 @@ public partial class MainWindow
         CleanupForApplicationExit();
     }
 
+    private bool ApplyExitDecision(MessageBoxResult decision)
+    {
+        if (decision == MessageBoxResult.Yes) return SaveAllAssets();
+        if (decision != MessageBoxResult.No) return false;
+        try
+        {
+            _draftTimer.Stop();
+            _workspacePersistenceService.Recovery.Discard();
+            ShowDraftStatus("");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ThemedDialog.Show(this, ex.Message, "清理草稿失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+    }
+
     private void CleanupForApplicationExit()
     {
         if (Interlocked.Exchange(ref _exitCleanupStarted, 1) != 0)
             return;
 
+        _draftTimer.Stop();
         RuntimeShutdownGate.BeginShutdown();
         _mousePickController.Stop();
         _scriptRunManager.BeginShutdown();

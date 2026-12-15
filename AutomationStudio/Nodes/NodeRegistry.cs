@@ -39,6 +39,7 @@ public sealed class NodeRegistry
             new SelectWindowNodeExecutor(),
             new PrintLogNodeExecutor(),
             new FindImageNodeExecutor(),
+            new SetVariableNodeExecutor(),
             new CommonNodeExecutor(NodeKind.GetMousePosition),
             new CommonNodeExecutor(NodeKind.WaitImage),
             new CommonNodeExecutor(NodeKind.WaitImageDisappear),

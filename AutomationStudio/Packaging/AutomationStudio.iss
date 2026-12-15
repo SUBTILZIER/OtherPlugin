@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.2.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "artifacts\stage"
@@ -66,6 +66,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 #ifndef VerificationBuild
 [Icons]
 Name: "{group}\AutomationStudio"; Filename: "{app}\AutomationStudioWpf.exe"
+Name: "{group}\AutomationStudio 运行器"; Filename: "{app}\AutomationStudioWpf.exe"; Parameters: "--runner"
 Name: "{autodesktop}\AutomationStudio"; Filename: "{app}\AutomationStudioWpf.exe"; Tasks: desktopicon
 
 [Run]

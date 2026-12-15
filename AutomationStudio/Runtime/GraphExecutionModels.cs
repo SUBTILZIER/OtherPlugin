@@ -6,6 +6,7 @@ public sealed record GraphExecutionPlan(
     IReadOnlyList<GraphRuntimeNode> Nodes,
     IReadOnlyList<GraphRuntimeConnection> Connections)
 {
+    internal string GraphId { get; init; } = string.Empty;
     private GraphExecutionIndex? _index;
 
     internal GraphExecutionIndex Index => _index ??= new GraphExecutionIndex(Nodes, Connections);
@@ -168,6 +169,10 @@ public sealed record GraphRuntimeNode(
     // SelectWindow
     string? ProcessName)
 {
+    public VariableBinding? Variable { get; init; }
+    public bool Disabled { get; init; }
+    public bool Breakpoint { get; init; }
+
     public bool UseFindImageRegion { get; init; }
 
     public string? SourceImagePath { get; init; }
@@ -181,6 +186,9 @@ public sealed record GraphRuntimeNode(
     public double FindImageRegionWidth { get; init; }
 
     public double FindImageRegionHeight { get; init; }
+    public ImageMatchAlgorithm FindImageAlgorithm { get; init; }
+    public bool FindImageMultiScale { get; init; }
+    public int FindImageMaxMatches { get; init; } = 1;
 
     public string? ProgramPath { get; init; }
 

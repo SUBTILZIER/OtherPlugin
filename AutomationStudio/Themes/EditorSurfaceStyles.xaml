@@ -13,11 +13,11 @@
     </Style>
 
     <Style x:Key="EditorInspectorTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="Margin" Value="0,5,0,10" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Margin" Value="0,4,0,8" />
         <Setter Property="Background" Value="{DynamicResource EditorFieldCardBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource EditorPanelBorderBrush}" />
-        <Setter Property="Padding" Value="9,6" />
+        <Setter Property="Padding" Value="7,3" />
         <Style.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter Property="BorderBrush" Value="{DynamicResource EditorSelectedAccentBrush}" />
@@ -31,8 +31,9 @@
     </Style>
 
     <Style x:Key="EditorInspectorComboBoxStyle" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource {x:Type ComboBox}}">
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="Margin" Value="0,5,0,10" />
+        <Setter Property="Padding" Value="7,3" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Margin" Value="0,4,0,8" />
         <Setter Property="Background" Value="{DynamicResource EditorFieldCardBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource EditorPanelBorderBrush}" />
         <Style.Triggers>
@@ -114,5 +115,82 @@
         <Setter Property="FontSize" Value="11" />
         <Setter Property="Margin" Value="10,0,0,0" />
         <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="GraphKindIcon" TargetType="Path" BasedOn="{StaticResource OutlineGlyph}">
+        <Setter Property="Data" Value="{StaticResource Glyph.Workflow}"/>
+        <Setter Property="Stroke" Value="{DynamicResource NodeActionBrush}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Start">
+                <Setter Property="Data" Value="{StaticResource Glyph.Run}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeEntryBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Image">
+                <Setter Property="Data" Value="{StaticResource Glyph.Image}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeImageBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Flow">
+                <Setter Property="Data" Value="{StaticResource Glyph.Branch}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeLogicBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Debug">
+                <Setter Property="Data" Value="{StaticResource Glyph.Log}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeLogBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Function">
+                <Setter Property="Data" Value="{StaticResource Glyph.Code}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeLogicBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Logic">
+                <Setter Property="Data" Value="{StaticResource Glyph.Code}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeLogicBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Mouse">
+                <Setter Property="Data" Value="{StaticResource Glyph.Pick}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeActionBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Keyboard">
+                <Setter Property="Data" Value="{StaticResource Glyph.Keys}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeLogBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Window">
+                <Setter Property="Data" Value="{StaticResource Glyph.Split}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeImageBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Event">
+                <Setter Property="Data" Value="{StaticResource Glyph.Workflow}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeEntryBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="Delay">
+                <Setter Property="Data" Value="{StaticResource Glyph.Time}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeActionBrush}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="GraphPin" TargetType="Button">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="ToolTip" Value="{Binding Hint}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="4">
+                        <ContentPresenter VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding CanLink}" Value="True">
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource EditorSectionHeaderAccentBrush}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding CanLink}" Value="False">
+                            <Setter Property="Opacity" Value="0.30"/>
+                        </DataTrigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource EditorListSelectedBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 </ResourceDictionary>

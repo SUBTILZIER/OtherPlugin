@@ -7,9 +7,13 @@
         xmlns:graph="clr-namespace:AutomationStudioWpf.Graph"
         xmlns:logging="clr-namespace:AutomationStudioWpf.Logging"
         mc:Ignorable="d"
-        Title="自动化蓝图编辑器"
-        Width="1680"
-        Height="980"
+        Title="AutomationStudio"
+        Width="1500"
+        Height="900"
+        MinWidth="840"
+        MinHeight="540"
+        FontFamily="Segoe UI, Microsoft YaHei UI"
+        TextOptions.TextFormattingMode="Display"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanResize"
@@ -22,7 +26,7 @@
         DragEnter="Window_DragEnter"
         Drop="Window_Drop">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="36"
+        <shell:WindowChrome CaptionHeight="38"
                             ResizeBorderThickness="6"
                             GlassFrameThickness="0"
                             CornerRadius="0"
@@ -76,14 +80,14 @@
             <Setter Property="Margin" Value="0" />
         </Style>
         <Style x:Key="TopToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="MinHeight" Value="30" />
             <Setter Property="Margin" Value="1,0" />
-            <Setter Property="Padding" Value="11,5" />
+            <Setter Property="Padding" Value="9,3" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="Foreground" Value="{DynamicResource EditorTextBrightBrush}" />
-            <Setter Property="Background" Value="{DynamicResource EditorToolbarGroupBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource EditorPanelBorderBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -94,14 +98,8 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="7"
+                                CornerRadius="5"
                                 SnapsToDevicePixels="True">
-                            <Border.Effect>
-                                <DropShadowEffect BlurRadius="0"
-                                                  ShadowDepth="0"
-                                                  Opacity="0"
-                                                  Color="#000000" />
-                            </Border.Effect>
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                               Margin="{TemplateBinding Padding}"
@@ -117,6 +115,15 @@
                                 <Setter TargetName="ButtonChrome" Property="Background" Value="{DynamicResource EditorListSelectedBrush}" />
                                 <Setter TargetName="ButtonChrome" Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}" />
                             </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsEnabled" Value="True" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="Tag" Value="TrialRun" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="ButtonChrome" Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                            </MultiTrigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="ButtonChrome" Property="BorderBrush" Value="{DynamicResource EditorSelectedAccentBrush}" />
                             </Trigger>
@@ -129,13 +136,44 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="CompileToolbarButtonStyle"
-               TargetType="Button"
-               BasedOn="{StaticResource TopToolbarButtonStyle}">
+        <Style x:Key="WorkbenchTool" TargetType="Button" BasedOn="{StaticResource TopToolbarButtonStyle}">
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource ToolGlyph}" />
+                            <TextBlock Text="{Binding}" Margin="7,0,0,0" VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="WorkbenchIcon" TargetType="Button" BasedOn="{StaticResource TopToolbarButtonStyle}">
+            <Setter Property="Content" Value="Icon" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate><Path Style="{StaticResource ToolGlyph}"/></DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style x:Key="ToolSeparator" TargetType="Border">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Margin" Value="7,0" />
+            <Setter Property="Background" Value="{DynamicResource EditorToolbarSeparatorBrush}" />
+        </Style>
+        <Style x:Key="CompileToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource WorkbenchTool}">
+            <Setter Property="Content" Value="编译" />
+            <Setter Property="CommandParameter" Value="{StaticResource Glyph.Done}" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsActiveAssetCompileDirty}" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource CompileDirtyBackgroundBrush}" />
-                    <Setter Property="BorderBrush" Value="{DynamicResource CompileDirtyBorderBrush}" />
+                    <Setter Property="CommandParameter" Value="{StaticResource Glyph.Compile}" />
+                    <Setter Property="Content" Value="待编译" />
+                    <Setter Property="Foreground" Value="{DynamicResource CompileDirtyBorderBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -307,8 +345,8 @@
             </Setter>
         </Style>
         <Style x:Key="ContentAssetTileContainerStyle" TargetType="{x:Type ListBoxItem}">
-            <Setter Property="Width" Value="100" />
-            <Setter Property="Height" Value="104" />
+            <Setter Property="Width" Value="116" />
+            <Setter Property="Height" Value="96" />
             <Setter Property="Margin" Value="7" />
             <Setter Property="Padding" Value="7" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -326,7 +364,7 @@
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="10"
+                                    CornerRadius="6"
                                     Padding="{TemplateBinding Padding}"
                                     SnapsToDevicePixels="True">
                                 <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -466,33 +504,136 @@
             BorderThickness="1"
             SnapsToDevicePixels="True">
     <DockPanel>
-        <Border DockPanel.Dock="Top"
-                Height="36"
-                Background="{DynamicResource EditorPanelBackgroundBrush}"
-                BorderBrush="{DynamicResource EditorSectionHeaderBrush}"
-                BorderThickness="0,0,0,1"
-                >
-            <Grid Margin="10,0,8,0">
+        <Border DockPanel.Dock="Top" Height="39" Background="{DynamicResource EditorChromeBrush}"
+                BorderBrush="{DynamicResource EditorPanelBorderBrush}" BorderThickness="0,0,0,1">
+            <Grid Margin="13,0,6,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <Image Width="18"
-                           Height="18"
-                           Margin="0,0,8,0"
-                           Source="{Binding Icon, RelativeSource={RelativeSource AncestorType=Window}}" />
-                    <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
-                               Foreground="{DynamicResource EditorTextBrightBrush}"
-                               FontWeight="SemiBold"
-                               FontSize="13"
-                               VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
+                <StackPanel Orientation="Horizontal" Margin="0,0,20,0" VerticalAlignment="Center">
+                    <Path Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" StrokeLineJoin="Round"
+                          Data="M1,7 H8 V14 H1 Z M15,1 H22 V8 H15 Z M15,13 H22 V20 H15 Z M8,10.5 C13,10.5 10,4.5 15,4.5 M8,10.5 C13,10.5 10,16.5 15,16.5" />
+                    <TextBlock Text="AutomationStudio" FontSize="14" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource EditorTextBrightBrush}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
+                <Border x:Name="EditorWindowBar"
+                        Grid.Column="1"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        HorizontalAlignment="Left"
+                        Margin="0,0,55,0"
+                        Background="{DynamicResource EditorChromeBrush}"
+                        BorderBrush="{DynamicResource EditorSectionHeaderBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="0"
+                        Visibility="Collapsed">
+                    <ScrollViewer x:Name="TabScroll" PreviewMouseWheel="Tabs_Wheel" HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled">
+                        <ItemsControl x:Name="TabItems" ItemsSource="{Binding MainEditorSessions}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="1,3,1,0"
+                                            Padding="10,1,5,1"
+                                            MinWidth="126" MaxWidth="225" ToolTip="{Binding Title}"
+                                            MinHeight="32"
+                                            BorderThickness="1"
+                                            CornerRadius="5,5,0,0"
+                                            Cursor="Hand"
+                                            PreviewMouseLeftButtonDown="EditorSessionTab_PreviewMouseLeftButtonDown"
+                                            PreviewMouseMove="EditorSessionTab_PreviewMouseMove"
+                                            PreviewMouseLeftButtonUp="EditorSessionTab_PreviewMouseLeftButtonUp">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource EditorPanelCardHoverBrush}" />
+                                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                                    </Trigger>
+                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource EditorSectionHeaderAccentBrush}" />
+                                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Border.ContextMenu>
+                                            <ContextMenu Style="{StaticResource DarkContextMenuStyle}"
+                                                         DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                <MenuItem Header="关闭窗口" Click="EditorSessionCloseMenuItem_Click" />
+                                                <MenuItem Header="独立窗口" Click="EditorSessionDetachMenuItem_Click" />
+                                                <Separator />
+                                                <MenuItem Header="关闭所有窗口" Click="EditorSessionCloseAllMenuItem_Click" />
+                                                <MenuItem Header="关闭右侧窗口" Click="EditorSessionCloseRightMenuItem_Click" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <Grid>
+                                            <DockPanel LastChildFill="True">
+                                                <Button DockPanel.Dock="Right"
+                                                        Content="×"
+                                                        Width="22" MinHeight="20"
+                                                        Height="22"
+                                                        Padding="0"
+                                                        Margin="8,0,0,0"
+                                                        FontSize="14"
+                                                        ToolTip="关闭窗口"
+                                                        Style="{StaticResource TopToolbarButtonStyle}"
+                                                        Click="EditorSessionCloseButton_Click" />
+                                                <Border DockPanel.Dock="Left"
+                                                        Width="6"
+                                                        Height="6"
+                                                        Margin="0,0,7,0"
+                                                        CornerRadius="4"
+                                                        Background="{DynamicResource EditorSelectionTextBrush}">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsDirty}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                </Border>
+                                                <TextBlock Text="{Binding Title}"
+                                                           Foreground="{DynamicResource EditorTextBrightBrush}"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                            </DockPanel>
+                                            <Border Height="2"
+                                                    VerticalAlignment="Bottom"
+                                                    CornerRadius="1"
+                                                    Margin="-10,0,-5,-2" Background="{DynamicResource EditorSelectedAccentBrush}">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Border>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="SettingsButton" CommandParameter="{StaticResource Glyph.Settings}" ToolTip="设置" AutomationProperties.Name="设置"
+                            Style="{StaticResource WorkbenchIcon}" Click="Settings_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Border Style="{StaticResource ToolSeparator}" />
                     <Button Style="{StaticResource TitleBarButtonStyle}"
                             Click="WindowMinimize_Click"
                             ToolTip="最小化"
@@ -514,222 +655,133 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <Border DockPanel.Dock="Top"
-                Background="{DynamicResource EditorChromeBrush}"
-                BorderBrush="{DynamicResource EditorSectionHeaderBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="10,5">
-            <DockPanel LastChildFill="True">
-                <StackPanel Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <Border Background="Transparent"
-                            BorderThickness="0"
-                            Padding="0">
-                        <StackPanel Orientation="Horizontal">
-                            <Button Content="外部导入" Style="{StaticResource TopToolbarButtonStyle}" Click="OpenGraph_Click" />
-                            <Button Content="保存" Style="{StaticResource TopToolbarButtonStyle}" Click="SaveGraph_Click" />
-                            <Button Content="另存为" Style="{StaticResource TopToolbarButtonStyle}" Click="SaveGraphAs_Click" />
-                            <Border Width="1" Height="20" Margin="6,0" Background="{DynamicResource EditorToolbarSeparatorBrush}" VerticalAlignment="Center" />
-                            <Button x:Name="MousePickButton" Content="鼠标拾取" Style="{StaticResource TopToolbarButtonStyle}" Click="MousePick_Click" />
-                            <Button x:Name="SettingsButton" Content="设置" Style="{StaticResource TopToolbarButtonStyle}" Click="Settings_Click" />
-                            <Border Width="1" Height="20" Margin="6,0" Background="{DynamicResource EditorToolbarSeparatorBrush}" VerticalAlignment="Center" />
+        <Border x:Name="CommandStrip" DockPanel.Dock="Top" Padding="8,5"
+                Background="{DynamicResource EditorPanelBackgroundBrush}"
+                BorderBrush="{DynamicResource EditorPanelBorderBrush}" BorderThickness="0,0,0,1">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button x:Name="FileMenuButton" Content="文件" CommandParameter="{StaticResource Glyph.Folder}" Style="{StaticResource WorkbenchTool}"
+                            Click="ToolMenu_Click" ToolTip="新建、导入和导出">
+                        <Button.ContextMenu>
+                            <ContextMenu Style="{StaticResource DarkContextMenuStyle}">
+                                <MenuItem Header="新建脚本" Click="QuickScript_Click" />
+                                <MenuItem Header="新建函数库" Click="NewFunctionLibraryAsset_Click" />
+                                <MenuItem Header="新建文件夹" Click="NewContentFolder_Click" />
+                                <Separator/>
+                                <MenuItem Header="导入项目包…" Click="ImportProject_Click"/>
+                                <MenuItem Header="打包当前脚本…" Click="ExportProject_Click"/>
+                                <MenuItem Header="检查资源引用" Click="CheckResources_Click"/>
+                                <MenuItem Header="打开运行器" Click="OpenRunner_Click"/>
+                                <Separator/>
+                                <MenuItem Header="导入图表…" Click="OpenGraph_Click" />
+                                <MenuItem Header="导出当前图表…" Click="SaveGraphAs_Click" />
+                                <Separator/>
+                                <MenuItem Header="屏幕拾取">
+                                    <MenuItem Header="坐标或颜色…" Click="MousePick_Click" />
+                                    <MenuItem Header="连续取点与颜色…" Tag="Multiple" Click="MousePick_Click" />
+                                    <MenuItem Header="矩形范围…" Tag="Region" Click="MousePick_Click" />
+                                    <MenuItem Header="窗口进程名…" Tag="Window" Click="MousePick_Click" />
+                                </MenuItem>
+                                <MenuItem Header="查看执行伪代码" Click="ShowFinalCode_Click" />
+                                <MenuItem Header="保存历史" SubmenuOpened="WorkspaceHistory_Opened">
+                                    <MenuItem Header="读取中…" IsEnabled="False" />
+                                </MenuItem>
+                                <MenuItem Header="恢复默认布局" Click="ResetWorkspace_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button x:Name="SaveButton" Content="保存全部" CommandParameter="{StaticResource Glyph.Save}" Tag="SaveAll" Style="{StaticResource WorkbenchTool}" Click="Workbench_Click" />
+                    <Border Style="{StaticResource ToolSeparator}" />
+                    <Button x:Name="UndoButton" CommandParameter="{StaticResource Glyph.Undo}" Tag="Undo" AutomationProperties.Name="撤销" Style="{StaticResource WorkbenchIcon}" Click="Workbench_Click" />
+                    <Button x:Name="RedoButton" CommandParameter="{StaticResource Glyph.Redo}" Tag="Redo" AutomationProperties.Name="重做" Style="{StaticResource WorkbenchIcon}" Click="Workbench_Click" />
+                    <Border Style="{StaticResource ToolSeparator}" />
+                    <Button x:Name="MousePickButton" Content="拾取" CommandParameter="{StaticResource Glyph.Pick}" Style="{StaticResource WorkbenchTool}" Click="MousePick_Click" ToolTip="左键冻结画面取点或颜色，右键选择拾取模式">
+                        <Button.ContextMenu>
+                            <ContextMenu Style="{StaticResource DarkContextMenuStyle}">
+                                <MenuItem Header="坐标或颜色…" Click="MousePick_Click" />
+                                <MenuItem Header="仅复制坐标" Tag="Position" Click="MousePick_Click" />
+                                <MenuItem Header="仅复制 HEX 颜色" Tag="Color" Click="MousePick_Click" />
+                                <MenuItem Header="连续取点与颜色…" Tag="Multiple" Click="MousePick_Click" />
+                                <MenuItem Header="矩形范围…" Tag="Region" Click="MousePick_Click" />
+                                <MenuItem Header="窗口进程名…" Tag="Window" Click="MousePick_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button x:Name="CodeButton" CommandParameter="{StaticResource Glyph.Code}" Style="{StaticResource WorkbenchIcon}" Click="ShowFinalCode_Click" ToolTip="查看执行伪代码" AutomationProperties.Name="查看执行伪代码" />
+                </StackPanel>
+                <Border x:Name="EditorActionToolbarGroup" DockPanel.Dock="Right" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="FocusButton" Content="专注" Tag="FocusMode" CommandParameter="{StaticResource Glyph.Focus}" Style="{StaticResource WorkbenchTool}" Click="Workbench_Click" />
+                        <Border Style="{StaticResource ToolSeparator}" />
+                        <Button x:Name="CompileGraphButton" AutomationProperties.Name="编译当前资产" Style="{StaticResource CompileToolbarButtonStyle}" Tag="Compile" Click="Workbench_Click" />
+                        <Button x:Name="RunGraphButton" AutomationProperties.Name="试跑一次" Content="试跑一次"
+                                CommandParameter="{StaticResource Glyph.Run}" Tag="TrialRun" Style="{StaticResource WorkbenchTool}" Click="Workbench_Click"
+                                Margin="6,0,3,0" Padding="13,3" FontWeight="SemiBold"
+                                Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentForegroundBrush}" />
+                        <Button x:Name="RunOptionsButton" Style="{StaticResource TopToolbarButtonStyle}" Padding="6,0"
+                                AutomationProperties.Name="更多运行方式" ToolTip="单步、从选中节点运行或按循环配置运行" Click="ToolMenu_Click">
+                            <Path Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource EditorTextBrush}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+                            <Button.ContextMenu>
+                                <ContextMenu Style="{StaticResource DarkContextMenuStyle}" Opened="RunOptions_Opened">
+                                    <MenuItem Header="从第一步调试" Tag="StepDebug" Click="Workbench_Click" />
+                                    <MenuItem x:Name="RunSelectedItem" Header="从选中节点运行" Tag="RunFromSelection" Click="Workbench_Click" />
+                                    <Separator/>
+                                    <MenuItem x:Name="RunConfiguredItem" Header="按配置运行" Click="RunConfigured_Click" />
+                                    <MenuItem Header="编辑运行设置…" Click="ActiveScriptSettings_Click" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                        <StackPanel x:Name="DebugRunTools" Orientation="Horizontal" Visibility="Collapsed">
+                            <Button x:Name="DebugPauseButton" Content="暂停" Tag="PauseDebug" Style="{StaticResource TopToolbarButtonStyle}"
+                                    FontWeight="SemiBold" Padding="10,3" Click="Workbench_Click"/>
+                            <Button x:Name="DebugStepButton" Content="单步" Tag="StepDebug" Style="{StaticResource TopToolbarButtonStyle}"
+                                    Padding="10,3" Margin="2,0,8,0" Click="Workbench_Click"/>
                         </StackPanel>
-                    </Border>
-
-                    <Border x:Name="EditorActionToolbarGroup"
-                            Margin="8,0,0,0"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Padding="0"
-                            Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal">
-                            <Border Width="1"
-                                    Height="22"
-                                    Margin="3,0,8,0"
-                                    Background="{DynamicResource EditorToolbarSeparatorBrush}"
-                                    VerticalAlignment="Center" />
-                            <Button x:Name="CompileGraphButton" AutomationProperties.Name="编译当前资产" ToolTip="编译当前资产" Style="{StaticResource CompileToolbarButtonStyle}" Click="CompileGraph_Click">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="⚙" Margin="0,0,4,0" />
-                                    <TextBlock x:Name="CompileButtonText">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Text" Value="编译" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsActiveAssetCompileDirty}" Value="True">
-                                                        <Setter Property="Text" Value="编译*" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <Border x:Name="CompileDirtyIcon"
-                                            Width="14"
-                                            Height="14"
-                                            Margin="5,0,0,0"
-                                            CornerRadius="7"
-                                            Background="{DynamicResource CompileDirtyBorderBrush}">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsActiveAssetCompileDirty}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="!" Foreground="{DynamicResource AccentForegroundBrush}" FontWeight="Bold" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-                                </StackPanel>
-                            </Button>
-                            <Button Content="显示最终代码" Style="{StaticResource TopToolbarButtonStyle}" Click="ShowFinalCode_Click" />
-                            <Button x:Name="RunGraphButton" AutomationProperties.Name="执行脚本" ToolTip="执行当前脚本" Content="执行脚本" Click="RunGraph_Click">
-                                <Button.Style>
-                                    <Style TargetType="Button" BasedOn="{StaticResource TopToolbarButtonStyle}">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsExecuting, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
-                                                <Setter Property="Content" Value="&#x23F3; 执行中..." />
-                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                                <Setter Property="FontWeight" Value="Bold" />
-                                                <Setter Property="IsEnabled" Value="False" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Button.Style>
-                            </Button>
-                            <Button x:Name="StopExecutionButton" AutomationProperties.Name="停止执行" ToolTip="停止当前执行" Content="&#x23F9; 停止执行" Click="StopExecution_Click" Visibility="Collapsed">
-                                <Button.Style>
-                                    <Style TargetType="Button" BasedOn="{StaticResource TopToolbarButtonStyle}">
-                                        <Setter Property="Background" Value="{DynamicResource LogErrorBrush}" />
-                                        <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
-                                        <Setter Property="FontWeight" Value="Bold" />
-                                    </Style>
-                                </Button.Style>
-                            </Button>
-                        </StackPanel>
-                    </Border>
+                        <Button x:Name="StopExecutionButton" Content="停止全部" CommandParameter="{StaticResource Glyph.Stop}"
+                                Style="{StaticResource WorkbenchTool}" Padding="13,3" FontWeight="SemiBold" BorderBrush="{DynamicResource LogErrorBrush}"
+                                Foreground="{DynamicResource LogErrorBrush}" Click="StopExecution_Click" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+                <StackPanel x:Name="GraphTools" Orientation="Horizontal" Visibility="Collapsed">
+                    <Border Style="{StaticResource ToolSeparator}" />
+                    <Button x:Name="SidebarButton" CommandParameter="{StaticResource Glyph.Left}" Tag="ToggleGraphSidebar" Style="{StaticResource WorkbenchIcon}" Click="Workbench_Click" AutomationProperties.Name="切换图表栏" />
+                    <Button x:Name="AddNodeButton" Content="添加节点" CommandParameter="{StaticResource Glyph.Add}" Tag="AddNode" Style="{StaticResource WorkbenchTool}" Click="Workbench_Click" />
+                    <Button x:Name="SearchGraphButton" CommandParameter="{StaticResource Glyph.Search}" Tag="SearchGraph" Style="{StaticResource WorkbenchIcon}" Click="Workbench_Click" AutomationProperties.Name="查找节点" />
+                    <Button x:Name="FitButton" CommandParameter="{StaticResource Glyph.Fit}" Tag="FitGraph" Style="{StaticResource WorkbenchIcon}" Click="Workbench_Click" AutomationProperties.Name="全览" />
+                    <Button x:Name="ArrangeButton" CommandParameter="{StaticResource Glyph.Workflow}" Tag="AutoArrange" Style="{StaticResource WorkbenchIcon}" Click="Workbench_Click" AutomationProperties.Name="整理所选或全图" />
+                    <Button x:Name="InspectorButton" CommandParameter="{StaticResource Glyph.Right}" Tag="ToggleInspector" Style="{StaticResource WorkbenchIcon}" Click="Workbench_Click" AutomationProperties.Name="切换属性" />
                 </StackPanel>
             </DockPanel>
         </Border>
-
-        <Border x:Name="EditorWindowBar"
-                DockPanel.Dock="Top"
-                MinHeight="42"
-                Background="{DynamicResource EditorChromeBrush}"
-                BorderBrush="{DynamicResource EditorSectionHeaderBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="6,2"
-                Visibility="Collapsed">
-            <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding MainEditorSessions}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Margin="2,4,2,4"
-                                    Padding="10,5"
-                                    MinWidth="156"
-                                    MinHeight="31"
-                                    BorderThickness="1"
-                                    CornerRadius="9"
-                                    Cursor="Hand"
-                                    PreviewMouseLeftButtonDown="EditorSessionTab_PreviewMouseLeftButtonDown"
-                                    PreviewMouseMove="EditorSessionTab_PreviewMouseMove"
-                                    PreviewMouseLeftButtonUp="EditorSessionTab_PreviewMouseLeftButtonUp">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="{DynamicResource EditorPanelCardBrush}" />
-                                        <Setter Property="BorderBrush" Value="{DynamicResource EditorPanelBorderBrush}" />
-                                        <Style.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter Property="Background" Value="{DynamicResource EditorPanelCardHoverBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}" />
-                                            </Trigger>
-                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                    <Setter Property="Background" Value="{DynamicResource EditorSectionHeaderAccentBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Border.ContextMenu>
-                                    <ContextMenu Style="{StaticResource DarkContextMenuStyle}"
-                                                 DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                                        <MenuItem Header="关闭窗口" Click="EditorSessionCloseMenuItem_Click" />
-                                        <MenuItem Header="独立窗口" Click="EditorSessionDetachMenuItem_Click" />
-                                        <Separator />
-                                        <MenuItem Header="关闭所有窗口" Click="EditorSessionCloseAllMenuItem_Click" />
-                                        <MenuItem Header="关闭右侧窗口" Click="EditorSessionCloseRightMenuItem_Click" />
-                                    </ContextMenu>
-                                </Border.ContextMenu>
-                                <Grid>
-                                    <DockPanel LastChildFill="True">
-                                        <Button DockPanel.Dock="Right"
-                                                Content="×"
-                                                Width="22"
-                                                Height="22"
-                                                Padding="0"
-                                                Margin="8,0,0,0"
-                                                FontSize="14"
-                                                ToolTip="关闭窗口"
-                                                Style="{StaticResource TopToolbarButtonStyle}"
-                                                Click="EditorSessionCloseButton_Click" />
-                                        <Border DockPanel.Dock="Left"
-                                                Width="8"
-                                                Height="8"
-                                                Margin="0,0,7,0"
-                                                CornerRadius="4"
-                                                Background="{DynamicResource CompileDirtyBorderBrush}">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsDirty}" Value="True">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                        </Border>
-                                        <TextBlock Text="{Binding DisplayTitle}"
-                                                   Foreground="{DynamicResource EditorTextBrightBrush}"
-                                                   FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" />
-                                    </DockPanel>
-                                    <Border Height="2"
-                                            VerticalAlignment="Bottom"
-                                            CornerRadius="1"
-                                            Background="{DynamicResource EditorSelectedAccentBrush}">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                    </Border>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource EditorPanelBackgroundBrush}"
+                BorderBrush="{DynamicResource EditorPanelBorderBrush}" BorderThickness="0,1,0,0" Padding="6,2">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button x:Name="AssetsTab" Style="{StaticResource WorkbenchTool}" Content="资产" CommandParameter="{StaticResource Glyph.Folder}" Tag="Assets" Click="Drawer_Click" />
+                    <Button x:Name="IssuesTab" Style="{StaticResource WorkbenchTool}" Content="问题" CommandParameter="{StaticResource Glyph.Issues}" Tag="Issues" Click="Drawer_Click" />
+                    <Button x:Name="TraceTab" Style="{StaticResource WorkbenchTool}" Content="运行记录" CommandParameter="{StaticResource Glyph.Trace}" Tag="Trace" Click="Drawer_Click" />
+                    <Button x:Name="LogTab" Style="{StaticResource WorkbenchTool}" Content="日志" CommandParameter="{StaticResource Glyph.Log}" Tag="Log" Click="Drawer_Click" />
+                    <Button x:Name="SplitTab" Style="{StaticResource WorkbenchIcon}" CommandParameter="{StaticResource Glyph.Split}" Tag="Split" Click="Drawer_Click" ToolTip="并排显示资产和日志" AutomationProperties.Name="并排显示" />
+                    <Border Style="{StaticResource ToolSeparator}" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <TextBlock x:Name="DraftBadge" Margin="6,0" FontSize="11" Visibility="Collapsed"
+                               Foreground="{DynamicResource NodeLogBrush}" VerticalAlignment="Center"
+                               ToolTip="恢复草稿独立于已保存的工作区。使用保存全部写入正式库。"/>
+                    <TextBlock x:Name="PositionText" VerticalAlignment="Center" Margin="8,0" FontSize="12"
+                               Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                    <Button x:Name="ZoomButton" Visibility="Collapsed" Content="100%" Tag="ResetZoom" Click="Workbench_Click" Style="{StaticResource TopToolbarButtonStyle}" MinWidth="55" />
+                    <Button x:Name="RestoreFocusButton" Content="退出专注" Tag="FocusMode" Click="Workbench_Click" Visibility="Collapsed" Style="{StaticResource TopToolbarButtonStyle}" />
+                </StackPanel>
+                <TextBlock x:Name="StatusTextBlock" Text="就绪" TextTrimming="CharacterEllipsis" Margin="4,0,8,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource EditorMutedTextBrush}" FontSize="12" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            </DockPanel>
         </Border>
-
-        <Grid>
+        <Grid x:Name="WorkspaceBody" Background="{DynamicResource EditorChromeBrush}">
             <Grid.RowDefinitions>
-                <RowDefinition Height="*" />
-                <RowDefinition Height="7" MinHeight="7" MaxHeight="7" />
-            <RowDefinition x:Name="LogRow" Height="280" MinHeight="180" />
+                <RowDefinition Height="*" MinHeight="185" />
+                <RowDefinition x:Name="DrawerHandleRow" Height="7" />
+                <RowDefinition x:Name="LogRow" Height="220" MinHeight="150" />
             </Grid.RowDefinitions>
 
             <ContentControl x:Name="EditorSurfaceHostRoot"
@@ -739,47 +791,50 @@
                             HorizontalContentAlignment="Stretch"
                             VerticalContentAlignment="Stretch"
                             Visibility="Collapsed" />
-            <Border x:Name="EmptyEditorPanel"
-                    Grid.Row="0"
-                    Margin="8"
-                    Background="{DynamicResource EditorCanvasGridBackgroundBrush}"
-                    BorderThickness="0">
-                <Border MaxWidth="640"
-                        Padding="28,24"
-                        Background="{DynamicResource EditorPanelCardBrush}"
-                        BorderBrush="{DynamicResource EditorPanelBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Center"
-                        Margin="40,0">
-                    <StackPanel>
-                        <Border Width="36"
-                                Height="6"
-                                HorizontalAlignment="Left"
-                                CornerRadius="3"
-                                Background="{DynamicResource EditorSelectedAccentBrush}" />
-                        <TextBlock Text="打开一个资产开始编辑"
-                                   Foreground="{DynamicResource EditorTextBrightBrush}"
-                                   FontSize="20"
-                                   FontWeight="SemiBold"
-                                   HorizontalAlignment="Left" />
-                        <TextBlock Text="从底部内容浏览器双击脚本或函数库。也可以使用工具栏外部导入图谱。"
-                                   Foreground="{DynamicResource ForegroundSecondaryBrush}"
-                                   FontSize="14"
-                                   TextWrapping="Wrap"
-                                    TextAlignment="Left"
-                                   Margin="0,14,0,0" />
-                        <Border Height="1"
-                                Margin="0,20,0,16"
-                                Background="{DynamicResource EditorPanelBorderBrush}" />
-                        <TextBlock Text="提示：打开多个资产后，可用上方窗口栏切换，也可以拖出为独立窗口。"
-                                    Foreground="{DynamicResource EditorMutedTextBrush}"
-                                    FontSize="12"
-                                    TextWrapping="Wrap"
-                                    TextAlignment="Left" />
-                    </StackPanel>
-                </Border>
+            <Border x:Name="EmptyEditorPanel" Background="{DynamicResource EditorCanvasGridBackgroundBrush}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Grid MaxWidth="900" Margin="48,28" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1"/>
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,30,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <Path Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" StrokeLineJoin="Round"
+                                      Data="M1,7 H8 V14 H1 Z M15,1 H22 V8 H15 Z M15,13 H22 V20 H15 Z M8,10.5 C13,10.5 10,4.5 15,4.5 M8,10.5 C13,10.5 10,16.5 15,16.5" />
+                                <TextBlock Text="AutomationStudio" Margin="10,0,0,0" FontWeight="SemiBold" FontSize="15" Foreground="{DynamicResource EditorMutedTextBrush}" />
+                            </StackPanel>
+                            <TextBlock Text="创建自动化脚本" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource EditorTextBrightBrush}"/>
+                            <TextBlock Text="从空白流程或示例开始，也可以导入项目包或 JSON 图表。" Margin="0,9,0,22" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                            <WrapPanel>
+                                <Button Content="新建脚本" Tag="Primary" Style="{StaticResource WorkbenchTool}" CommandParameter="{StaticResource Glyph.Add}" FontWeight="SemiBold" Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentForegroundBrush}" Padding="16,6" Margin="0,0,8,6" Click="QuickScript_Click"/>
+                                <Button Content="导入…" ToolTip="导入项目包或 JSON 图表" Style="{StaticResource WorkbenchTool}" CommandParameter="{StaticResource Glyph.Import}" Margin="0,0,8,6" Click="OpenGraph_Click"/>
+                                <Button Content="新建函数库" Style="{StaticResource TopToolbarButtonStyle}" Margin="0,0,0,6" Click="NewFunctionLibraryAsset_Click" />
+                            </WrapPanel>
+                        </StackPanel>
+                        <Border Grid.Column="1" Background="{DynamicResource EditorPanelBorderBrush}" Width="1" />
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="36,0,0,0">
+                            <TextBlock x:Name="RecentTitle" Text="最近打开" FontSize="14" Margin="0,0,0,8" FontWeight="SemiBold" Foreground="{DynamicResource EditorTextBrightBrush}"/>
+                            <StackPanel x:Name="RecentItems"/>
+                            <Button x:Name="VisionStarterButton" Style="{StaticResource TopToolbarButtonStyle}" Padding="10,9" Margin="0,6,0,0"
+                                    HorizontalContentAlignment="Stretch" BorderBrush="{DynamicResource EditorPanelBorderBrush}" Click="VisionStarter_Click">
+                                <StackPanel>
+                                    <TextBlock Text="新建流程  ·  屏幕找图" FontSize="13" FontWeight="SemiBold" />
+                                    <TextBlock Text="框选目标  →  测试识别  →  添加命中动作" Margin="0,5,0,0"
+                                               Foreground="{DynamicResource EditorMutedTextBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="SampleButton" Style="{StaticResource TopToolbarButtonStyle}" Padding="10,9" Margin="0,6,0,0" HorizontalContentAlignment="Stretch"
+                                    BorderBrush="{DynamicResource EditorPanelBorderBrush}" Click="Sample_Click">
+                                <StackPanel>
+                                    <TextBlock Text="创建示例  ·  条件判断" FontSize="13" FontWeight="SemiBold" />
+                                    <TextBlock Text="延迟  →  分支  →  打印日志" Margin="0,5,0,0" Foreground="{DynamicResource EditorMutedTextBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
             </Border>
 
             <GridSplitter x:Name="LogPanelSplitter" Grid.Row="1"
@@ -793,15 +848,14 @@
                           ShowsPreview="False"
                           DragCompleted="GridSplitter_DragCompleted" />
 
-            <Grid Grid.Row="2">
+            <Grid x:Name="DrawerBody" Grid.Row="2">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="360" />
-                    <ColumnDefinition Width="7" MinWidth="7" MaxWidth="7" />
-                    <ColumnDefinition Width="*" MinWidth="360" />
+                    <ColumnDefinition x:Name="AssetsColumn" Width="*" />
+                    <ColumnDefinition x:Name="DrawerSplitColumn" Width="0" />
+                    <ColumnDefinition x:Name="LogColumn" Width="0" />
                 </Grid.ColumnDefinitions>
-
-                <Grid Grid.Column="0"
-                      Margin="6,5,3,5"
+                <Grid Grid.Column="0" x:Name="AssetsPanel"
+                      Margin="0"
                       Background="{DynamicResource EditorPanelBackgroundBrush}">
                     <DockPanel>
                         <Border DockPanel.Dock="Top"
@@ -818,7 +872,18 @@
                                         VerticalAlignment="Center"
                                         CornerRadius="2"
                                         Background="{DynamicResource EditorSelectedAccentBrush}" />
-                                <TextBlock Text="内容浏览器" Style="{StaticResource BottomPanelTitleStyle}" />
+                                <TextBlock x:Name="BrowserTitle" Text="内容浏览器" Style="{StaticResource BottomPanelTitleStyle}" />
+                                <Button x:Name="ViewModeButton" Style="{StaticResource WorkbenchIcon}" CommandParameter="{StaticResource Glyph.List}"
+                                        Click="ViewMode_Click" AutomationProperties.Name="切换资产视图" ToolTip="切换到列表视图" />
+                                <Button x:Name="NewAssetButton" Style="{StaticResource WorkbenchIcon}" CommandParameter="{StaticResource Glyph.Add}" AutomationProperties.Name="新建资产" ToolTip="新建资产" Click="ToolMenu_Click">
+                                    <Button.ContextMenu>
+                                        <ContextMenu Style="{StaticResource DarkContextMenuStyle}">
+                                            <MenuItem Header="新建脚本" Click="NewScriptAsset_Click"/>
+                                            <MenuItem Header="新建文件夹" Click="NewContentFolder_Click"/>
+                                            <MenuItem Header="新建函数库" Click="NewFunctionLibraryAsset_Click"/>
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
                             </StackPanel>
                         </Border>
                         <Grid x:Name="ContentBrowserBodyGrid" PreviewMouseDown="ContentBrowserArea_PreviewMouseDown">
@@ -838,7 +903,6 @@
                                      AllowDrop="True"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                     KeyDown="ContentFolderListBox_KeyDown"
                                      MouseDoubleClick="ContentFolderListBox_MouseDoubleClick"
                                      PreviewMouseDown="ContentBrowserArea_PreviewMouseDown">
                                 <ListBox.ItemContainerStyle>
@@ -955,7 +1019,7 @@
                                           ShowsPreview="False"
                                           ResizeBehavior="PreviousAndNext"
                                           DragCompleted="GridSplitter_DragCompleted" />
-                            <ListBox x:Name="ContentBrowserListBox"
+                            <ListBox x:Name="ContentBrowserListBox" SizeChanged="AssetList_SizeChanged"
                                   AutomationProperties.Name="内容资产列表"
                                   KeyboardNavigation.TabIndex="31"
                                   Grid.Column="2"
@@ -969,32 +1033,82 @@
                                   VirtualizingPanel.IsVirtualizing="True"
                                   VirtualizingPanel.VirtualizationMode="Recycling"
                                   VirtualizingPanel.ScrollUnit="Pixel"
-                                  KeyDown="ContentBrowserListBox_KeyDown"
                                   MouseDoubleClick="ContentBrowserListBox_MouseDoubleClick"
                                   PreviewMouseDown="ContentBrowserArea_PreviewMouseDown"
                                   LostMouseCapture="ContentBrowserListBox_LostMouseCapture"
                                   PreviewMouseRightButtonDown="ContentBrowserListBox_PreviewMouseRightButtonDown"
                                   PreviewMouseMove="ContentBrowserListBox_PreviewMouseMove">
-                            <ListBox.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel IsItemsHost="True"
-                                               Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ListBox}}" />
+                            <ListBox.Resources>
+                                <ItemsPanelTemplate x:Key="AssetGridPanel">
+                                    <WrapPanel IsItemsHost="True" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
                                 </ItemsPanelTemplate>
-                            </ListBox.ItemsPanel>
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource ContentAssetTileContainerStyle}">
-                                    <EventSetter Event="PreviewMouseRightButtonDown" Handler="ContentAsset_PreviewMouseRightButtonDown" />
-                                    <EventSetter Event="DragEnter" Handler="ContentFolder_DragEnter" />
-                                    <EventSetter Event="Drop" Handler="ContentFolder_Drop" />
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
+                                <ItemsPanelTemplate x:Key="AssetRowsPanel">
+                                    <VirtualizingStackPanel IsItemsHost="True"/>
+                                </ItemsPanelTemplate>
+                                <DataTemplate x:Key="AssetRows">
+                                    <DockPanel LastChildFill="True">
+                                        <CheckBox DockPanel.Dock="Right" IsChecked="{Binding IsScriptEnabled, Mode=OneWay}"
+                                                  ToolTip="{Binding ScriptEnabledToolTip}" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                  Checked="ContentAssetScriptEnabledCheckBox_Changed" Unchecked="ContentAssetScriptEnabledCheckBox_Changed"
+                                                  Style="{StaticResource ScriptEnableBadgeStyle}" />
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <StackPanel.Style>
+                                                <Style TargetType="StackPanel">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding WideAssetList, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
+                                            <TextBlock Text="{Binding TriggerSummary}" Width="200" TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource EditorMutedTextBrush}" ToolTip="{Binding TriggerSummary}"/>
+                                            <TextBlock Text="{Binding RunSummary}" Width="104" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorMutedTextBrush}" />
+                                        </StackPanel>
+                                        <TextBlock Width="64" Text="{Binding KindLabel}" VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}" />
+                                        <Grid>
+                                            <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorTextBrush}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBox Text="{Binding RenameText, UpdateSourceTrigger=PropertyChanged}" TextAlignment="Left"
+                                                     KeyDown="ContentAssetNameTextBox_KeyDown" LostFocus="ContentAssetNameTextBox_LostFocus"
+                                                     Style="{StaticResource ContentRenameTextBoxStyle}" />
+                                        </Grid>
+                                    </DockPanel>
+                                </DataTemplate>
+                                <DataTemplate x:Key="AssetTiles">
                                     <StackPanel>
-                                        <Grid Width="54" Height="44" HorizontalAlignment="Center">
-                                            <Border Width="44" Height="40" CornerRadius="6" Background="{Binding TileBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding TileGlyph}" Foreground="{Binding TileGlyphForeground}" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            </Border>
+                                        <Grid Width="72" Height="44" HorizontalAlignment="Center">
+                                            <Path>
+                                                <Path.Style>
+                                                    <Style TargetType="Path" BasedOn="{StaticResource OutlineGlyph}">
+                                                        <Setter Property="Width" Value="30"/>
+                                                        <Setter Property="Height" Value="30"/>
+                                                        <Setter Property="StrokeThickness" Value="2.2"/>
+                                                        <Setter Property="Data" Value="{StaticResource Glyph.Workflow}"/>
+                                                        <Setter Property="Stroke" Value="{DynamicResource NodeImageBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="Folder">
+                                                                <Setter Property="Data" Value="{StaticResource Glyph.Folder}"/>
+                                                                <Setter Property="Stroke" Value="{DynamicResource NodeLogBrush}"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="FunctionLibrary">
+                                                                <Setter Property="Data" Value="{StaticResource Glyph.Code}"/>
+                                                                <Setter Property="Stroke" Value="{DynamicResource NodeLogicBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Path.Style>
+                                            </Path>
                                             <CheckBox HorizontalAlignment="Right"
                                                       VerticalAlignment="Top"
                                                       IsChecked="{Binding IsScriptEnabled, Mode=OneWay}"
@@ -1025,7 +1139,22 @@
                                                  Style="{StaticResource ContentRenameTextBoxStyle}" />
                                     </StackPanel>
                                 </DataTemplate>
-                            </ListBox.ItemTemplate>
+                            </ListBox.Resources>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource ContentAssetTileContainerStyle}">
+                                    <EventSetter Event="PreviewMouseRightButtonDown" Handler="ContentAsset_PreviewMouseRightButtonDown" />
+                                    <EventSetter Event="DragEnter" Handler="ContentFolder_DragEnter" />
+                                    <EventSetter Event="Drop" Handler="ContentFolder_Drop" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsAssetList, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                            <Setter Property="Width" Value="Auto"/>
+                                            <Setter Property="Height" Value="38"/>
+                                            <Setter Property="Margin" Value="6,1"/>
+                                            <Setter Property="Padding" Value="8,1"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
                             <ListBox.ContextMenu>
                                 <ContextMenu Style="{StaticResource ContentAssetContextMenuStyle}"
                                              Opened="ContentBrowserContextMenu_Opened"
@@ -1117,8 +1246,8 @@
                               ShowsPreview="False"
                               DragCompleted="GridSplitter_DragCompleted" />
 
-                <Grid Grid.Column="2"
-                      Margin="3,5,6,5"
+                <Grid x:Name="LogPanel" Grid.Column="2"
+                      Margin="0"
                       Background="{DynamicResource EditorPanelBackgroundBrush}">
                 <DockPanel>
                     <Border DockPanel.Dock="Top"
@@ -1133,7 +1262,6 @@
                                     CornerRadius="2"
                                     Background="{DynamicResource EditorSelectedAccentBrush}" />
                             <TextBlock Text="日志" Style="{StaticResource BottomPanelTitleStyle}" />
-                            <TextBlock x:Name="StatusTextBlock" Foreground="{DynamicResource StatusMutedBrush}" Margin="16,0,0,0" VerticalAlignment="Center" FontSize="11" />
                             <TextBlock x:Name="LogUnreadText" Foreground="{DynamicResource CompileDirtyBorderBrush}" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" />
                             <Button x:Name="LogJumpButton" Content="跳到底部" Click="JumpToLogEnd_Click" Visibility="Collapsed" Margin="6,3,0,3" Padding="8,2" Height="24" FontSize="11" />
                             <Border Margin="12,0,0,0"
@@ -1159,14 +1287,56 @@
                                   Background="{DynamicResource EditorPanelBackgroundBrush}"
                                  Foreground="{DynamicResource EditorTextBrush}"
                                  BorderThickness="0"
-                                 FontFamily="Consolas"
-                                 FontSize="11"
+                                 FontFamily="Consolas, Microsoft YaHei UI"
+                                 FontSize="12"
                                  IsReadOnly="True"
                                  Padding="12,10"
                                  VerticalScrollBarVisibility="Auto"
                                  HorizontalScrollBarVisibility="Auto" />
                 </DockPanel>
-            </Grid>
+                </Grid>
+                <DockPanel x:Name="DiagnosticsPanel" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{DynamicResource EditorPanelBackgroundBrush}">
+                    <DockPanel DockPanel.Dock="Top" Background="{DynamicResource EditorPanelElevatedBrush}" LastChildFill="True">
+                        <Button DockPanel.Dock="Right" Content="收起" Click="CloseDrawer_Click" Margin="6,3" Style="{StaticResource TopToolbarButtonStyle}" />
+                        <TextBlock x:Name="DiagnosticsHeading" Margin="16,0,10,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorTextBrightBrush}" FontWeight="SemiBold" FontSize="13"/>
+                    </DockPanel>
+                    <ListBox x:Name="DiagnosticsList" AutomationProperties.Name="检查结果和运行记录" HorizontalContentAlignment="Stretch"
+                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" Background="Transparent" BorderThickness="0">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <ContentPresenter/>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource TopToolbarButtonStyle}" Click="Diagnostic_Click" HorizontalContentAlignment="Stretch" ToolTip="{Binding Hint}" ToolTipService.InitialShowDelay="160">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="200" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="94" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Status}" Foreground="{Binding Color}" VerticalAlignment="Center" Margin="4,0" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Location}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Message}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0"/>
+                                        <Border Grid.Column="3" Height="3" Width="{Binding DurationWidth}" VerticalAlignment="Bottom"
+                                                Background="{DynamicResource NodeLogBrush}" HorizontalAlignment="Left" CornerRadius="1.5" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Detail}" Foreground="{DynamicResource EditorMutedTextBrush}" TextAlignment="Right" Margin="6,0" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
             </Grid>
         </Grid>
     </DockPanel>

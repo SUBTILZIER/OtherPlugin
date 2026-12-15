@@ -72,6 +72,7 @@ internal sealed partial class FinalCodePreviewGenerator
 
     private string DescribeNode(GraphRuntimeNode node, GraphExecutionPlan plan, GenerationState state)
     {
+        if (node.Disabled) return $"# 已禁用：{node.Title}";
         return node.NodeKind switch
         {
             NodeKind.PrintLog => $"print({ResolveStringInputExpression(plan, node, "message", node.PrintLogMessage ?? string.Empty, state)})",
@@ -93,7 +94,9 @@ internal sealed partial class FinalCodePreviewGenerator
             NodeKind.WaitImageDisappear => $"wait_image_disappear(target: {ResolveStringInputExpression(plan, node, "image_path", node.ImagePath ?? string.Empty, state)}, source: {ResolveStringInputExpression(plan, node, "source_image_path", node.SourceImagePath ?? string.Empty, state)})",
             NodeKind.ShowMessage => $"show_message({ResolveStringInputExpression(plan, node, "text", node.Text ?? string.Empty, state)})",
             NodeKind.SaveScreenshot => $"save_screenshot({ResolveStringInputExpression(plan, node, "path", node.Text ?? string.Empty, state)})",
-            NodeKind.Compare or NodeKind.BooleanAnd or NodeKind.BooleanOr or NodeKind.BooleanNot or NodeKind.StringConcat => ResolvePureNodeExpression(plan, node, state, 0, new HashSet<string>(StringComparer.Ordinal)),
+            NodeKind.SetVariable when node.Variable is { } variable =>
+                $"{variable.Scope}.{variable.Name} = {ResolveStringInputExpression(plan, node, "input", variable.Literal, state)}",
+            NodeKind.GetVariable or NodeKind.Compare or NodeKind.BooleanAnd or NodeKind.BooleanOr or NodeKind.BooleanNot or NodeKind.StringConcat => ResolvePureNodeExpression(plan, node, state, 0, new HashSet<string>(StringComparer.Ordinal)),
             _ => FormatNode(node),
         };
     }

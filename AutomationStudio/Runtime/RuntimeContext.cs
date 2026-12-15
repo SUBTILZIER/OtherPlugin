@@ -17,6 +17,14 @@ public sealed class RuntimeContext : IDisposable
     private readonly ThreadLocal<HashSet<string>> _activeResolvedConnections = new(() => new HashSet<string>(StringComparer.Ordinal));
     private bool _disposed;
 
+    internal RuntimeVariables Variables { get; private init; } = new();
+
+    internal RuntimeContext CreateChild() => new()
+    {
+        PureNodeResolver = PureNodeResolver,
+        Variables = Variables.Child(),
+    };
+
     internal Func<GraphExecutionPlan, GraphRuntimeNode, RuntimeContext, bool>? PureNodeResolver { get; set; }
 
     public void Set(string nodeId, string pinName, object value)
@@ -79,6 +87,7 @@ public sealed class RuntimeContext : IDisposable
         var fork = new RuntimeContext
         {
             PureNodeResolver = PureNodeResolver,
+            Variables = Variables.Fork(),
         };
 
         lock (fork._gate)
@@ -293,6 +302,11 @@ public sealed class RuntimeContext : IDisposable
         null => "null",
         bool b => b ? "True" : "False",
         Point p => $"({p.X}, {p.Y})",
+        Point[] points => System.Text.Json.JsonSerializer.Serialize(points.Select(p => new[] { p.X, p.Y })),
+        Rectangle r => $"{r.X},{r.Y},{r.Width},{r.Height}",
+        Color c => $"#{c.R:X2}{c.G:X2}{c.B:X2}",
+        DateTimeOffset t => t.ToString("O"),
+        double d => d.ToString("G", System.Globalization.CultureInfo.InvariantCulture),
         _ => value.ToString() ?? string.Empty,
     };
 

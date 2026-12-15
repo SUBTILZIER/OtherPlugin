@@ -28,6 +28,7 @@ public sealed class PinConnectionController
     private PinViewModel? _pendingPalettePin;
     private ConnectionPathViewModel? _selectedConnectionPath;
     private Point _lastConnectionClickGraphPoint;
+    private Point _menuPosition;
     private bool _isConnecting;
     private bool _wireWasDragged;
 
@@ -60,13 +61,15 @@ public sealed class PinConnectionController
     }
 
     public bool IsConnecting => _isConnecting;
+    internal PinViewModel? PendingPalettePin => _pendingPalettePin;
 
     public void HandlePinMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement element || element.DataContext is not PinViewModel pin)
             return;
 
-        _setCanvasFocusActive(false);
+        _setCanvasFocusActive(true);
+        _captureElement.Focus();
         _selectNode(pin.Owner);
 
         if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0)
@@ -113,7 +116,7 @@ public sealed class PinConnectionController
         var connection = FindConnectionFromSource(e.OriginalSource as DependencyObject, clickPos);
         if (connection is null) return;
 
-        _setCanvasFocusActive(false);
+        _setCanvasFocusActive(true);
         var reroute = InsertReroute(connection, clickPos);
         if (reroute is not null)
             _selectNode(reroute);
@@ -122,13 +125,14 @@ public sealed class PinConnectionController
 
     public void HandleConnectionMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        _captureElement.Focus();
         var clickPos = _viewportToGraph(e.GetPosition(_captureElement));
         _lastConnectionClickGraphPoint = clickPos;
 
         if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0)
         {
             SelectConnectionPath(e.OriginalSource as DependencyObject);
-            _setCanvasFocusActive(false);
+            _setCanvasFocusActive(true);
             return;
         }
 
@@ -136,34 +140,43 @@ public sealed class PinConnectionController
         if (connection is null)
             return;
 
-        _setCanvasFocusActive(false);
+        _setCanvasFocusActive(true);
         RemoveConnection(connection);
         e.Handled = true;
     }
 
     public void HandleConnectionMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        _lastConnectionClickGraphPoint = _viewportToGraph(e.GetPosition(_captureElement));
+        _menuPosition = e.GetPosition(_captureElement);
+        _lastConnectionClickGraphPoint = _viewportToGraph(_menuPosition);
         SelectConnectionPath(e.OriginalSource as DependencyObject);
-        _setCanvasFocusActive(false);
+        _setCanvasFocusActive(true);
     }
 
     public void DisconnectPin(PinViewModel pin)
     {
-        _commandService.Execute("Disconnect pin", () => _editorService.ClearConnectionsForPin(pin));
+        _commandService.Execute("断开引脚", () => _editorService.ClearConnectionsForPin(pin));
         _setStatus($"已断开 {pin.Owner.Title}.{pin.DisplayName} 的所有连接。");
     }
 
     public void Begin(PinViewModel startPin, Point currentPoint)
     {
         _pendingStartPin = startPin;
+        foreach (var node in _editorService.Nodes)
+        {
+            var candidates = startPin.IsOutput ? node.InputPins : node.OutputPins;
+            foreach (var pin in candidates)
+                pin.CanLink = startPin.IsOutput ? _editorService.CanConnect(startPin, pin, out _)
+                    : _editorService.CanConnect(pin, startPin, out _);
+        }
         _pendingPalettePin = null;
         _isConnecting = true;
         _wireWasDragged = false;
         _captureElement.CaptureMouse();
         UpdatePreviewGeometry(startPin, currentPoint);
         _previewPath.Visibility = Visibility.Visible;
-        _setStatus($"从{startPin.Owner.Title}.{startPin.DisplayName} 拖拽连线...");
+        bool replace = startPin.HasConnection && (startPin.IsExecution ? startPin.IsOutput : startPin.IsInput);
+        _setStatus(replace ? "连接后将替换已有连线 · Esc 取消" : $"连接{startPin.KindLabel} · 松开到空白处添加节点 · Esc 取消");
     }
 
     public void Move(Point currentPoint)
@@ -194,7 +207,7 @@ public sealed class PinConnectionController
             return true;
         }
 
-        _commandService.Execute("Create connection", () => _editorService.CreateConnection(sourcePin, inputPin));
+        _commandService.Execute("连接引脚", () => _editorService.CreateConnection(sourcePin, inputPin));
         _setStatus($"已连接：{sourcePin.Owner.Title}.{sourcePin.DisplayName} -> {inputPin.Owner.Title}.{inputPin.DisplayName}");
         Cancel(null);
         return true;
@@ -246,7 +259,7 @@ public sealed class PinConnectionController
             ? newNode.InputPins
             : newNode.OutputPins;
 
-        foreach (var candidate in candidates)
+        foreach (var candidate in candidates.OrderByDescending(pin => pin.Kind == startPin.Kind))
         {
             if (!TryNormalizeConnection(startPin, candidate, out var sourcePin, out var inputPin, out _) ||
                 !_editorService.CanConnect(sourcePin, inputPin, out _))
@@ -254,7 +267,7 @@ public sealed class PinConnectionController
                 continue;
             }
 
-            _commandService.Execute("Auto-connect node", () => _editorService.CreateConnection(sourcePin, inputPin));
+            _commandService.Execute("自动连线", () => _editorService.CreateConnection(sourcePin, inputPin));
             _editorService.UpdatePinConnectionStates();
             _setStatus($"已创建节点并连接：{sourcePin.Owner.Title}.{sourcePin.DisplayName} -> {inputPin.Owner.Title}.{inputPin.DisplayName}");
             return true;
@@ -266,7 +279,7 @@ public sealed class PinConnectionController
 
     public void RemoveConnection(ConnectionViewModel connection)
     {
-        _commandService.Execute("Remove connection", () => _editorService.RemoveConnection(connection));
+        _commandService.Execute("断开连线", () => _editorService.RemoveConnection(connection));
         _editorService.UpdatePinConnectionStates();
         _setStatus("已断开连接。");
     }
@@ -298,15 +311,21 @@ public sealed class PinConnectionController
             return false;
 
         var connections = path.Connections.ToList();
-        _commandService.Execute("Delete connection path", () =>
+        _commandService.Execute("删除连线", () =>
         {
             _editorService.RemoveConnections(connections);
         });
 
         ClearSelectedConnectionPath();
         _editorService.UpdatePinConnectionStates();
-        _setStatus("Deleted selected connection path.");
+        _setStatus("已删除选中的连线。");
         return true;
+    }
+
+    internal (Point Position, ConnectionViewModel Wire)? SelectedExecutionSegment()
+    {
+        var path = GetLiveSelectedPath();
+        return path?.IsExecutionPath == true ? (_menuPosition, path.FindNearestConnection(_lastConnectionClickGraphPoint)) : null;
     }
 
     public bool InsertRerouteOnSelectedPath()
@@ -326,7 +345,7 @@ public sealed class PinConnectionController
     private RerouteNodeViewModel? InsertReroute(ConnectionViewModel connection, Point graphPoint)
     {
         RerouteNodeViewModel? reroute = null;
-        _commandService.Execute("Add reroute", () =>
+        _commandService.Execute("添加路由点", () =>
         {
             _editorService.RunBatchedEdit(() =>
             {
@@ -348,7 +367,7 @@ public sealed class PinConnectionController
         });
 
         _editorService.UpdatePinConnectionStates();
-        _setStatus("Added reroute point.");
+        _setStatus("已添加路由点。");
         return reroute;
     }
 
@@ -376,6 +395,11 @@ public sealed class PinConnectionController
 
     private void ReleasePreviewWire()
     {
+        foreach (var node in _editorService.Nodes)
+        {
+            foreach (var pin in node.InputPins) pin.CanLink = null;
+            foreach (var pin in node.OutputPins) pin.CanLink = null;
+        }
         _previewPath.Visibility = Visibility.Collapsed;
         _previewPath.Data = null;
         _captureElement.ReleaseMouseCapture();
@@ -388,17 +412,24 @@ public sealed class PinConnectionController
         _previewPath.Data = ConnectionSplinePlanner.BuildGeometry([start, currentPoint]);
     }
 
+    internal void OpenPaletteFromPin(PinViewModel pin, Point viewportPoint)
+    {
+        if (!_editorService.Nodes.Contains(pin.Owner)) return;
+        _pendingPalettePin = pin;
+        _openNodePaletteForConnection(viewportPoint);
+        _setStatus("选择节点后将自动连接引脚。");
+    }
+
     private void OpenPaletteFromPendingWire()
     {
         if (_pendingStartPin is null)
             return;
 
-        _pendingPalettePin = _pendingStartPin;
+        var pin = _pendingStartPin;
         _pendingStartPin = null;
         _isConnecting = false;
         ReleasePreviewWire();
-        _openNodePaletteForConnection(Mouse.GetPosition(_captureElement));
-        _setStatus("选择节点后将自动连接引脚。");
+        OpenPaletteFromPin(pin, Mouse.GetPosition(_captureElement));
     }
 
     private static bool TryNormalizeConnection(

@@ -20,6 +20,7 @@ public sealed partial class GraphRuntimeExecutor
     private readonly RuntimeAdapters _adapters;
     private readonly NodeRegistry _nodeRegistry;
     private readonly object _globalDeviceGate = new();
+    internal ExecutionJournal? Journal { get; init; }
 
     public GraphRuntimeExecutor()
         : this(new RuntimeAdapters(), NodeRegistry.CreateDefault())
@@ -38,6 +39,10 @@ public sealed partial class GraphRuntimeExecutor
             new Dictionary<string, RuntimeCustomEventTarget>()), ct);
 
     public GraphExecutionResult Execute(GraphExecutionPlan plan, string baseDirectory, RuntimeAssetLibrary assets, CancellationToken ct = default)
+        => Execute(plan, baseDirectory, assets, ct, null);
+
+    internal GraphExecutionResult Execute(GraphExecutionPlan plan, string baseDirectory, RuntimeAssetLibrary assets,
+        CancellationToken ct, ManualDebugSession? debug)
     {
         using IDisposable inputScope = _adapters.BeginExecutionInputScope();
         Logger.Info("--------开始执行--------");
@@ -50,8 +55,20 @@ public sealed partial class GraphRuntimeExecutor
         }
 
         using var context = CreateRuntimeContext();
-        var state = new RuntimeExecutionState();
-        GraphExecutionResult result = ExecuteChain(plan, startNode.Id, "exec_out", context, baseDirectory, assets, state, ct, out _);
+        var state = new RuntimeExecutionState { Trace = Journal?.Begin(plan.GraphId), Debug = debug };
+        GraphExecutionResult result;
+        if (debug?.Launch.NodeId is { } startId)
+        {
+            if (ManualDebugSession.ValidateEntry(plan, debug.Launch) is { } issue)
+                return GraphExecutionResult.Fatal(issue);
+            result = ExecuteFromNode(plan, plan.Index.GetNode(startId), context, baseDirectory, assets, state, ct, out _);
+        }
+        else
+        {
+            if (state.Trace is { } trace)
+                trace.Exit(trace.Enter(plan, startNode), NodeExecutionResult.Ok("开始运行"), TimeSpan.Zero);
+            result = ExecuteChain(plan, startNode.Id, "exec_out", context, baseDirectory, assets, state, ct, out _);
+        }
 
         Logger.Info("--------执行结束--------");
         return result;
@@ -213,14 +230,29 @@ public sealed partial class GraphRuntimeExecutor
         {
             context.RemoveNodeOutputs(node.Id);
         }
-        var stopwatch = Stopwatch.StartNew();
+        var stopwatch = new Stopwatch();
         IReadOnlyDictionary<string, object> outputsBefore = shouldLog
             ? context.GetNodeOutputs(node.Id)
             : new Dictionary<string, object>();
         using var capture = Logger.BeginCapture();
+        var row = state.Trace?.Enter(plan, node);
         NodeExecutionResult? result = null;
         try
         {
+            if (state.Debug is { } debug)
+            {
+                debug.Before(plan, node,
+                    () => state.Trace?.Update(row, StepState.Paused, DebugValues.Capture(plan, node, context, before: true)), ct);
+                if (row?.Value.State == StepState.Paused) state.Trace?.Update(row, StepState.Running);
+            }
+            stopwatch.Start();
+            if (node.Disabled)
+            {
+                // Do not leave a previous iteration's output available downstream.
+                context.Set(node.Id, "result", false);
+                result = NodeExecutionResult.Ok("节点已禁用，跳过。", "exec_out");
+                return result;
+            }
             result = node.NodeKind switch
             {
                 NodeKind.Start => NodeExecutionResult.Ok(string.Empty, "exec_out"),
@@ -253,6 +285,8 @@ public sealed partial class GraphRuntimeExecutor
             stopwatch.Stop();
             if (result is not null)
                 StoreStandardExecutionOutputs(node, result, context);
+            state.Trace?.Exit(row, result, stopwatch.Elapsed, ct.IsCancellationRequested,
+                state.Debug is null || row is null || result is null ? null : DebugValues.Capture(plan, node, context, before: false), node.Disabled);
             if (shouldLog && result is not null)
             {
                 WriteStructuredNodeLog(node, result, context, outputsBefore, stopwatch.Elapsed, capture.Entries);
@@ -473,12 +507,24 @@ public sealed partial class GraphRuntimeExecutor
             NodeKind.BooleanOr => EvaluateBooleanPure(plan, node, context, "or"),
             NodeKind.BooleanNot => EvaluateBooleanPure(plan, node, context, "not"),
             NodeKind.StringConcat => EvaluateStringConcatPure(plan, node, context),
+            NodeKind.GetVariable => ReadVariable(node, context),
             _ => false,
         };
         if (evaluated)
             StorePureEvaluationOutputs(node, context);
 
         return evaluated;
+    }
+
+    private static bool ReadVariable(GraphRuntimeNode node, RuntimeContext context)
+    {
+        if (node.Variable is null) return false;
+        try
+        {
+            context.Set(node.Id, "value", context.Variables.Read(node.Variable));
+            return true;
+        }
+        catch (FormatException ex) { throw new PureNodeEvaluationException(ex.Message); }
     }
 
     private static void StorePureEvaluationOutputs(GraphRuntimeNode node, RuntimeContext context)
@@ -627,13 +673,15 @@ public sealed partial class GraphRuntimeExecutor
 
     private sealed class RuntimeExecutionState
     {
+        public ExecutionJournal.Run? Trace { get; init; }
+        public ManualDebugSession? Debug { get; init; }
         public HashSet<string> CallStack { get; } = new(StringComparer.Ordinal);
 
         public HashSet<string> ActiveToDoReturnJumps { get; } = new(StringComparer.Ordinal);
 
         public RuntimeExecutionState CreateBranchState()
         {
-            var state = new RuntimeExecutionState();
+            var state = new RuntimeExecutionState { Trace = Trace, Debug = Debug };
             foreach (string key in CallStack)
                 state.CallStack.Add(key);
             foreach (string key in ActiveToDoReturnJumps)

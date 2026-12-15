@@ -26,6 +26,7 @@ internal sealed class WorkspaceCommitService
         if (applyInspector)
             applyInspectorChanges();
 
+        session.CommandService?.EndEditGroup();
         _resolveController(session)?.SnapshotActive();
         session.RememberActive(_resolveController(session));
         session.SaveToAsset();

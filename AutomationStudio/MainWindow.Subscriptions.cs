@@ -17,6 +17,8 @@ public partial class MainWindow
             return;
 
         _windowSubscriptionsDisposed = true;
+        _journalTimer.Stop();
+        _journalTimer.Tick -= JournalTimer_Tick;
         UninstallWindowPlacementHook();
         DetachAutoFitRendering();
         Logger.Entries.CollectionChanged -= LoggerEntries_CollectionChanged;

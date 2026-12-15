@@ -17,17 +17,11 @@ public partial class MainWindow
         if (!_suppressGraphChangedDirty && controller?.IsLoadingGraph != true)
             MarkActiveAssetDirty();
 
-        if (_inspectorController.IsUserInteractionActive)
+        if (_inspectorController.IsUserInteractionActive && !_graphCommandService.IsRestoring &&
+            controller?.IsLoadingGraph != true)
             return;
 
-        if (_editorService.Nodes.FirstOrDefault(n => n.IsSelected) is { } selected)
-        {
-            LoadNodeToInspector(selected);
-        }
-        else
-        {
-            LoadNodeToInspector(null);
-        }
+        LoadNodeToInspector(_editorService.Nodes.FirstOrDefault(n => n.IsSelected));
     }
 
     private void MarkActiveAssetDirty()
@@ -54,8 +48,10 @@ public partial class MainWindow
     private void MarkSessionDirty(EditorSessionViewModel session)
     {
         var controller = GetSessionActiveAssetController(session);
+        if (controller?.ActiveItem is { } graph && !controller.IsLoadingGraph) InvalidateGraphFeedback(session, graph.Id);
         controller?.MarkLogicDirty();
         session.ContentAsset.IsDirty = true;
+        ScheduleDraft();
         session.RefreshDirtyState();
         if (ReferenceEquals(session, _activeEditorSession))
             UpdateGraphSectionVisibility();
@@ -67,6 +63,7 @@ public partial class MainWindow
         var controller = GetSessionActiveAssetController(session);
         controller?.MarkLayoutDirty();
         session.ContentAsset.IsDirty = true;
+        ScheduleDraft();
         session.RefreshDirtyState();
         if (ReferenceEquals(session, _activeEditorSession))
             UpdateGraphSectionVisibility();
@@ -151,20 +148,30 @@ public partial class MainWindow
             _activeAssetController = controller;
     }
 
-    private void PersistAssetLibrary()
+    private void CheckpointWorkspace()
     {
-        TryPersistAssetLibrary(showPrompt: false);
+        TryCheckpointWorkspace(showPrompt: false);
     }
 
-    private bool TryPersistAssetLibrary(bool showPrompt)
+    private bool TryCheckpointWorkspace(bool showPrompt, bool commit = false)
     {
-        if (_workspacePersistenceService.TryPersist(out var error))
+        if (_loadingWorkspace || _isClosing || _recoveryPending) return false;
+        if (!commit && !HasUnsavedAssets())
+        {
+            ClearUnneededDraft();
             return true;
+        }
+        if (_workspacePersistenceService.TryPersist(commit, out var error))
+        {
+            ShowDraftStatus(commit ? "" : "草稿可恢复 · 待保存");
+            return true;
+        }
 
         if (error is not null)
         {
-            Logger.Error($"保存资产库失败：{error.Message}");
-            SetStatus("保存资产库失败，未清除脏标记。");
+            string label = commit ? "保存资产库" : "写入恢复草稿";
+            Logger.Error($"{label}失败：{error.Message}");
+            SetStatus($"{label}失败，修改仍在内存中。");
             if (showPrompt)
                 ThemedDialog.Show(this, error.Message, "保存失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
@@ -175,8 +182,15 @@ public partial class MainWindow
     private bool SaveAllAssets()
     {
         CommitAllSessionsToAssets(applyInspectorForActive: true);
-        if (!TryPersistAssetLibrary(showPrompt: true))
+        if (!TryCheckpointWorkspace(showPrompt: true, commit: true))
             return false;
+        _draftTimer.Stop();
+        _savedStructure = WorkspaceKeys().ToArray();
+        if (_restoredWorkspace)
+        {
+            _restoredWorkspace = false;
+            RefreshScriptHotkeys();
+        }
 
         foreach (var item in ContentBrowserItems
                      .Where(asset => asset.Kind != ContentAssetKind.Folder)
@@ -197,27 +211,6 @@ public partial class MainWindow
         return true;
     }
 
-    private bool EnsureCompiledBeforeSave()
-    {
-        CommitInspectorAndSnapshotAllSessions();
-        if (!HasCompileDirtyAssets())
-            return true;
-
-        var result = ThemedDialog.ShowCustom(
-            this,
-            "存在未编译修改，是否先编译再保存？",
-            "需要编译",
-            MessageBoxImage.Question,
-            new ThemedDialogButton("先编译", MessageBoxResult.Yes, true),
-            new ThemedDialogButton("直接保存", MessageBoxResult.No),
-            new ThemedDialogButton("取消", MessageBoxResult.Cancel));
-        if (result == MessageBoxResult.Cancel)
-            return false;
-        if (result == MessageBoxResult.Yes)
-            return CompileAllAssets(showPrompt: false);
-        return true;
-    }
-
     private GraphWorkspaceReadModel? PrepareActiveScriptForRun(ContentAssetViewModel asset)
     {
         CommitInspectorAndSnapshotAllSessions();
@@ -228,7 +221,7 @@ public partial class MainWindow
         }
 
         SetStatus("执行前检测到未编译修改，正在自动编译...");
-        return CompileAllAssets(showPrompt: true, out GraphWorkspaceReadModel? compiledReadModel)
+        return CompileAllAssets(showPrompt: false, out GraphWorkspaceReadModel? compiledReadModel)
             ? compiledReadModel
             : null;
     }
@@ -245,10 +238,6 @@ public partial class MainWindow
             return false;
         }
 
-        var targetContext = targetSession?.SurfaceContext;
-        var targetController = targetSession is null ? _activeAssetController : GetSessionActiveAssetController(targetSession);
-        var targetCommandService = targetContext?.CommandService ?? _graphCommandService;
-
         var result = _assetCompileCoordinator.CompileAsset(targetAsset, commitSessions: true);
         foreach (var item in ContentBrowserItems.Where(item => result.ChangedAssetIds.Contains(item.Id)))
             item.IsDirty = true;
@@ -257,34 +246,14 @@ public partial class MainWindow
         if (!HandleCompileResult(result, showPrompt))
             return false;
 
-        if (targetController?.ActiveItem is { } active)
-        {
-            if (targetSession is not null)
-            {
-                RunWithSurfaceContext(targetSession, () =>
-                {
-                    RunWithoutAutoFitOnGraphLoad(() => targetController.ReloadItemWithoutPersist(active));
-                    targetCommandService.Clear();
-                });
-            }
-            else
-            {
-                RunWithoutAutoFitOnGraphLoad(() => targetController.ReloadItemWithoutPersist(active));
-                targetCommandService.Clear();
-            }
-        }
-
         targetSession?.RefreshDirtyState();
-        PersistAssetLibrary();
+        if (!TryCheckpointWorkspace(showPrompt)) return false;
         if (targetSession is null || ReferenceEquals(targetSession, _activeEditorSession))
             UpdateGraphSectionVisibility();
         UpdateEditorSessionChrome();
-        SetStatus($"编译完成：{targetAsset.Name}，同步 {result.UpdatedCallNodes} 个调用节点，移除 {result.RemovedConnections} 条无效连线。");
+        SetStatus($"编译完成：{targetAsset.Name} · {result.Issues.Count} 项提醒");
         return true;
     }
-
-    private bool CompileAllAssets(bool showPrompt) =>
-        CompileAllAssets(showPrompt, out _);
 
     private bool CompileAllAssets(bool showPrompt, out GraphWorkspaceReadModel? readModel)
     {
@@ -293,18 +262,11 @@ public partial class MainWindow
         foreach (var item in ContentBrowserItems.Where(item => result.ChangedAssetIds.Contains(item.Id)))
             item.IsDirty = true;
 
+        SyncAffectedEditorSessions(result);
         if (!HandleCompileResult(result, showPrompt))
             return false;
 
-        foreach (var session in _editorSessions)
-            SyncSessionGraphStateFromAsset(session);
-
-        if (_activeAssetController?.ActiveItem is { } active)
-        {
-            RunWithoutAutoFitOnGraphLoad(() => _activeAssetController.ReloadItemWithoutPersist(active));
-            _graphCommandService.Clear();
-        }
-        PersistAssetLibrary();
+        if (!TryCheckpointWorkspace(showPrompt)) return false;
         UpdateGraphSectionVisibility();
         UpdateEditorSessionChrome();
         SetStatus($"编译完成：同步 {result.UpdatedCallNodes} 个调用节点，移除 {result.RemovedConnections} 条无效连线。");
@@ -316,9 +278,7 @@ public partial class MainWindow
         foreach (string repairMessage in result.RepairMessages)
             Logger.Info($"编译修复：{repairMessage}");
 
-        if (result.Success)
-            return true;
-
+        ShowIssues(result.Issues, "编译");
         foreach (var issue in result.Issues)
         {
             if (issue.Severity == GraphValidationSeverity.Error)
@@ -326,6 +286,9 @@ public partial class MainWindow
             else
                 Logger.Warn($"编译：{issue.Message}");
         }
+
+        if (result.Success)
+            return true;
 
         string message = string.Join(Environment.NewLine, result.Issues
             .Where(issue => issue.Severity == GraphValidationSeverity.Error)
@@ -353,8 +316,32 @@ public partial class MainWindow
                      session => affectedAssetIds.Contains(session.ContentAsset.Id)))
         {
             SyncSessionGraphStateFromAsset(session);
+            if (!result.ChangedAssetIds.Contains(session.ContentAsset.Id) ||
+                session.SurfaceContext is not { IsConfigured: true } context ||
+                GetSessionActiveAssetController(session) is not { ActiveItem: { } active } controller)
+                continue;
+
+            // The compiler can repair call signatures and remove invalid wires. Do not
+            // reload an unchanged canvas or let a stale surface overwrite those repairs.
+            var before = context.CommandService.Capture();
+            if (SameGraphContent(before, active.Graph))
+                continue;
+
+            var selectedIds = session.Nodes.Where(n => n.IsSelected).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+            RunWithSurfaceContext(session, () =>
+            {
+                RunWithoutAutoFitOnGraphLoad(() => controller.ReloadItemWithoutPersist(active, selectedIds));
+                session.EditorService.UpdatePinConnectionStates();
+                context.CommandService.RecordApplied("同步编译修复", before, context.CommandService.Capture());
+                LoadNodeToInspector(session.Nodes.FirstOrDefault(n => n.IsSelected));
+            });
         }
     }
+
+    internal static bool SameGraphContent(GraphFileModel a, GraphFileModel b) =>
+        a.AssetKind == b.AssetKind && a.EntryRole == b.EntryRole &&
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { a.Nodes, a.Connections }).AsSpan()
+            .SequenceEqual(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { b.Nodes, b.Connections }));
 
     private static void SyncGraphItems(
         IEnumerable<GraphListItemViewModel> sessionItems,

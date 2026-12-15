@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Security.Cryptography;
 using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.Logging;
 
@@ -13,12 +14,19 @@ public sealed class GraphCommandService
     private readonly Action _afterRestore;
     private readonly Action<string> _setStatus;
     private readonly JsonSerializerOptions _jsonOptions = new();
-    private readonly LinkedList<GraphCommandSnapshot> _undoHistory = [];
-    private readonly LinkedList<GraphCommandSnapshot> _redoHistory = [];
+    private LinkedList<GraphCommandSnapshot> _undoHistory = [];
+    private LinkedList<GraphCommandSnapshot> _redoHistory = [];
     private long _undoBytes;
     private long _redoBytes;
     private bool _isExecutingCommand;
     private bool _isRestoring;
+    private object? _editGroup;
+    private GraphListItemViewModel? _historyOwner;
+    private readonly LinkedList<ParkedHistory> _parked = [];
+    private readonly record struct HistoryKey(GraphAssetKind Kind, string Id, GraphEntryRole? Role);
+    private sealed record ParkedHistory(HistoryKey Key, string Fingerprint,
+        LinkedList<GraphCommandSnapshot> Undo, LinkedList<GraphCommandSnapshot> Redo,
+        long UndoBytes, long RedoBytes);
 
     public GraphCommandService(
         GraphEditorService editorService,
@@ -39,8 +47,55 @@ public sealed class GraphCommandService
     public bool CanRedo => _redoHistory.Count > 0;
 
     public event Action? StateChanged;
+    internal event Action? LayoutRestored;
+    internal string? UndoName => _undoHistory.Last?.Value.Name;
+    internal string? RedoName => _redoHistory.Last?.Value.Name;
 
-    public GraphFileModel Capture() => _editorService.ExportGraphModel("command", _getActiveGraphKind());
+    public GraphFileModel Capture() => _editorService.ExportGraphModel("command", _getActiveGraphKind(), _editorService.CurrentEntryRole);
+
+    internal void EndEditGroup() => _editGroup = null;
+
+    // One delta per gesture. Never retain a WPF element or a node instance in history:
+    // structural undo may recreate every node before a previous move is undone.
+    internal bool RecordMove(string name, IEnumerable<(NodeBaseViewModel Node, double X, double Y)> originals)
+    {
+        if (_isRestoring || _isExecutingCommand)
+            return false;
+
+        var changes = originals.Where(p => p.X != p.Node.X || p.Y != p.Node.Y)
+            .Select(p => new Move(p.Node.Id, p.X, p.Y, p.Node.X, p.Node.Y)).ToArray();
+        if (changes.Length == 0)
+            return false;
+
+        Record(new GraphCommandSnapshot(name, "", "", changes.Sum(p => 64L + p.Id.Length * sizeof(char)), Moves: changes));
+        return true;
+    }
+
+    internal void RecordNodeEdit(NodeFileModel before, NodeBaseViewModel node, object? group)
+    {
+        if (_isRestoring || _isExecutingCommand)
+            return;
+
+        string oldValue = JsonSerializer.Serialize(before, _jsonOptions);
+        string newValue = JsonSerializer.Serialize(NodeSerializer.ToFileModel(node), _jsonOptions);
+        if (oldValue == newValue)
+            return;
+
+        if (group is not null && ReferenceEquals(_editGroup, group) &&
+            _undoHistory.Last?.Value is { } previous && previous.NodeId == node.Id && previous.After == oldValue)
+        {
+            oldValue = RemoveLast(_undoHistory, ref _undoBytes).Before;
+            if (oldValue == newValue)
+            {
+                EndEditGroup();
+                StateChanged?.Invoke();
+                return;
+            }
+        }
+
+        Record(new GraphCommandSnapshot("编辑节点属性", oldValue, newValue, EstimateBytes(oldValue, newValue), node.Id));
+        _editGroup = group;
+    }
 
     public void Execute(string name, Action action)
     {
@@ -70,6 +125,34 @@ public sealed class GraphCommandService
         Record(name, beforeJson, CaptureJson());
     }
 
+    internal void Extract(FunctionExtraction plan, FunctionHistoryChange function)
+    {
+        var before = Capture();
+        var selection = _editorService.Nodes.Where(n => n.IsSelected).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        _isExecutingCommand = true;
+        try
+        {
+            function.Apply(undo: false);
+            _editorService.RunBatchedEdit(() =>
+            {
+                _editorService.RemoveSelectedNodes();
+                _editorService.AddNode(plan.Call);
+                foreach (var (source, target) in plan.Replacements)
+                    _editorService.CreateConnection(source, target);
+            });
+            string original = Serialize(before), current = CaptureJson();
+            Record(new GraphCommandSnapshot("折叠为函数", original, current,
+                EstimateBytes(original, current) + function.EstimatedBytes, Function: function));
+        }
+        catch
+        {
+            function.Apply(undo: true);
+            Restore(before, selection);
+            throw;
+        }
+        finally { _isExecutingCommand = false; }
+    }
+
     public void RecordApplied(string name, GraphFileModel before, GraphFileModel after)
     {
         if (_isRestoring || _isExecutingCommand)
@@ -82,12 +165,12 @@ public sealed class GraphCommandService
     {
         if (!CanUndo)
         {
-            _setStatus("Nothing to undo.");
+            _setStatus("没有可撤销的操作。");
             return false;
         }
 
         var command = _undoHistory.Last!.Value;
-        if (!TryRestore(command.Before, "撤销"))
+        if (!TryRestore(command, undo: true))
             return false;
 
         RemoveLast(_undoHistory, ref _undoBytes);
@@ -101,12 +184,12 @@ public sealed class GraphCommandService
     {
         if (!CanRedo)
         {
-            _setStatus("Nothing to redo.");
+            _setStatus("没有可重做的操作。");
             return false;
         }
 
         var command = _redoHistory.Last!.Value;
-        if (!TryRestore(command.After, "重做"))
+        if (!TryRestore(command, undo: false))
             return false;
 
         RemoveLast(_redoHistory, ref _redoBytes);
@@ -116,8 +199,57 @@ public sealed class GraphCommandService
         return true;
     }
 
+    // Each session keeps separate, bounded histories. A graph changed by a
+    // compiler repair while inactive must not inherit stale deltas.
+    internal void SwitchGraph(GraphListItemViewModel? next)
+    {
+        EndEditGroup();
+        if (ReferenceEquals(next, _historyOwner) && next is not null) return;
+        if (_historyOwner is { } old && (CanUndo || CanRedo))
+            _parked.AddLast(new ParkedHistory(KeyFor(old), Fingerprint(old.Graph),
+                _undoHistory, _redoHistory, _undoBytes, _redoBytes));
+
+        _historyOwner = next;
+        _undoHistory = [];
+        _redoHistory = [];
+        _undoBytes = _redoBytes = 0;
+        if (next is not null && _parked.LastOrDefault(h => h.Key == KeyFor(next)) is { } saved)
+        {
+            _parked.Remove(saved);
+            if (saved.Fingerprint == Fingerprint(next.Graph))
+            {
+                _undoHistory = saved.Undo;
+                _redoHistory = saved.Redo;
+                _undoBytes = saved.UndoBytes;
+                _redoBytes = saved.RedoBytes;
+            }
+        }
+        TrimParked();
+        StateChanged?.Invoke();
+
+        static HistoryKey KeyFor(GraphListItemViewModel item) => new(item.Kind, item.Id, item.Graph.EntryRole);
+        static string Fingerprint(GraphFileModel graph) =>
+            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                graph.AssetKind, graph.EntryRole, graph.Nodes, graph.Connections,
+            })));
+    }
+
+    private void TrimParked()
+    {
+        long bytes = _undoBytes + _redoBytes + _parked.Sum(h => h.UndoBytes + h.RedoBytes);
+        while (_parked.First is { } first && (_parked.Count > 16 || bytes > MaxHistoryBytes))
+        {
+            bytes -= first.Value.UndoBytes + first.Value.RedoBytes;
+            _parked.RemoveFirst();
+        }
+    }
+
     public void Clear()
     {
+        EndEditGroup();
+        _historyOwner = null;
+        _parked.Clear();
         _undoHistory.Clear();
         _redoHistory.Clear();
         _undoBytes = 0;
@@ -130,21 +262,25 @@ public sealed class GraphCommandService
         if (string.Equals(before, after, StringComparison.Ordinal))
             return;
 
-        var snapshot = new GraphCommandSnapshot(name, before, after, EstimateBytes(before, after));
+        Record(new GraphCommandSnapshot(name, before, after, EstimateBytes(before, after)));
+    }
+
+    private void Record(GraphCommandSnapshot snapshot)
+    {
+        EndEditGroup();
         AddBounded(_undoHistory, snapshot, ref _undoBytes);
         _redoHistory.Clear();
         _redoBytes = 0;
+        TrimParked();
         StateChanged?.Invoke();
     }
 
-    private void Restore(string snapshotJson)
+    private void Restore(GraphFileModel snapshot, HashSet<string> selection)
     {
         _isRestoring = true;
         try
         {
-            GraphFileModel snapshot = JsonSerializer.Deserialize<GraphFileModel>(snapshotJson, _jsonOptions)
-                ?? throw new InvalidOperationException("Failed to restore graph command snapshot.");
-            _editorService.LoadFromModel(snapshot);
+            _editorService.LoadFromModel(snapshot, selection);
             _afterRestore();
         }
         finally
@@ -176,13 +312,41 @@ public sealed class GraphCommandService
         }
     }
 
-    private bool TryRestore(string targetJson, string operation)
+    private bool TryRestore(GraphCommandSnapshot command, bool undo)
     {
-        string currentJson = string.Empty;
+        EndEditGroup();
+        string operation = undo ? "撤销" : "重做";
+        if (command.Moves is { } moves)
+            return RestorePositions(moves, undo);
+
+        var selection = _editorService.Nodes.Where(n => n.IsSelected).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        string targetJson = undo ? command.Before : command.After;
+        GraphFileModel? current = null;
         try
         {
-            currentJson = CaptureJson();
-            Restore(targetJson);
+            GraphFileModel target;
+            if (command.NodeId is { } nodeId)
+            {
+                target = Capture();
+                var data = JsonSerializer.Deserialize<NodeFileModel>(targetJson, _jsonOptions);
+                int index = target.Nodes.FindIndex(n => n.Id == nodeId);
+                if (index < 0 || data is null || data.Id != nodeId || target.Nodes[index].NodeTypeKey != data.NodeTypeKey)
+                    throw new InvalidOperationException("节点已变更。");
+                target.Nodes[index] = data;
+                foreach (var jump in target.Nodes.Where(n => n.TargetNodeId == nodeId))
+                {
+                    jump.TargetNodeTitle = data.Title;
+                    jump.TargetNodeNumber = data.NodeNumber;
+                }
+            }
+            else
+            {
+                target = JsonSerializer.Deserialize<GraphFileModel>(targetJson, _jsonOptions)
+                    ?? throw new InvalidOperationException("历史快照为空。");
+            }
+            current = Capture();
+            Restore(target, selection);
+            command.Function?.Apply(undo);
             return true;
         }
         catch (Exception ex)
@@ -190,8 +354,8 @@ public sealed class GraphCommandService
             Logger.Error($"{operation}失败：{ex.Message}");
             try
             {
-                if (!string.IsNullOrEmpty(currentJson))
-                    Restore(currentJson);
+                if (current is not null)
+                    Restore(current, selection);
             }
             catch (Exception rollbackError)
             {
@@ -201,6 +365,24 @@ public sealed class GraphCommandService
             _setStatus($"{operation}失败，历史记录已保留。");
             return false;
         }
+    }
+
+    private bool RestorePositions(Move[] moves, bool undo)
+    {
+        var nodes = _editorService.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        if (moves.Any(p => !nodes.ContainsKey(p.Id)))
+        {
+            _setStatus("节点已变更，保留原位置和历史记录。");
+            return false;
+        }
+        foreach (var move in moves)
+        {
+            var node = nodes[move.Id];
+            node.X = undo ? move.X : move.NewX;
+            node.Y = undo ? move.Y : move.NewY;
+        }
+        LayoutRestored?.Invoke();
+        return true;
     }
 
     private static GraphCommandSnapshot RemoveLast(
@@ -214,9 +396,14 @@ public sealed class GraphCommandService
         return node.Value;
     }
 
+    private readonly record struct Move(string Id, double X, double Y, double NewX, double NewY);
+
     private sealed record GraphCommandSnapshot(
         string Name,
         string Before,
         string After,
-        long EstimatedBytes);
+        long EstimatedBytes,
+        string? NodeId = null,
+        Move[]? Moves = null,
+        FunctionHistoryChange? Function = null);
 }

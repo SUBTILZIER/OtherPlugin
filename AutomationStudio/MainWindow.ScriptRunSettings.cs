@@ -1,5 +1,6 @@
 using System.Windows;
 using AutomationStudioWpf.GraphCore;
+using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.Interaction;
 using AutomationStudioWpf.Services;
 
@@ -7,6 +8,31 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
+    private void RunOptions_Opened(object sender, RoutedEventArgs e)
+    {
+        var asset = _activeContentAsset;
+        RunSelectedItem.IsEnabled = !IsExecuting && _activeAssetController?.ActiveItem is { Kind: GraphAssetKind.EventGraph, EntryRole: GraphEntryRole.MainEvent } &&
+            _editorService.Nodes.Count(n => n.IsSelected && n.CanBreak && !n.Disabled) == 1;
+        RunConfiguredItem.IsEnabled = !IsExecuting && asset is { Kind: ContentAssetKind.Script, IsScriptEnabled: true };
+        RunConfiguredItem.Header = asset?.IsScriptEnabled == true
+            ? $"按已保存配置运行 · {asset.RunSummary}" : "按配置运行（请先启用脚本）";
+    }
+
+    private void ActiveScriptSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsExecuting && _activeContentAsset is { Kind: ContentAssetKind.Script } asset)
+            ShowScriptProperties(asset);
+    }
+
+    private async void RunConfigured_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecuting || _executionController.IsManualDebugRunning || _scriptRunManager.IsAnyHotkeyRunActive ||
+            _activeContentAsset is not { Kind: ContentAssetKind.Script, IsScriptEnabled: true } asset)
+            return;
+
+        await _scriptRunManager.StartConfiguredAsync(asset);
+    }
+
     private void ShowSelectedScriptProperties()
     {
         if ((_contentBrowserContextTargetAsset ?? GetSelectedContentAsset()) is not { Kind: ContentAssetKind.Script } asset)
@@ -50,12 +76,19 @@ public partial class MainWindow
             return false;
         }
 
+        var previous = asset.RunSettings;
+        bool wasDirty = asset.IsDirty;
         asset.RunSettings = newSettings;
         asset.IsDirty = true;
-        PersistAssetLibrary();
-        RefreshScriptHotkeys();
+        if (!TryCheckpointWorkspace(showPrompt: true))
+        {
+            asset.RunSettings = previous;
+            asset.IsDirty = wasDirty;
+            return false;
+        }
+        UpdateEditorSessionChrome();
         RefreshScriptPropertiesSummaries(asset);
-        SetStatus($"已保存脚本属性：{asset.Name}");
+        SetStatus($"已应用脚本属性：{asset.Name} · 保存全部后写入正式库");
         return true;
     }
 
@@ -83,7 +116,7 @@ public partial class MainWindow
     private void RefreshScriptHotkeys()
     {
         var refreshResult = _scriptHotkeyService.Refresh(
-            ContentBrowserItems,
+            _recoveryPending || _restoredWorkspace ? [] : ContentBrowserItems,
             asset => _scriptRunManager.IsHotkeyRunActive(asset));
 
         foreach (string conflict in refreshResult.Conflicts)
@@ -155,7 +188,7 @@ public partial class MainWindow
         if (!HandleCompileResult(result, showPrompt: false))
             return null;
 
-        PersistAssetLibrary();
+        if (!TryCheckpointWorkspace(showPrompt: false)) return null;
         UpdateGraphSectionVisibility();
         UpdateEditorSessionChrome();
         await Task.CompletedTask;

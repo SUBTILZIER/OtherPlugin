@@ -19,6 +19,7 @@ public sealed class CanvasPanZoomController
     private readonly Action<string> _setStatus;
 
     private bool _isPanning;
+    private bool _fitMode;
     private Point _panStart;
     private Point _panStartOffset;
     private double _zoomLevel = 1.0;
@@ -38,7 +39,44 @@ public sealed class CanvasPanZoomController
     }
 
     public bool IsPanning => _isPanning;
-    public void ResetView() { _zoomLevel = 1; _zoomTransform.ScaleX = _zoomTransform.ScaleY = 1; _panTransform.X = _panTransform.Y = 0; _setStatus("视图已重置 (100%)"); }
+    public double ZoomLevel => _zoomLevel;
+    public void ResetView()
+    {
+        _fitMode = false;
+        SetView(1, 0, 0);
+        _setStatus("已重置画布视图 · 100%");
+    }
+
+    public void ResetZoom() => ZoomAt(new Point(_viewport.ActualWidth / 2, _viewport.ActualHeight / 2), 1);
+
+    internal static double WheelZoom(double current, int delta) =>
+        Math.Clamp(current * Math.Pow(1.12, delta / 120.0), 0.1, 2.5);
+
+    private void SetView(double zoom, double x, double y)
+    {
+        _zoomLevel = zoom;
+        _zoomTransform.ScaleX = _zoomTransform.ScaleY = zoom;
+        _panTransform.X = x;
+        _panTransform.Y = y;
+    }
+
+    private void ZoomAt(Point pivot, double next)
+    {
+        _fitMode = false;
+        var before = ViewportToGraph(pivot);
+        SetView(next, pivot.X - before.X * next, pivot.Y - before.Y * next);
+        _setStatus($"缩放 {next:P0}");
+    }
+
+    public void Reveal(NodeBaseViewModel node)
+    {
+        _fitMode = false;
+        double zoom = Math.Min(1, Math.Min(_viewport.ActualWidth / (node.Width + 64),
+            _viewport.ActualHeight / (node.Height + 64)));
+        zoom = Math.Max(0.1, zoom);
+        SetView(zoom, _viewport.ActualWidth / 2 - (node.X + node.Width / 2) * zoom,
+            _viewport.ActualHeight / 2 - (node.Y + node.Height / 2) * zoom);
+    }
 
     public void EdgePan(Point viewportPosition)
     {
@@ -75,8 +113,10 @@ public sealed class CanvasPanZoomController
             panY = Math.Min(maxSpeed, speedCoefficient * Math.Pow(dist, speedPower));
         }
 
-        _panTransform.X -= panX / _zoomLevel;
-        _panTransform.Y -= panY / _zoomLevel;
+        if (panX == 0 && panY == 0) return;
+        _fitMode = false;
+        _panTransform.X -= panX;
+        _panTransform.Y -= panY;
     }
 
     public Point ViewportToGraph(Point viewportPoint)
@@ -93,6 +133,7 @@ public sealed class CanvasPanZoomController
 
     public bool BeginPan(Point startPoint)
     {
+        _fitMode = false;
         _isPanning = true;
         _panStart = startPoint;
         _panStartOffset = new Point(_panTransform.X, _panTransform.Y);
@@ -122,25 +163,29 @@ public sealed class CanvasPanZoomController
         return true;
     }
 
-    public void Zoom(WpfMouseWheelEventArgs e)
-    {
-        var mousePos = e.GetPosition(_viewport);
-        var graphBefore = ViewportToGraph(mousePos);
-        double factor = e.Delta > 0 ? 1.12 : 0.88;
-        _zoomLevel = Math.Clamp(_zoomLevel * factor, 0.1, 2.5);
-        _zoomTransform.ScaleX = _zoomLevel;
-        _zoomTransform.ScaleY = _zoomLevel;
+    public void Zoom(WpfMouseWheelEventArgs e) =>
+        ZoomAt(e.GetPosition(_viewport), WheelZoom(_zoomLevel, e.Delta));
 
-        _panTransform.X = mousePos.X - graphBefore.X * _zoomLevel;
-        _panTransform.Y = mousePos.Y - graphBefore.Y * _zoomLevel;
-        _setStatus($"缩放 {_zoomLevel:P0}");
+    public void FitGraphToView() => FitGraph(report: true);
+
+    internal void ViewportResized(SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width < 1 || e.NewSize.Height < 1) return;
+        if (_fitMode)
+            FitGraph(report: false);
+        else if (e.PreviousSize.Width > 1 && e.PreviousSize.Height > 1 && !_isPanning)
+        {
+            _panTransform.X += (e.NewSize.Width - e.PreviousSize.Width) / 2;
+            _panTransform.Y += (e.NewSize.Height - e.PreviousSize.Height) / 2;
+        }
     }
 
-    public void FitGraphToView()
+    private void FitGraph(bool report)
     {
         if (_editorService.Nodes.Count == 0 || _viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0)
             return;
 
+        _fitMode = true;
         double left = _editorService.Nodes.Min(n => n.X);
         double top = _editorService.Nodes.Min(n => n.Y);
         double right = _editorService.Nodes.Max(n => n.X + n.Width);
@@ -148,16 +193,15 @@ public sealed class CanvasPanZoomController
 
         double width = Math.Max(1, right - left);
         double height = Math.Max(1, bottom - top);
-        const double padding = 0.08;
+        const double padding = 0.045;
         double viewWidth = _viewport.ActualWidth * (1.0 - padding * 2.0);
         double viewHeight = _viewport.ActualHeight * (1.0 - padding * 2.0);
 
-        _zoomLevel = Math.Clamp(Math.Min(viewWidth / width, viewHeight / height), 0.1, 2.5);
-        _zoomTransform.ScaleX = _zoomLevel;
-        _zoomTransform.ScaleY = _zoomLevel;
-
-        _panTransform.X = (_viewport.ActualWidth - width * _zoomLevel) / 2.0 - left * _zoomLevel;
-        _panTransform.Y = (_viewport.ActualHeight - height * _zoomLevel) / 2.0 - top * _zoomLevel;
-        _setStatus("已缩放到节点全览。");
+        double zoom = Math.Clamp(Math.Min(viewWidth / width, viewHeight / height), 0.1, 1.0);
+        // Leave room to grow to the right on a fresh graph instead of zooming one node to 250%.
+        double startX = _editorService.Nodes.Count == 1 && _viewport.ActualWidth > width * 2
+            ? _viewport.ActualWidth * 0.16 : (_viewport.ActualWidth - width * zoom) / 2;
+        SetView(zoom, startX - left * zoom, (_viewport.ActualHeight - height * zoom) / 2 - top * zoom);
+        if (report) _setStatus("已缩放到节点全览。");
     }
 }

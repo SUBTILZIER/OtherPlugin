@@ -5,7 +5,10 @@ public sealed record PythonScriptResult(
     int ExitCode,
     string Stdout,
     string Stderr,
-    string Message);
+    string Message)
+{
+    public bool TimedOut { get; init; }
+}
 
 public interface IPythonScriptAdapter
 {

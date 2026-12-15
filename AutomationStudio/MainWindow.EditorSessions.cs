@@ -109,6 +109,7 @@ public partial class MainWindow
 
     private void DetachEditorSession(EditorSessionViewModel session, WpfPoint? screenPos = null)
     {
+        if (IsExecuting || !_editorSessions.Contains(session)) return;
         if (session.DetachedWindow is null)
         {
             session.DetachedWindow = new DetachedEditorWindow(
@@ -117,6 +118,16 @@ public partial class MainWindow
                 DockEditorSessionToTab,
                 CloseEditorSession,
                 HandleDetachedEditorPreviewMouseDown);
+            session.DetachedWindow.Activated += (_, _) =>
+            {
+                if (!IsExecuting && _editorSessions.Contains(session))
+                    ActivateEditorSessionForSurfaceInteraction(session);
+            };
+            session.DetachedWindow.PreviewKeyDown += (_, e) =>
+            {
+                if (ReferenceEquals(session, _activeEditorSession) || ActivateEditorSessionForSurfaceInteraction(session))
+                    Window_PreviewKeyDown(session.DetachedWindow!, e);
+            };
         }
 
         var fallbackMainSession = _lastMainEditorSession;
@@ -130,8 +141,13 @@ public partial class MainWindow
         session.DockMode = EditorDockMode.Detached;
         if (screenPos is { } pos)
         {
-            session.DetachedWindow.Left = Math.Max(0, pos.X - session.DetachedWindow.Width / 2);
-            session.DetachedWindow.Top = Math.Max(0, pos.Y - 18);
+            var logical = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice.Transform(pos) ?? pos;
+            double x = SystemParameters.VirtualScreenLeft;
+            double y = SystemParameters.VirtualScreenTop;
+            session.DetachedWindow.Left = Math.Clamp(logical.X - session.DetachedWindow.Width / 2,
+                x, x + Math.Max(0, SystemParameters.VirtualScreenWidth - session.DetachedWindow.Width));
+            session.DetachedWindow.Top = Math.Clamp(logical.Y - 18, y,
+                y + Math.Max(0, SystemParameters.VirtualScreenHeight - session.DetachedWindow.Height));
         }
 
         if (fallbackMainSession is not null &&
@@ -156,6 +172,12 @@ public partial class MainWindow
 
     private void DockEditorSessionToTab(EditorSessionViewModel session)
     {
+        if (IsExecuting || !_editorSessions.Contains(session)) return;
+        if (session.DetachedWindow is { } floating)
+        {
+            session.Width = floating.RestoreBounds.Width;
+            session.Height = floating.RestoreBounds.Height;
+        }
         session.DockMode = EditorDockMode.Tab;
         session.DetachedWindow?.CloseFromOwner();
         session.DetachedWindow = null;
@@ -226,6 +248,13 @@ public partial class MainWindow
         UpdateEditorSessionChrome();
         SetStatus($"已切换窗口：{session.ContentAsset.Name}");
         return true;
+    }
+
+    internal void DetachedCommand(EditorSessionViewModel session, EditorShortcutAction action)
+    {
+        if (!_editorSessions.Contains(session)) return;
+        if (ReferenceEquals(_activeEditorSession, session) || ActivateEditorSessionForSurfaceInteraction(session))
+            ExecuteWorkbenchCommand(action);
     }
 
     private void ActivateEditorSessionFromDetachedWindow(EditorSessionViewModel session)

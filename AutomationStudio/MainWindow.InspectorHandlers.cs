@@ -18,6 +18,7 @@ public partial class MainWindow
 
     private void ApplyInspectorChanges()
     {
+        TryGetActiveEditorSurface()?.FinishQuickEdit(commit: true, discardInvalid: true);
         _inspectorController.ApplyChanges();
     }
 

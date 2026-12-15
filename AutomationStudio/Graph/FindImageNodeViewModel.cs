@@ -9,6 +9,9 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
     private ImageSearchSourceMode _sourceMode = ImageSearchSourceMode.RealtimeScreenshot;
     private int _similarityThresholdPercent = 80;
     private bool _useRegion;
+    private ImageMatchAlgorithm _algorithm;
+    private bool _multiScale;
+    private int _maxMatches = 1;
     private double _regionX;
     private double _regionY;
     private double _regionWidth;
@@ -21,6 +24,8 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
         AddOutput("exec_out", "执行输出", PinKind.Execution);
         AddOutput("result", "结果", PinKind.Boolean);
         AddOutput("center", "中心点", PinKind.Vector2D);
+        AddOutput("score", "相似度", PinKind.Float);
+        AddOutput("matches", "坐标集", PinKind.Array);
         SyncSourceInputPin();
         RefreshDescription();
     }
@@ -70,6 +75,24 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
                 RefreshDescription();
             }
         }
+    }
+
+    public ImageMatchAlgorithm Algorithm
+    {
+        get => _algorithm;
+        set => SetProperty(ref _algorithm, Enum.IsDefined(value) ? value : ImageMatchAlgorithm.Auto);
+    }
+
+    public bool MultiScale
+    {
+        get => _multiScale;
+        set { if (SetProperty(ref _multiScale, value)) RefreshDescription(); }
+    }
+
+    public int MaxMatches
+    {
+        get => _maxMatches;
+        set { if (SetProperty(ref _maxMatches, Math.Clamp(value, 1, 20))) RefreshDescription(); }
     }
 
     public bool UseRegion
@@ -127,15 +150,10 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
         string target = InputPins.FirstOrDefault(p => p.Name == "image_path")?.HasConnection == true
             ? "前置输入"
             : (string.IsNullOrWhiteSpace(ImagePath) ? "未设置目标" : Path.GetFileName(ImagePath));
-        string source = SourceMode == ImageSearchSourceMode.RealtimeScreenshot
-            ? "实时截屏"
-            : (InputPins.FirstOrDefault(p => p.Name == "source_image_path")?.HasConnection == true
-                ? "前置输入"
-                : (string.IsNullOrWhiteSpace(SourceImagePath) ? "未设置源" : Path.GetFileName(SourceImagePath)));
-        string region = UseRegion
-            ? $"区域 ({RegionX:0},{RegionY:0},{RegionWidth:0},{RegionHeight:0})"
-            : "区域 全屏";
-        Description = $"源：{source}\n目标：{target}\n阈值 {SimilarityThresholdPercent}%\n{region}";
+        if (ImagePath?.StartsWith("asset://", StringComparison.OrdinalIgnoreCase) == true && target != "前置输入")
+            target = "图库模板";
+        string scope = UseRegion ? "选区" : SourceMode == ImageSearchSourceMode.ManualImage ? "源图" : "全屏";
+        Description = $"{target}\n{scope}  ·  {SimilarityThresholdPercent}%{(MultiScale ? "  ·  多尺度" : "")}{(MaxMatches > 1 ? $"  ·  ×{MaxMatches}" : "")}";
     }
 
     public void SyncSourceInputPin()

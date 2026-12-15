@@ -41,8 +41,10 @@ public sealed class InspectorFieldViewModel : ObservableObject
 
     public bool IsEnum => Kind == InspectorFieldKind.Enum;
 
-    public double Minimum { get; init; } = double.MinValue;
-    public double Maximum { get; init; } = double.MaxValue;
+    public bool IntegerOnly => Kind == InspectorFieldKind.Number && Key is not ("position_x" or "position_y");
+    public double Minimum => !IntegerOnly ? int.MinValue :
+        Key is "loop_count" or "max_iterations" or "scroll_interval" or "trigger_interval" ? 1 : 0;
+    public double Maximum => int.MaxValue;
     public double Step { get; init; } = 1d;
     public string Unit { get; init; } = string.Empty;
 
@@ -64,7 +66,7 @@ public sealed class InspectorFieldViewModel : ObservableObject
     public double NumericValue
     {
         get => double.TryParse(_value, NumberStyles.Float, CultureInfo.CurrentCulture, out var n) && double.IsFinite(n) ? n : 0;
-        set { if (Kind == InspectorFieldKind.Number) Value = value.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+        set { if (Kind == InspectorFieldKind.Number) Value = value.ToString(CultureInfo.CurrentCulture); }
     }
 
     public string Value

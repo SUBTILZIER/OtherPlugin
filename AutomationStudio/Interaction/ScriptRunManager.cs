@@ -48,7 +48,9 @@ internal sealed class ScriptRunManager : IDisposable
         _setStatus = setStatus;
     }
 
-    public async Task StartFromHotkeyAsync(ContentAssetViewModel asset)
+    public Task StartFromHotkeyAsync(ContentAssetViewModel asset) => StartConfiguredAsync(asset);
+
+    internal async Task StartConfiguredAsync(ContentAssetViewModel asset)
     {
         if (RuntimeShutdownGate.IsShutdownStarted || asset.Kind != ContentAssetKind.Script || !asset.IsScriptEnabled)
             return;

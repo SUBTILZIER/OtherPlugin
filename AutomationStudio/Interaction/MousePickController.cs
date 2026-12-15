@@ -1,99 +1,374 @@
-using System.Diagnostics;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
+using System.Runtime.InteropServices;
+using Point = System.Drawing.Point;
+using Rectangle = System.Drawing.Rectangle;
+using Key = System.Windows.Input.Key;
+using System.Windows.Forms;
+using Microsoft.Win32;
 using AutomationStudioWpf.Logging;
+using WpfApplication = System.Windows.Application;
 
 namespace AutomationStudioWpf.Interaction;
 
 internal sealed class MousePickController : IDisposable
 {
-    private const int WH_MOUSE_LL = 14;
-    private const int WM_MOUSEMOVE = 0x0200;
-    private const int WM_LBUTTONDOWN = 0x0201;
-    private const int WM_LBUTTONUP = 0x0202;
-    private const int WM_RBUTTONDOWN = 0x0204;
-    private const int WM_RBUTTONUP = 0x0205;
-
     private readonly Window _owner;
     private readonly Action<string> _setStatus;
-    private readonly LowLevelMouseProc _hookProc;
-    private MousePickOverlayWindow? _overlay;
-    private IntPtr _hook;
-    private bool _leftButtonCaptured;
-    private bool _isPromptOpen;
-    private bool _disposed;
-    private bool _updateQueued;
-    private int _lastHookX = int.MinValue;
-    private int _lastHookY = int.MinValue;
-    private int _pendingX;
-    private int _pendingY;
-    private ScreenPickSample _lastSample;
-    private readonly HashSet<int> _reportedHookErrors = [];
+    private readonly Func<IDisposable> _suspendTriggers;
+    private readonly Func<string, bool> _copy;
+    private readonly List<MousePickOverlayWindow> _surfaces = [];
+    private MousePickOverlayWindow? _choiceOwner;
+    private IDisposable? _suspension;
+    private volatile bool _disposed;
+    private readonly List<ScreenPickSample> _points = [];
+    private IReadOnlyList<PickWindowInfo> _windows = [];
+    private Func<IReadOnlyList<ScreenPixelSampler>>? _capture;
+    private Action<ScreenSelection>? _onPicked;
+    private Point? _anchor;
+    private Point? _pointer;
+    private int _zoom = 9;
+    private readonly List<Window> _guards = [];
+    internal PickPurpose Purpose { get; private set; }
+    internal bool IsBox => Purpose is PickPurpose.Region or PickPurpose.Template;
+    internal bool IsLive => _guards.Count != 0;
+    internal IReadOnlyList<ScreenPickSample> Points => _points;
+    internal int Zoom => _zoom;
+    internal Rectangle? Region { get; private set; }
+    internal PickWindowInfo? WindowAtPointer { get; private set; }
 
-    public MousePickController(Window owner, Action<string> setStatus)
+    internal MousePickController(Window owner, Action<string> setStatus, Func<IDisposable> suspendTriggers,
+        Func<string, bool>? copy = null)
     {
         _owner = owner;
         _setStatus = setStatus;
-        _hookProc = HookCallback;
+        _suspendTriggers = suspendTriggers;
+        _copy = copy ?? ClipboardHelper.TrySetText;
     }
 
     public bool IsActive { get; private set; }
+    internal bool Choosing => _choiceOwner is not null;
 
     public void Toggle()
     {
-        if (IsActive)
-            Stop("已退出鼠标拾取。");
-        else
-            Start();
+        if (IsActive) Stop("已退出鼠标拾取。");
+        else Start();
     }
 
-    public void Start()
-    {
-        if (IsActive || _disposed)
-            return;
+    public void Start() => Start(PickPurpose.Copy, null);
 
-        var hookResult = InstallHook();
-        if (hookResult.Failed)
+    internal void Start(Func<IReadOnlyList<ScreenPixelSampler>> capture) => Start(PickPurpose.Copy, null, capture);
+
+    internal void Start(PickPurpose purpose, Action<ScreenSelection>? onPicked,
+        Func<IReadOnlyList<ScreenPixelSampler>>? capture = null)
+    {
+        if (IsActive || _disposed || _owner.Dispatcher.HasShutdownStarted) return;
+        try
         {
-            ReportHookFailure(hookResult);
+            ImageHitMarker.Clear(_owner);
+            _suspension = _suspendTriggers();
+            Purpose = purpose;
+            _onPicked = onPicked;
+            _capture = capture ?? (() => Screen.AllScreens.Select(screen => ScreenPixelSampler.Capture(screen.Bounds)).ToArray());
+            if (purpose == PickPurpose.Window) _windows = PickWindowInfo.Snapshot();
+            // Take every snapshot before presenting anything. No tooltip or dialog
+            // can become part of the frozen image, including on a second monitor.
+            var frames = _capture();
+            if (frames.Count == 0) throw new InvalidOperationException("未找到可拾取的屏幕。");
+            foreach (var frame in frames)
+                _surfaces.Add(new MousePickOverlayWindow(_owner, frame, this));
+
+            IsActive = true;
+            SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
+            WpfApplication.Current.Deactivated += ApplicationDeactivated;
+            _owner.IsVisibleChanged += OwnerVisibilityChanged;
+            foreach (var surface in _surfaces)
+                surface.ShowFrozen();
+
+            var cursor = System.Windows.Forms.Cursor.Position;
+            int current = 0;
+            for (int i = 0; i < frames.Count; i++)
+                if (frames[i].Bounds.Contains(cursor)) current = i;
+            if (WpfApplication.Current.Windows.OfType<Window>().Any(w => w.IsActive)) _surfaces[current].Activate();
+            _setStatus($"画面已冻结：{Instruction}，右键或 Esc 退出。");
+        }
+        catch (Exception ex)
+        {
+            Stop();
+            Logger.Error($"冻结画面失败：{ex.Message}");
+            _setStatus("冻结画面失败，已退出拾取。");
+        }
+    }
+
+    internal string Instruction => Purpose switch
+    {
+        PickPurpose.Region => "拖动框选识别区域",
+        PickPurpose.Template => "拖动框选目标图片",
+        PickPurpose.Window => "单击选择窗口",
+        PickPurpose.Multiple => $"单击加点 ({_points.Count}) · 退格撤回 · Enter 完成",
+        PickPurpose.Position => "单击回填坐标",
+        PickPurpose.Color => "单击取色",
+        _ => "单击复制坐标或颜色",
+    };
+
+    internal void Move(int x, int y)
+    {
+        if (!IsActive || Choosing || IsLive) return;
+        _pointer = new Point(x, y);
+        if (_anchor is { } a)
+            Region = ScreenSelection.Inclusive(a.X, a.Y, x, y);
+        else if (Purpose == PickPurpose.Window)
+        {
+            WindowAtPointer = _windows.FirstOrDefault(w => w.Bounds.Contains(x, y));
+            Region = WindowAtPointer?.Bounds;
+        }
+        foreach (var s in _surfaces) s.RenderPointer(x, y);
+    }
+
+    internal void BeginBox(int x, int y)
+    {
+        if (!IsActive || !IsBox || IsLive || Choosing) return;
+        _anchor = new Point(x, y);
+        Move(x, y);
+    }
+
+    internal void Select(int x, int y)
+    {
+        if (!IsActive || Choosing || IsLive) return;
+        Move(x, y);
+        var surface = _surfaces.FirstOrDefault(s => s.Frame.Bounds.Contains(x, y));
+        if (surface is null) { ResetBox(); return; }
+        var sample = surface.Frame.SampleAt(x, y);
+        if (Purpose == PickPurpose.Copy)
+        {
+            surface.ShowChoice(sample);
+            return;
+        }
+        if (Purpose == PickPurpose.Multiple)
+        {
+            if (_points.Count < 256) _points.Add(sample);
+            foreach (var s in _surfaces) s.UpdateMarkers();
+            Move(x, y);
+            return;
+        }
+        if (IsBox && _anchor is null) { BeginBox(x, y); return; }
+        if (Purpose == PickPurpose.Window && WindowAtPointer is null) return;
+        Rectangle area = Region ?? new Rectangle(x, y, 1, 1);
+        try
+        {
+            var png = Purpose == PickPurpose.Template
+                ? ScreenSelection.EncodeCrop(_surfaces.Select(s => s.Frame), area) : null;
+            Finish(new(sample, area, png, WindowAtPointer?.Name));
+        }
+        catch (Exception ex) { Stop($"框选失败：{ex.Message}"); }
+    }
+
+    private void ResetBox()
+    {
+        _anchor = null;
+        Region = null;
+        if (_pointer is { } p) Move(p.X, p.Y);
+    }
+
+    private void Finish(ScreenSelection selection)
+    {
+        var onPicked = _onPicked;
+        Stop();
+        try { onPicked?.Invoke(selection); }
+        catch (Exception ex)
+        {
+            Logger.Warn($"拾取回填失败：{ex.Message}");
+            _setStatus($"拾取回填失败：{ex.Message}");
+        }
+    }
+
+    internal void ZoomBy(int delta)
+    {
+        _zoom = Math.Clamp(_zoom + (delta > 0 ? -2 : 2), 5, 21);
+        if (_pointer is { } p) Move(p.X, p.Y);
+    }
+
+    internal bool HandleKey(Key key, bool repeat = false)
+    {
+        if (!IsActive) return false;
+        if (key == Key.Escape)
+        {
+            if (Choosing) CancelChoice(); else Stop("已退出鼠标拾取。");
+            return true;
+        }
+        if (Choosing) return false;
+        if (IsLive) return true;
+        if (key == Key.Space && !repeat && _anchor is null) { BeginLive(); return true; }
+        if (key == Key.Back && _points.Count > 0)
+        {
+            _points.RemoveAt(_points.Count - 1);
+            foreach (var s in _surfaces) s.UpdateMarkers();
+            if (_pointer is { } last) Move(last.X, last.Y);
+            return true;
+        }
+        var p = _pointer ?? System.Windows.Forms.Cursor.Position;
+        if (key == Key.Enter && !repeat)
+        {
+            if (Purpose == PickPurpose.Multiple && _points.Count > 0)
+                Finish(new(_points[^1], Rectangle.Empty, Points: _points.ToArray()));
+            else Select(p.X, p.Y);
+        }
+        else if (key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            int delta = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1;
+            int x = p.X + (key == Key.Left ? -delta : key == Key.Right ? delta : 0);
+            int y = p.Y + (key == Key.Up ? -delta : key == Key.Down ? delta : 0);
+            if (_surfaces.Any(s => s.Frame.Bounds.Contains(x, y))) Move(x, y);
+        }
+        return true;
+    }
+
+    // Holding Space reveals the live desktop. Separate layered input shields
+    // keep buttons underneath inert even as the opaque windows are hidden.
+    private void BeginLive()
+    {
+        try
+        {
+            bool active = _owner.IsActive || _surfaces.Any(s => s.IsActive);
+            foreach (var surface in _surfaces)
+            {
+                var guard = surface.CreateLiveGuard(_owner);
+                _guards.Add(guard);
+                guard.PreviewKeyDown += (_, e) => e.Handled = HandleKey(e.Key, e.IsRepeat);
+                guard.PreviewKeyUp += (_, e) => { if (e.Key == Key.Space) { e.Handled = true; FreezeAgain(); } };
+                guard.PreviewMouseRightButtonUp += (_, e) => { e.Handled = true; Stop("已退出鼠标拾取。"); };
+                guard.Closed += (_, _) => { if (IsActive && _guards.Contains(guard)) Stop(); };
+            }
+            if (active) _guards[0].Activate();
+            foreach (var s in _surfaces) s.Hide();
+        }
+        catch (Exception ex) { Stop($"切换实时预览失败：{ex.Message}"); }
+    }
+
+    internal void FreezeAgain()
+    {
+        if (!IsLive || !IsActive || _capture is null) return;
+        try
+        {
+            DwmFlush();
+            var frames = _capture();
+            if (frames.Count != _surfaces.Count ||
+                frames.Where((f, i) => f.Bounds != _surfaces[i].Frame.Bounds).Any())
+            {
+                Stop("屏幕布局已变化，请重新拾取。");
+                return;
+            }
+            if (Purpose == PickPurpose.Window)
+                _windows = PickWindowInfo.Snapshot(_guards.Select(g => new System.Windows.Interop.WindowInteropHelper(g).Handle).ToHashSet());
+            bool active = _guards.Any(g => g.IsActive) || _owner.IsActive;
+            for (int i = 0; i < frames.Count; i++) _surfaces[i].ReplaceFrame(frames[i]);
+            if (active) _surfaces[0].Activate();
+            CloseGuards();
+            _surfaces[0].RefreshPointer();
+        }
+        catch (Exception ex) { Stop($"刷新画面失败：{ex.Message}"); }
+    }
+
+    private void CloseGuards()
+    {
+        var guards = _guards.ToArray();
+        _guards.Clear();
+        foreach (var guard in guards) guard.Close();
+    }
+
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
+
+    internal void BeginChoice(MousePickOverlayWindow surface)
+    {
+        _choiceOwner = surface;
+        foreach (var other in _surfaces) other.HideTip();
+    }
+
+    internal void CompleteChoice(MousePickOverlayWindow surface, ScreenPickSample sample, MessageBoxResult result)
+    {
+        if (!IsActive || !ReferenceEquals(_choiceOwner, surface)) return;
+        if (result is not (MessageBoxResult.Yes or MessageBoxResult.No))
+        {
+            CancelChoice();
             return;
         }
 
-        ScreenPixelSampler.Begin();
-        _lastSample = ScreenPixelSampler.Sample();
-        _lastHookX = _lastSample.X;
-        _lastHookY = _lastSample.Y;
-        _overlay = new MousePickOverlayWindow(_owner);
-        _overlay.Update(_lastSample);
-        _overlay.Show();
-
-        IsActive = true;
-        _setStatus("鼠标拾取中：左键复制，右键退出。");
+        string text = result == MessageBoxResult.Yes ? sample.CoordinateText : sample.HexText;
+        try
+        {
+            if (_copy(text))
+            {
+                Stop($"已复制{(result == MessageBoxResult.Yes ? "坐标" : "颜色")}：{text}");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"拾取复制失败：{ex.Message}");
+        }
+        Stop("剪贴板写入失败，请重试。");
     }
+
+    internal void CancelChoice()
+    {
+        _choiceOwner?.DismissChoice();
+        _choiceOwner = null;
+        if (_surfaces.Count > 0) _surfaces[0].RefreshPointer();
+    }
+
+    internal void SurfaceClosed(MousePickOverlayWindow surface)
+    {
+        if (IsActive && _surfaces.Remove(surface)) Stop("已退出鼠标拾取。");
+    }
+
+    private void DisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || _owner.Dispatcher.HasShutdownStarted) return;
+        _owner.Dispatcher.InvokeAsync(() => Stop("屏幕布局已变化，请重新拾取。"));
+    }
+
+    private void OwnerVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!_owner.IsVisible) Stop();
+    }
+
+    private void ApplicationDeactivated(object? sender, EventArgs e) => Stop("已退出鼠标拾取。");
 
     public void Stop(string? status = null)
     {
-        if (!IsActive && _overlay is null && _hook == IntPtr.Zero)
-            return;
-
+        if (!IsActive && _surfaces.Count == 0 && _suspension is null) return;
         IsActive = false;
-        _leftButtonCaptured = false;
-        _isPromptOpen = false;
-        _updateQueued = false;
-        UninstallHook();
-        CloseOverlay();
-        ScreenPixelSampler.End();
-
-        if (!string.IsNullOrWhiteSpace(status))
-            _setStatus(status);
+        _choiceOwner = null;
+        _capture = null;
+        _pointer = _anchor = null;
+        _onPicked = null;
+        _windows = [];
+        WindowAtPointer = null;
+        Region = null;
+        _points.Clear();
+        SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
+        if (WpfApplication.Current is { } app) app.Deactivated -= ApplicationDeactivated;
+        _owner.IsVisibleChanged -= OwnerVisibilityChanged;
+        try
+        {
+            CloseGuards();
+            foreach (var surface in _surfaces)
+            {
+                try { surface.Close(); }
+                catch (InvalidOperationException ex) { Logger.Warn($"关闭拾取画面失败：{ex.Message}"); }
+            }
+        }
+        finally
+        {
+            _surfaces.Clear();
+            _suspension?.Dispose();
+            _suspension = null;
+        }
+        if (!string.IsNullOrWhiteSpace(status)) _setStatus(status);
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-
         _disposed = true;
         Stop();
     }
@@ -101,264 +376,7 @@ internal sealed class MousePickController : IDisposable
     internal void EmergencyStopWithoutUi()
     {
         _disposed = true;
-        IsActive = false;
-        _leftButtonCaptured = false;
-        _isPromptOpen = false;
-        _updateQueued = false;
-        UninstallHook();
-        ScreenPixelSampler.End();
+        if (!_owner.Dispatcher.HasShutdownStarted)
+            _owner.Dispatcher.InvokeAsync(() => Stop());
     }
-
-    private void UpdateSampleAt(int x, int y)
-    {
-        _updateQueued = false;
-        if (!IsActive || _overlay is null || _isPromptOpen)
-            return;
-
-        if (x == _lastSample.X && y == _lastSample.Y)
-            return;
-
-        _lastSample = ScreenPixelSampler.SampleAt(x, y);
-        _overlay.Update(_lastSample);
-    }
-
-    private void ShowCopyDialog(ScreenPickSample sample)
-    {
-        if (!IsActive || _disposed)
-            return;
-
-        _isPromptOpen = true;
-        UninstallHook();
-        _overlay?.Hide();
-
-        try
-        {
-            MousePickChoiceWindow.ShowAt(_owner, sample, sample.X, sample.Y, result => HandleCopyChoice(sample, result));
-        }
-        catch
-        {
-            ResumeAfterCancel();
-            throw;
-        }
-    }
-
-    private void HandleCopyChoice(ScreenPickSample sample, MessageBoxResult result)
-    {
-        try
-        {
-            if (result == MessageBoxResult.Yes)
-            {
-                ClipboardHelper.TrySetText(sample.CoordinateText);
-                Stop($"已复制坐标并退出鼠标拾取：{sample.CoordinateText}");
-                return;
-            }
-
-            if (result == MessageBoxResult.No)
-            {
-                ClipboardHelper.TrySetText(sample.HexText);
-                Stop($"已复制颜色并退出鼠标拾取：{sample.HexText}");
-                return;
-            }
-
-            ResumeAfterCancel();
-        }
-        catch
-        {
-            Stop("鼠标拾取已停止。");
-            throw;
-        }
-    }
-
-    private void ResumeAfterCancel()
-    {
-        if (IsActive && !_disposed)
-            _overlay?.Show();
-
-        _isPromptOpen = false;
-        if (IsActive && !_disposed)
-        {
-            var hookResult = InstallHook();
-            if (hookResult.Failed)
-            {
-                Stop("鼠标拾取监听恢复失败，已退出拾取模式。");
-                ReportHookFailure(hookResult);
-            }
-        }
-    }
-
-    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0 && IsActive && !_isPromptOpen && !_disposed)
-        {
-            try
-            {
-            var message = wParam.ToInt32();
-            var hook = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-
-            if (message == WM_MOUSEMOVE)
-            {
-                if (hook.pt.X != _lastHookX || hook.pt.Y != _lastHookY)
-                {
-                    _lastHookX = hook.pt.X;
-                    _lastHookY = hook.pt.Y;
-                    _pendingX = hook.pt.X;
-                    _pendingY = hook.pt.Y;
-                    if (!_updateQueued)
-                    {
-                        _updateQueued = true;
-                        PostToOwner(() => UpdateSampleAt(_pendingX, _pendingY));
-                    }
-                }
-
-                return CallNextHookEx(_hook, nCode, wParam, lParam);
-            }
-
-            if (message == WM_LBUTTONDOWN)
-            {
-                _leftButtonCaptured = true;
-                _lastHookX = hook.pt.X;
-                _lastHookY = hook.pt.Y;
-                _lastSample = ScreenPixelSampler.SampleAt(hook.pt.X, hook.pt.Y);
-                PostToOwner(() => _overlay?.Update(_lastSample));
-                return new IntPtr(1);
-            }
-
-            if (message == WM_LBUTTONUP && _leftButtonCaptured)
-            {
-                _leftButtonCaptured = false;
-                _lastHookX = hook.pt.X;
-                _lastHookY = hook.pt.Y;
-                var sample = ScreenPixelSampler.SampleAt(hook.pt.X, hook.pt.Y);
-                PostToOwner(() => ShowCopyDialog(sample));
-                return new IntPtr(1);
-            }
-
-            if (message is WM_RBUTTONDOWN or WM_RBUTTONUP)
-            {
-                PostToOwner(() => Stop("已退出鼠标拾取。"));
-                return new IntPtr(1);
-            }
-            }
-            catch (Exception ex)
-            {
-                Logger.Error($"鼠标拾取 Hook 回调失败：{ex.Message}");
-            }
-        }
-
-        return CallNextHookEx(_hook, nCode, wParam, lParam);
-    }
-
-    private HookEndpointInstallResult InstallHook()
-    {
-        if (_hook != IntPtr.Zero)
-            return new HookEndpointInstallResult(true, true, 0);
-
-        IntPtr moduleHandle;
-        try
-        {
-            using var process = Process.GetCurrentProcess();
-            using var module = process.MainModule;
-            moduleHandle = module is null ? IntPtr.Zero : GetModuleHandle(module.ModuleName);
-        }
-        catch (Win32Exception ex)
-        {
-            return new HookEndpointInstallResult(true, false, ex.NativeErrorCode == 0 ? -1 : ex.NativeErrorCode);
-        }
-        catch
-        {
-            return new HookEndpointInstallResult(true, false, -1);
-        }
-
-        _hook = SetWindowsHookEx(WH_MOUSE_LL, _hookProc, moduleHandle, 0);
-        int errorCode = _hook == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
-        return new HookEndpointInstallResult(true, _hook != IntPtr.Zero, errorCode);
-    }
-
-    private void PostToOwner(Action action)
-    {
-        if (_disposed || _owner.Dispatcher.HasShutdownStarted || _owner.Dispatcher.HasShutdownFinished)
-            return;
-
-        try
-        {
-            _owner.Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (_disposed || _owner.Dispatcher.HasShutdownStarted || _owner.Dispatcher.HasShutdownFinished)
-                    return;
-
-                try
-                {
-                    action();
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error($"鼠标拾取 UI 回调失败：{ex.Message}");
-                    Stop("鼠标拾取已停止。" );
-                }
-            }));
-        }
-        catch (InvalidOperationException)
-        {
-        }
-    }
-
-    private void ReportHookFailure(HookEndpointInstallResult result)
-    {
-        string message = result.FormatFailure("鼠标拾取监听");
-        Logger.Error(message);
-        _setStatus(message);
-        int key = result.ErrorCode == 0 ? -1 : result.ErrorCode;
-        if (_reportedHookErrors.Add(key))
-            ThemedDialog.Show(_owner, message, "鼠标拾取不可用", MessageBoxButton.OK, MessageBoxImage.Error);
-    }
-
-    private void UninstallHook()
-    {
-        if (_hook == IntPtr.Zero)
-            return;
-
-        if (!UnhookWindowsHookEx(_hook))
-            Logger.Warn($"鼠标拾取 Hook 卸载失败，Win32 错误码：{Marshal.GetLastWin32Error()}");
-        _hook = IntPtr.Zero;
-    }
-
-    private void CloseOverlay()
-    {
-        if (_overlay is null)
-            return;
-
-        _overlay.Close();
-        _overlay = null;
-    }
-
-    private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT
-    {
-        public int X;
-        public int Y;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MSLLHOOKSTRUCT
-    {
-        public POINT pt;
-        public uint mouseData;
-        public uint flags;
-        public uint time;
-        public IntPtr dwExtraInfo;
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    private static extern IntPtr GetModuleHandle(string? lpModuleName);
 }

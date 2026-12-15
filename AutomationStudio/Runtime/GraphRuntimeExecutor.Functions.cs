@@ -27,7 +27,7 @@ public sealed partial class GraphRuntimeExecutor
             if (entry is null || ret is null)
                 return NodeExecutionResult.Fatal($"函数结构无效：{callNode.Title}");
 
-            using var childContext = CreateRuntimeContext();
+            using var childContext = callerContext.CreateChild();
             CopyCallInputsToEntry(callerPlan, callNode, callerContext, entry, childContext);
             var result = ExecuteChain(functionPlan, entry.Id, "exec_out", childContext, baseDirectory, assets, state, ct, out _);
             if (!result.ContinueExecution)
@@ -72,7 +72,7 @@ public sealed partial class GraphRuntimeExecutor
 
         try
         {
-            using var childContext = CreateRuntimeContext();
+            using var childContext = context.CreateChild();
             CopyCallInputsToEntry(plan, callNode, context, entry, childContext);
             var result = ExecuteChain(eventPlan, entry.Id, "exec_out", childContext, baseDirectory, assets, state, ct, out _);
             if (!result.ContinueExecution)

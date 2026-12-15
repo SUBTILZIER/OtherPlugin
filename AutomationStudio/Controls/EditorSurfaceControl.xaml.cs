@@ -22,7 +22,7 @@ public partial class EditorSurfaceControl : WpfUserControl
             nameof(IsExecutionFrozen),
             typeof(bool),
             typeof(EditorSurfaceControl),
-            new PropertyMetadata(false));
+            new PropertyMetadata(false, (d, _) => ((EditorSurfaceControl)d).UpdateExecutionPreview()));
 
     public static readonly DependencyProperty ExecutionFreezeMessageProperty =
         DependencyProperty.Register(
@@ -34,6 +34,19 @@ public partial class EditorSurfaceControl : WpfUserControl
     public EditorSurfaceControl()
     {
         InitializeComponent();
+        GraphZoomTransform.Changed += ZoomLevelChanged;
+        InitializeImageTools();
+        InitializeVariables();
+        NodePalette.IsVisibleChanged += (_, _) => UpdateFirstStep();
+        Loaded += (_, _) => UpdateFirstStep();
+        SizeChanged += (_, _) => ApplyPanelVisibility();
+        GraphViewport.SizeChanged += (_, e) =>
+        {
+            SurfaceContext?.CanvasPanZoomController?.ViewportResized(e);
+            UpdateFirstStep();
+            GraphSearchBar.Width = Math.Clamp(e.NewSize.Width - 24, 180, 362);
+            SurfaceContext?.NodePaletteController?.PositionPalette();
+        };
     }
 
     public bool IsExecutionFrozen
@@ -49,18 +62,6 @@ public partial class EditorSurfaceControl : WpfUserControl
     }
 
     public EditorSessionViewModel? Session { get; private set; }
-    internal void ApplyLayout(double sidebar, double inspector)
-    {
-        GraphSidebarColumn.Width = new GridLength(sidebar);
-        InspectorColumn.Width = new GridLength(inspector);
-    }
-
-    internal (double Sidebar, double Inspector) ReadLayout() =>
-        (GraphSidebarColumn.ActualWidth, InspectorColumn.ActualWidth);
-    internal void ToggleSidebar() { bool hide = GraphSidebarColumn.Width.Value > 1; GraphSidebarColumn.MinWidth = hide ? 0 : 180; GraphSidebarColumn.Width = hide ? new GridLength(0) : new GridLength(248); }
-    internal void ToggleInspector() { bool hide = InspectorColumn.Width.Value > 1; InspectorColumn.MinWidth = hide ? 0 : 420; InspectorColumn.Width = hide ? new GridLength(0) : new GridLength(472); }
-    internal void FocusInspector() => NodeTitleTextBox.Focus();
-
     public EditorSurfaceContext? SurfaceContext { get; private set; }
 
     public InspectorViewModel StructuredInspector =>
@@ -68,7 +69,10 @@ public partial class EditorSurfaceControl : WpfUserControl
 
     public void Attach(EditorSessionViewModel session, EditorSurfaceContext context)
     {
+        if (Session is not null) Session.EditorService.GraphChanged -= RefreshVariables;
         Session = session;
+        Session.EditorService.GraphChanged += RefreshVariables;
+        AnnotationCanvas.Attach(session.Nodes);
         SurfaceContext = context;
         DataContext = session;
     }
@@ -77,6 +81,8 @@ public partial class EditorSurfaceControl : WpfUserControl
     {
         EditorSurfaceHostController.DetachFromCurrentParent(this);
         IsExecutionFrozen = false;
+        if (Session is not null) Session.EditorService.GraphChanged -= RefreshVariables;
+        AnnotationCanvas.Attach(null);
         Session = null;
         SurfaceContext = null;
         DataContext = null;
@@ -105,7 +111,11 @@ public partial class EditorSurfaceControl : WpfUserControl
     private void ToggleEventGraphSection_Click(object sender, RoutedEventArgs e) => Forward(EditorSurfaceEvent.ToggleEventGraphSectionClick, sender, e);
     private void ToggleFunctionSection_Click(object sender, RoutedEventArgs e) => Forward(EditorSurfaceEvent.ToggleFunctionSectionClick, sender, e);
     private void NodeCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => Forward(EditorSurfaceEvent.NodeCardMouseLeftButtonDown, sender, e);
-    private void NodeHeader_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => Forward(EditorSurfaceEvent.NodeHeaderPreviewMouseLeftButtonDown, sender, e);
+    private void NodeHeader_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (TryEditSummary(e)) e.Handled = true;
+        else Forward(EditorSurfaceEvent.NodeHeaderPreviewMouseLeftButtonDown, sender, e);
+    }
     private void NodeHeader_PreviewMouseMove(object sender, WpfMouseEventArgs e) => Forward(EditorSurfaceEvent.NodeHeaderPreviewMouseMove, sender, e);
     private void NodeHeader_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => Forward(EditorSurfaceEvent.NodeHeaderPreviewMouseLeftButtonUp, sender, e);
     private void CommonVariadicAddButton_Click(object sender, RoutedEventArgs e) => Forward(EditorSurfaceEvent.CommonVariadicAddButtonClick, sender, e);
@@ -124,9 +134,19 @@ public partial class EditorSurfaceControl : WpfUserControl
     private void ConnectionPath_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => Forward(EditorSurfaceEvent.ConnectionPathPreviewMouseLeftButtonDown, sender, e);
     private void ConnectionPath_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e) => Forward(EditorSurfaceEvent.ConnectionPathPreviewMouseRightButtonDown, sender, e);
     private void DeleteConnectionPath_Click(object sender, RoutedEventArgs e) => Forward(EditorSurfaceEvent.DeleteConnectionPathClick, sender, e);
+    private void InsertNodeInWire_Click(object sender, RoutedEventArgs e)
+    {
+        if (SurfaceContext is null || IsExecutionFrozen) return;
+        if (SurfaceContext.PinConnectionController.SelectedExecutionSegment() is { } segment)
+        {
+            SurfaceContext.PinConnectionController.CancelPendingPaletteConnection();
+            SurfaceContext.NodePaletteController.Open(segment.Position, insertion: segment.Wire);
+        }
+    }
+
     private void AddRerouteToConnectionPath_Click(object sender, RoutedEventArgs e) => Forward(EditorSurfaceEvent.AddRerouteToConnectionPathClick, sender, e);
     private void GridSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) =>
-        SurfaceContext?.NotifyLayoutChanged();
+        AcceptSplitSizes();
     private void NodePaletteSearchBox_PreviewKeyDown(object sender, WpfKeyEventArgs e) => SurfaceContext?.HandleNodePaletteKeyDown(e);
 
     private void InspectorEditor_PreviewGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -141,7 +161,10 @@ public partial class EditorSurfaceControl : WpfUserControl
     private void InspectorEditor_PreviewLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         if (e.OldFocus is WpfTextBox textBox)
+        {
             _inspectorEditStartValues.Remove(textBox);
+        }
+        SurfaceContext?.CommandService?.EndEditGroup();
     }
 
     private void InspectorEditor_PreviewKeyDown(object sender, WpfKeyEventArgs e)

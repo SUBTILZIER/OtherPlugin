@@ -71,6 +71,16 @@ public partial class App : System.Windows.Application
         _crashReporter = new CrashReporter(this, HandleFatalDispatcherException);
         RuntimeFileMaintenance.Start();
 
+        if (e.Args.Any(arg => arg.Equals("--runner", StringComparison.OrdinalIgnoreCase)))
+        {
+            AppThemeService.Apply(new AppSettingsService().Load());
+            var runner = new Controls.RunnerWindow();
+            MainWindow = runner;
+            RuntimeEmergencyCleanup.Register(runner.EmergencyStop);
+            runner.Show();
+            return;
+        }
+
         if (MainWindow == null)
         {
             var mainWindow = new MainWindow();
@@ -91,6 +101,7 @@ public partial class App : System.Windows.Application
         RuntimeShutdownGate.BeginShutdown();
         if (MainWindow is MainWindow mainWindow)
             mainWindow.EmergencyStopRuntimeForApplicationExit();
+        if (MainWindow is Controls.RunnerWindow runner) runner.EmergencyStop();
         PythonEnvironmentService.Shared.Dispose();
 
         _crashReporter?.Dispose();
@@ -157,6 +168,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (MainWindow is Controls.RunnerWindow runner)
+        {
+            if (runner.WindowState == WindowState.Minimized) runner.WindowState = WindowState.Normal;
+            runner.Activate();
+            return;
+        }
         _activationPending = true;
     }
 }

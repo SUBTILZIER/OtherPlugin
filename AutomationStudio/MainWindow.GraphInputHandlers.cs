@@ -42,18 +42,21 @@ public partial class MainWindow
 
     private void CommonVariadicAddButton_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not NodeBaseViewModel node ||
-            !node.AddDynamicPin())
+        if ((sender as FrameworkElement)?.DataContext is not NodeBaseViewModel node)
         {
             return;
         }
 
-        _editorService.UpdatePinConnectionStates();
-        _editorService.RebindConnectionsToCurrentPins();
-        node.RefreshDescription();
-        LoadNodeToInspector(node);
-        MarkActiveAssetDirty();
-        SetStatus($"已添加动态引脚：{node.Title}");
+        _graphCommandService.Execute("添加引脚", () =>
+        {
+            if (!node.AddDynamicPin()) return;
+            _editorService.UpdatePinConnectionStates();
+            _editorService.RebindConnectionsToCurrentPins();
+            node.RefreshDescription();
+            SelectNode(node);
+            MarkActiveAssetDirty();
+            SetStatus($"已添加动态引脚：{node.Title}");
+        });
         e.Handled = true;
     }
 
@@ -68,17 +71,20 @@ public partial class MainWindow
         string? pinName = node.GetLastDynamicPinName();
         if (pinName is null)
             return;
-        if (node.FindPin(pinName) is { } pin)
-            _editorService.ClearConnectionsForPin(pin);
-        if (!node.RemoveLastDynamicPin())
-            return;
+        _graphCommandService.Execute("删除引脚", () =>
+        {
+            if (node.FindPin(pinName) is { } pin)
+                _editorService.ClearConnectionsForPin(pin);
+            if (!node.RemoveLastDynamicPin())
+                return;
 
-        _editorService.UpdatePinConnectionStates();
-        _editorService.RebindConnectionsToCurrentPins();
-        node.RefreshDescription();
-        LoadNodeToInspector(node);
-        MarkActiveAssetDirty();
-        SetStatus($"已删除动态引脚：{node.Title}");
+            _editorService.UpdatePinConnectionStates();
+            _editorService.RebindConnectionsToCurrentPins();
+            node.RefreshDescription();
+            SelectNode(node);
+            MarkActiveAssetDirty();
+            SetStatus($"已删除动态引脚：{node.Title}");
+        });
         e.Handled = true;
     }
 
@@ -272,94 +278,6 @@ public partial class MainWindow
         LoadNodeToInspector(null);
     }
 
-    private void Window_PreviewKeyDown(object sender, WpfKeyEventArgs e)
-    {
-        if (e.Key == Key.Escape)
-        {
-            bool handled = _executionController.Cancel(ExecutionStopReason.EscapeDebug);
-            if (!handled && _mousePickController.IsActive)
-            {
-                _mousePickController.Stop("已退出鼠标拾取。");
-                handled = true;
-            }
-            else if (!handled && _pinConnectionController.IsConnecting)
-            {
-                _pinConnectionController.Cancel("已取消连线。");
-                handled = true;
-            }
-
-            if (handled)
-            {
-                e.Handled = true;
-                return;
-            }
-        }
-
-        var surface = TryGetActiveEditorSurface();
-        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && e.Key == Key.F)
-        {
-            _contentBrowserSearchBox?.Focus(); e.Handled = true; return;
-        }
-        if (_editorCommandRouter.TryGetFocusTarget(e.Key, Keyboard.Modifiers, out var focusTarget))
-        {
-            switch (focusTarget)
-            {
-                case Interaction.EditorCommandRouter.FocusTarget.Inspector: surface?.FocusInspector(); break;
-                case Interaction.EditorCommandRouter.FocusTarget.GraphList: surface?.GraphListBox.Focus(); break;
-                case Interaction.EditorCommandRouter.FocusTarget.ContentBrowser: ContentBrowserListBox.Focus(); break;
-                case Interaction.EditorCommandRouter.FocusTarget.Log: LogRichTextBox.Focus(); break;
-            }
-            e.Handled = true; return;
-        }
-        if (surface is not null && (IsFocusInside(surface.GraphListBox) || IsFocusInside(surface.FunctionListBox)))
-        {
-            if (Keyboard.FocusedElement is not WpfTextBoxBase && GetFocusedGraphController() is { } controller)
-            {
-                controller.HandleKeyDown(e);
-                if (e.Handled)
-                    return;
-            }
-
-            return;
-        }
-
-        if (IsFocusInside(ContentBrowserListBox) || IsFocusInside(ContentFolderListBox))
-        {
-            HandleContentKeyDown(e);
-            return;
-        }
-
-        if (Keyboard.FocusedElement is WpfTextBoxBase)
-            return;
-
-        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
-        {
-            if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
-            {
-                _graphCommandService.Undo();
-                e.Handled = true;
-                return;
-            }
-
-            if (e.Key == Key.Y || (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
-            {
-                _graphCommandService.Redo();
-                e.Handled = true;
-                return;
-            }
-        }
-
-        if (_pinConnectionController.HandleKeyDown(e))
-        {
-            e.Handled = true;
-            return;
-        }
-
-        if (_nodeDragSelectionController.HandleKeyDown(e))
-            e.Handled = true;
-    }
-
-
     private GraphListController? GetFocusedGraphController()
     {
         if (TryGetActiveEditorSurface() is not { } surface)
@@ -460,11 +378,6 @@ public partial class MainWindow
         UpdatePinAnchorFromElement(sender as FrameworkElement);
     }
 
-    private void PinAnchor_LayoutUpdated(object? sender, EventArgs e)
-    {
-        UpdatePinAnchorFromElement(sender as FrameworkElement);
-    }
-
     private static void UpdatePinAnchorFromElement(FrameworkElement? element)
     {
         if (element is null || element.DataContext is not PinViewModel pin)
@@ -501,20 +414,20 @@ public partial class MainWindow
         return lastMatch;
     }
 
-    private void InitializeNodePalette()
-    {
-        // NodePaletteController builds menu entries from NodeRegistry definitions on demand.
-    }
-
     private void OpenNodePalette(WpfPoint viewportPos)
     {
+        if (_activeAssetController?.ActiveItem is null)
+        {
+            SetStatus("请先打开事件图或新建函数。");
+            return;
+        }
         _pinConnectionController.CancelPendingPaletteConnection();
         _nodePaletteController.Open(viewportPos);
     }
 
     private void OpenNodePaletteForConnection(WpfPoint viewportPos)
     {
-        _nodePaletteController.Open(viewportPos);
+        _nodePaletteController.Open(viewportPos, _pinConnectionController.PendingPalettePin);
     }
 
     private void CloseNodePalette()

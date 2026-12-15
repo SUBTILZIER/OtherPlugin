@@ -38,6 +38,9 @@ internal sealed class NodePaletteController
     private int _selectedIndex = -1;
 
     private Point _openViewportPoint;
+    private PinViewModel? _source;
+    private ConnectionViewModel? _insertion;
+    internal Action? OnClosed { get; set; }
 
     public NodePaletteController(
         Border palette,
@@ -73,8 +76,10 @@ internal sealed class NodePaletteController
         _focusCanvas = focusCanvas ?? (() => { });
     }
 
-    public void Open(Point viewportPoint)
+    public void Open(Point viewportPoint, PinViewModel? source = null, ConnectionViewModel? insertion = null)
     {
+        _source = source;
+        _insertion = insertion;
         _snapshotActiveAsset();
         _cachedCallableCatalog = _getCallableCatalog();
         _openViewportPoint = viewportPoint;
@@ -88,6 +93,7 @@ internal sealed class NodePaletteController
 
         _palette.Dispatcher.BeginInvoke(new Action(() =>
         {
+            if (!IsOpen) return;
             PositionPalette();
             _searchBox.Focus();
             ApplySelectionVisual();
@@ -101,8 +107,13 @@ internal sealed class NodePaletteController
         _cachedCallableCatalog = null;
         _paletteButtons.Clear();
         _selectedIndex = -1;
+        _source = null;
+        _insertion = null;
         if (wasOpen)
+        {
+            OnClosed?.Invoke();
             _focusCanvas();
+        }
     }
 
     public void Filter(string filter)
@@ -171,13 +182,33 @@ internal sealed class NodePaletteController
         CallableNodeCatalog callableCatalog = _cachedCallableCatalog ??= _getCallableCatalog();
         var definitions = _nodeRegistry.Definitions
             .Where(def => def.CanCreate)
+            .Where(def => _insertion is null || CanInsert(def))
             .Where(def => def.NodeKind != NodeKind.CustomEvent || isEventGraph)
             .Where(def => MatchesFilter(def, filter))
             .OrderBy(def => def.Category)
             .ThenBy(def => def.DisplayName)
             .ToList();
 
-        if (string.IsNullOrWhiteSpace(filter))
+        if (_insertion is not null)
+            AddGroupHeader("插入执行线 · 单入口 / 单出口");
+        else if (_source is not null)
+        {
+            var compatible = definitions.Select(d => (Definition: d, Rank: ConnectionRank(d, _source)))
+                .Where(p => p.Rank >= 0).OrderBy(p => p.Rank).ToArray();
+            if (compatible.Length != 0)
+            {
+                hasAny = true;
+                AddGroupHeader($"可连接 · {_source.KindLabel}");
+                foreach (var (definition, _) in compatible)
+                {
+                    var button = CreateMenuButton(definition.DisplayName, definition.NodeKind);
+                    button.Click += NodeButton_Click;
+                    AddActionButton(button);
+                    definitions.Remove(definition);
+                }
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(filter))
             hasAny |= AddRecentGroup(definitions);
 
         foreach (var group in definitions.GroupBy(def => def.Category))
@@ -192,48 +223,67 @@ internal sealed class NodePaletteController
             }
         }
 
-        hasAny |= AddAssetGroups(callableCatalog.Functions, filter);
-        if (isEventGraph)
-            hasAny |= AddCustomEventGroups(callableCatalog.CustomEvents, filter);
+        if (_insertion is null)
+        {
+            hasAny |= AddAssetGroups(callableCatalog.Functions, filter);
+            if (isEventGraph)
+                hasAny |= AddCustomEventGroups(callableCatalog.CustomEvents, filter);
+        }
 
         if (!hasAny)
         {
             _content.Children.Add(new TextBlock
             {
                 Text = "未找到匹配节点",
-                Foreground = Brush(0x7A, 0x87, 0x97),
+                Foreground = ThemeResourceHelper.Brush("ForegroundSecondaryBrush"),
                 Margin = new Thickness(12, 8, 12, 8),
                 FontSize = 12,
             });
         }
     }
 
-    private void PositionPalette()
+    internal static bool CanInsert(INodeDefinition def) =>
+        def.CanCreate && def.CanDelete && def.NodeKind != NodeKind.ToDo &&
+        def.Pins.Count(p => p.Kind == PinKind.Execution && p.Direction == PinDirection.Input) == 1 &&
+        def.Pins.Count(p => p.Kind == PinKind.Execution && p.Direction == PinDirection.Output) == 1;
+
+    internal static int ConnectionRank(INodeDefinition definition, PinViewModel source)
+    {
+        int rank = -1;
+        foreach (var pin in definition.Pins)
+        {
+            if (pin.Direction == source.Direction) continue;
+            if (pin.Kind == source.Kind) return 0;
+            if (source.IsOutput ? GraphEditorService.CompatibleKinds(source.Kind, pin.Kind)
+                                : GraphEditorService.CompatibleKinds(pin.Kind, source.Kind))
+                rank = 1;
+        }
+        return rank;
+    }
+
+    internal static Rect PaletteBounds(Size viewport, Point origin, double desiredHeight)
     {
         const double margin = 8;
-        const double fallbackWidth = 260;
-        const double fallbackHeight = 500;
+        double width = Math.Clamp(viewport.Width - margin * 2, 0, 330);
+        double height = Math.Clamp(desiredHeight, 0, Math.Clamp(viewport.Height - margin * 2, 0, 500));
+        return new Rect(
+            Clamp(origin.X, margin, Math.Max(margin, viewport.Width - width - margin)),
+            Clamp(origin.Y, margin, Math.Max(margin, viewport.Height - height - margin)),
+            width, height);
+    }
 
-        var viewportSize = _getViewportSize();
-        double viewportWidth = viewportSize.Width > 0 ? viewportSize.Width : fallbackWidth + margin * 2;
-        double viewportHeight = viewportSize.Height > 0 ? viewportSize.Height : fallbackHeight + margin * 2;
-        double maxHeight = Math.Max(140, Math.Min(fallbackHeight, viewportHeight - margin * 2));
-
-        _palette.MaxHeight = maxHeight;
-        _palette.Measure(new Size(fallbackWidth, maxHeight));
-
-        double desiredWidth = _palette.DesiredSize.Width > 0 ? _palette.DesiredSize.Width : fallbackWidth;
-        double desiredHeight = _palette.DesiredSize.Height > 0 ? _palette.DesiredSize.Height : maxHeight;
-        desiredHeight = Math.Min(desiredHeight, maxHeight);
-
-        double left = Clamp(_openViewportPoint.X, margin, Math.Max(margin, viewportWidth - desiredWidth - margin));
-        double top = _openViewportPoint.Y;
-        if (top + desiredHeight > viewportHeight - margin)
-            top = viewportHeight - desiredHeight - margin;
-        top = Clamp(top, margin, Math.Max(margin, viewportHeight - desiredHeight - margin));
-
-        Canvas.SetLeft(_palette, left);
-        Canvas.SetTop(_palette, top);
+    internal void PositionPalette()
+    {
+        if (!IsOpen) return;
+        var size = _getViewportSize();
+        if (size.Width <= 0 || size.Height <= 0) return;
+        var max = PaletteBounds(size, _openViewportPoint, 500);
+        _palette.Width = max.Width;
+        _palette.MaxHeight = max.Height;
+        _palette.Measure(max.Size);
+        var bounds = PaletteBounds(size, _openViewportPoint, _palette.DesiredSize.Height);
+        Canvas.SetLeft(_palette, bounds.Left);
+        Canvas.SetTop(_palette, bounds.Top);
     }
 
     private bool AddAssetGroups(IEnumerable<CallableGraphItem> assets, string filter)
@@ -330,7 +380,7 @@ internal sealed class NodePaletteController
             return;
         _selectedIndex = Math.Clamp(index, 0, _paletteButtons.Count - 1);
         ApplySelectionVisual();
-        _paletteButtons[_selectedIndex].Focus();
+        // Leave focus in search so arrow navigation never interrupts typing.
         _paletteButtons[_selectedIndex].BringIntoView();
     }
 
@@ -349,18 +399,43 @@ internal sealed class NodePaletteController
         }
     }
 
+    private Point PlacementPoint()
+    {
+        Point p = _viewportToGraph(_openViewportPoint);
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return p;
+        const double grid = NodeBaseViewModel.GridStep;
+        return new Point(Math.Round(p.X / grid) * grid, Math.Round(p.Y / grid) * grid);
+    }
+
     private void NodeButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not WpfButton { Tag: NodeKind kind })
             return;
 
-        var graphPoint = _viewportToGraph(_openViewportPoint);
+        var graphPoint = PlacementPoint();
         var node = _nodeFactory.CreateNode(kind, graphPoint.X, graphPoint.Y);
-        _commandService.Execute("Add node", () =>
+        if (_insertion is { } wire)
         {
-            _editorService.AddNode(node);
-            _tryAutoConnectNode(node);
-        });
+            node.X -= Math.Round(node.Width / 40) * 20;
+            node.Y -= 60;
+            foreach (var obstacle in _editorService.Nodes.OrderBy(n => n.Y))
+            {
+                var occupied = new Rect(obstacle.X - 12, obstacle.Y - 12, obstacle.Width + 24, obstacle.Height + 24);
+                if (occupied.IntersectsWith(new Rect(node.X, node.Y, node.Width, node.Height)))
+                    node.Y = Math.Ceiling(occupied.Bottom / NodeBaseViewModel.GridStep) * NodeBaseViewModel.GridStep;
+            }
+            bool inserted = false;
+            _commandService.Execute("插入执行节点", () => inserted = _editorService.InsertExecutionNode(wire, node));
+            if (!inserted) { Close(); return; }
+        }
+        else
+        {
+            _commandService.Execute("添加节点", () =>
+            {
+                _editorService.AddNode(node);
+                _tryAutoConnectNode(node);
+            });
+        }
         RememberRecent(kind);
         _selectNode(node);
         Close();
@@ -372,14 +447,14 @@ internal sealed class NodePaletteController
             return;
 
         _snapshotActiveAsset();
-        var graphPoint = _viewportToGraph(_openViewportPoint);
+        var graphPoint = PlacementPoint();
         var node = _nodeFactory.CreateCustomEventCallNode(
             customEvent.Item.Id,
             customEvent.Item.Name,
             customEvent.Item.Parameters.Select(ToParameter),
             graphPoint.X,
             graphPoint.Y);
-        _commandService.Execute("Add custom event call", () =>
+        _commandService.Execute("调用事件", () =>
         {
             _editorService.AddNode(node);
             _tryAutoConnectNode(node);
@@ -394,7 +469,7 @@ internal sealed class NodePaletteController
             return;
 
         _snapshotActiveAsset();
-        var graphPoint = _viewportToGraph(_openViewportPoint);
+        var graphPoint = PlacementPoint();
         var node = _nodeFactory.CreateFunctionCallNode(
             asset.Item.Id,
             asset.Item.Name,
@@ -403,7 +478,7 @@ internal sealed class NodePaletteController
             graphPoint.X,
             graphPoint.Y);
 
-        _commandService.Execute("Add function call", () =>
+        _commandService.Execute("调用函数", () =>
         {
             _editorService.AddNode(node);
             _tryAutoConnectNode(node);
@@ -477,7 +552,6 @@ internal sealed class NodePaletteController
         DefaultValue = file.DefaultValue,
     };
 
-    private static SolidColorBrush Brush(byte r, byte g, byte b) => new(System.Windows.Media.Color.FromRgb(r, g, b));
 
     private static double Clamp(double value, double min, double max) => Math.Min(Math.Max(value, min), max);
 

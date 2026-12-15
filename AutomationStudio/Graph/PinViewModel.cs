@@ -10,6 +10,21 @@ public sealed class PinViewModel : ObservableObject
     public const double PinIconSize = 12;
 
     private bool _hasConnection;
+    private bool? _canLink;
+    public bool? CanLink
+    {
+        get => _canLink;
+        internal set => SetProperty(ref _canLink, value);
+    }
+    public string Label => IsExecution && DisplayName is "执行输入" or "执行输出" ? "" : DisplayName;
+    private string? _runtimeValue;
+    public string? RuntimeValue
+    {
+        get => _runtimeValue;
+        internal set { if (SetProperty(ref _runtimeValue, value)) OnPropertyChanged(nameof(Hint)); }
+    }
+    public string Hint => $"{(IsInput ? "输入" : "输出")} · {KindLabel}  {DisplayName}" +
+        (RuntimeValue is null ? "" : $"\n最近值  {RuntimeValue}");
     private Point _anchorPoint;
     private string _displayName;
 
@@ -40,7 +55,14 @@ public sealed class PinViewModel : ObservableObject
     public string DisplayName
     {
         get => _displayName;
-        private set => SetProperty(ref _displayName, value);
+        private set
+        {
+            if (SetProperty(ref _displayName, value))
+            {
+                OnPropertyChanged(nameof(Label));
+                OnPropertyChanged(nameof(Hint));
+            }
+        }
     }
     public PinDirection Direction { get; }
     public PinKind Kind { get; }
@@ -77,8 +99,9 @@ public sealed class PinViewModel : ObservableObject
     {
         PinKind.Execution => "执行",
         PinKind.Boolean => "布尔",
+        PinKind.String => "文本",
         PinKind.Vector2D => "Vector2D",
-        _ => Kind.ToString(),
+        _ => VariableBinding.TypeLabel(Kind),
     };
 
 }

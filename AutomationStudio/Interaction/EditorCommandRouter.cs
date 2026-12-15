@@ -2,32 +2,69 @@ using System.Windows.Input;
 
 namespace AutomationStudioWpf.Interaction;
 
-/// <summary>统一编辑器快捷键判定，供窗口与嵌入式编辑面板复用。</summary>
+/// <summary>The browser and canvas intentionally share clipboard gestures, never focus.</summary>
 public sealed class EditorCommandRouter
 {
-    public enum FocusTarget
+    private readonly Dictionary<ShortcutGesture, EditorShortcutAction> _canvas = [];
+    private readonly Dictionary<ShortcutGesture, EditorShortcutAction> _assets = [];
+
+    public enum FocusTarget { Inspector, GraphList, ContentBrowser, Log }
+
+    public EditorCommandRouter() => Configure(ShortcutBindingService.CreateDefaults());
+
+    public void Configure(IReadOnlyDictionary<string, string> settings)
     {
-        Inspector,
-        GraphList,
-        ContentBrowser,
-        Log,
+        _assets.Clear();
+        _canvas.Clear();
+        foreach (var definition in ShortcutBindingService.Definitions)
+        {
+            if (!settings.TryGetValue(definition.Action.ToString(), out string? text) ||
+                !ShortcutBindingService.TryParse(text, out var key) || key is null)
+                continue;
+
+            switch (definition.Action)
+            {
+                case EditorShortcutAction.CopyContent or EditorShortcutAction.PasteContent or
+                    EditorShortcutAction.DeleteContent or EditorShortcutAction.RenameContent or EditorShortcutAction.ShowScriptProperties:
+                    _assets.TryAdd(key, definition.Action);
+                    break;
+                case EditorShortcutAction.ExtractFunction or EditorShortcutAction.DuplicateNodes or EditorShortcutAction.DeleteAndReconnect or
+                    EditorShortcutAction.ToggleDisabled or EditorShortcutAction.CommentSelection or
+                    EditorShortcutAction.ToggleBreakpoint or EditorShortcutAction.RunFromSelection or
+                    EditorShortcutAction.CopyNodes or EditorShortcutAction.PasteNodes or EditorShortcutAction.DeleteNodes or
+                    EditorShortcutAction.AddNode or EditorShortcutAction.SelectAllNodes or EditorShortcutAction.AlignHorizontal or
+                    EditorShortcutAction.AlignVertical or EditorShortcutAction.AutoArrange or EditorShortcutAction.FitGraph or EditorShortcutAction.ResetZoom or
+                    EditorShortcutAction.ResetView or EditorShortcutAction.Undo or EditorShortcutAction.Redo:
+                    _canvas.TryAdd(key, definition.Action);
+                    break;
+                default:
+                    _canvas.TryAdd(key, definition.Action);
+                    _assets.TryAdd(key, definition.Action);
+                    break;
+            }
+        }
+
+        if (_canvas.GetValueOrDefault(new(Key.Y, ModifierKeys.Control)) == EditorShortcutAction.Redo)
+            _canvas.TryAdd(new(Key.Z, ModifierKeys.Control | ModifierKeys.Shift), EditorShortcutAction.Redo);
+    }
+
+    public EditorShortcutAction? Resolve(Key key, ModifierKeys modifiers, bool browser)
+    {
+        var bindings = browser ? _assets : _canvas;
+        return bindings.TryGetValue(new ShortcutGesture(key, modifiers), out var action) ? action : null;
     }
 
     public bool TryGetFocusTarget(Key key, ModifierKeys modifiers, out FocusTarget target)
     {
-        target = key switch
+        FocusTarget? resolved = Resolve(key, modifiers, false) switch
         {
-            Key.D1 => FocusTarget.Inspector,
-            Key.D2 => FocusTarget.GraphList,
-            Key.D3 => FocusTarget.ContentBrowser,
-            Key.D4 => FocusTarget.Log,
-            _ => default,
+            EditorShortcutAction.FocusInspector => FocusTarget.Inspector,
+            EditorShortcutAction.FocusGraphList => FocusTarget.GraphList,
+            EditorShortcutAction.FocusContentBrowser => FocusTarget.ContentBrowser,
+            EditorShortcutAction.FocusLog => FocusTarget.Log,
+            _ => null,
         };
-        return modifiers.HasFlag(ModifierKeys.Control) && key is Key.D1 or Key.D2 or Key.D3 or Key.D4;
+        target = resolved.GetValueOrDefault();
+        return resolved.HasValue;
     }
-
-    public bool IsFocusCommand(Key key, ModifierKeys modifiers) =>
-        TryGetFocusTarget(key, modifiers, out _);
-
-
 }

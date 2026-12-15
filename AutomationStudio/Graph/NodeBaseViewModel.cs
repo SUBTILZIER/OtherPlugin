@@ -1,44 +1,41 @@
 using System.Collections.ObjectModel;
 using Point = System.Windows.Point;
-using Brush = System.Windows.Media.Brush;
-using SolidColorBrush = System.Windows.Media.SolidColorBrush;
-using Color = System.Windows.Media.Color;
+using AutomationStudioWpf.Interaction;
 using AutomationStudioWpf.GraphCore;
 
 namespace AutomationStudioWpf.Graph;
 
 public abstract class NodeBaseViewModel : ObservableObject
 {
+    public const double GridStep = 20;
     public const double NodeWidth = 280;
     public const double HeaderHeight = 30;
     public const double PinAreaTopPadding = 8;
     public const double PinAnchorInset = 14;
 
-    private static readonly Brush StartHeaderBrush = FrozenBrush(122, 24, 31);
-    private static readonly Brush CustomEventHeaderBrush = FrozenBrush(150, 36, 44);
-    private static readonly Brush CustomEventCallHeaderBrush = FrozenBrush(114, 38, 48);
-    private static readonly Brush FindImageHeaderBrush = FrozenBrush(34, 102, 143);
-    private static readonly Brush MouseClickHeaderBrush = FrozenBrush(148, 90, 40);
-    private static readonly Brush DelayHeaderBrush = FrozenBrush(94, 58, 153);
-    private static readonly Brush MouseMoveHeaderBrush = FrozenBrush(35, 120, 91);
-    private static readonly Brush KeyboardHeaderBrush = FrozenBrush(200, 130, 60);
-    private static readonly Brush ScrollWheelHeaderBrush = FrozenBrush(160, 110, 180);
-    private static readonly Brush RerouteHeaderBrush = FrozenBrush(244, 244, 244);
-    private static readonly Brush IfHeaderBrush = FrozenBrush(50, 140, 80);
-    private static readonly Brush ForLoopHeaderBrush = FrozenBrush(180, 120, 40);
-    private static readonly Brush WhileLoopHeaderBrush = FrozenBrush(160, 80, 120);
-    private static readonly Brush ToDoHeaderBrush = FrozenBrush(205, 112, 42);
-    private static readonly Brush MultiThreadHeaderBrush = FrozenBrush(38, 132, 150);
-    private static readonly Brush StartProgramHeaderBrush = FrozenBrush(45, 130, 180);
-    private static readonly Brush PrintLogHeaderBrush = FrozenBrush(60, 170, 100);
-    private static readonly Brush SelectWindowHeaderBrush = FrozenBrush(80, 120, 200);
-    private static readonly Brush FunctionHeaderBrush = FrozenBrush(92, 92, 255);
-    private static readonly Brush DefaultHeaderBrush = FrozenBrush(70, 70, 70);
-    private static readonly Brush HeaderForeground = FrozenBrush(255, 255, 255);
-    // Keep the model fallback aligned with the UE-style dark theme; the WPF layer
-    // still replaces this with the live theme brush for immediate theme changes.
-    private static readonly Brush SelectedBorderBrush = FrozenBrush(62, 155, 181);
-    private static readonly Brush DefaultBorderBrush = FrozenBrush(74, 82, 92);
+    private double _costWidth;
+    public double CostWidth { get => _costWidth; internal set => SetProperty(ref _costWidth, value); }
+    private string? _executionHint;
+    public string? ExecutionHint { get => _executionHint; internal set => SetProperty(ref _executionHint, value); }
+
+    private string _executionLabel = string.Empty;
+    public string ExecutionLabel
+    {
+        get => _executionLabel;
+        internal set => SetProperty(ref _executionLabel, value);
+    }
+
+    private GraphAnnotation? _annotation;
+    private bool _disabled;
+    private bool _breakpoint;
+    public GraphAnnotation? Annotation { get => _annotation; set => SetProperty(ref _annotation, value); }
+    public bool CanDisable => NodeKind is not (NodeKind.Reroute or NodeKind.ToDo) &&
+        InputPins.Count(p => p.IsExecution) == 1 && OutputPins.Count(p => p.IsExecution) == 1 &&
+        OutputPins.Any(p => p.Name == "exec_out" && p.IsExecution);
+    public bool CanBreak => NodeKind is not (NodeKind.Reroute or NodeKind.Start or NodeKind.FunctionEntry or NodeKind.CustomEvent) &&
+        InputPins.Any(p => p.IsExecution);
+    public bool Disabled { get => _disabled; set => SetProperty(ref _disabled, value && CanDisable); }
+    public bool Breakpoint { get => _breakpoint; set => SetProperty(ref _breakpoint, value && CanBreak); }
 
     private string _title = string.Empty;
     private double _x;
@@ -87,7 +84,14 @@ public abstract class NodeBaseViewModel : ObservableObject
 
     public virtual bool CanDelete => NodeDescriptorCatalog.Get(NodeKind).CanDelete;
 
-    public virtual double Width => NodeWidth;
+    public virtual double Width => NodeKind switch
+    {
+        NodeKind.Delay => 164,
+        NodeKind.If => 208,
+        NodeKind.PrintLog => 236,
+        NodeKind.FindImage => 252,
+        _ => NodeWidth,
+    };
 
     public virtual double Height
     {
@@ -123,50 +127,21 @@ public abstract class NodeBaseViewModel : ObservableObject
     public bool IsSelected
     {
         get => _isSelected;
-        set
-        {
-            if (SetProperty(ref _isSelected, value))
-            {
-                OnPropertyChanged(nameof(BorderBrush));
-            }
-        }
+        set => SetProperty(ref _isSelected, value);
     }
 
     public string Description
     {
         get => _description;
-        protected set => SetProperty(ref _description, value);
+        protected set
+        {
+            if (SetProperty(ref _description, value))
+                OnPropertyChanged(nameof(EditHint));
+        }
     }
 
-    public Brush HeaderBrush => NodeKind switch
-    {
-        NodeKind.Start => StartHeaderBrush,
-        NodeKind.CustomEvent => CustomEventHeaderBrush,
-        NodeKind.CustomEventCall => CustomEventCallHeaderBrush,
-        NodeKind.FindImage => FindImageHeaderBrush,
-        NodeKind.MouseClick => MouseClickHeaderBrush,
-        NodeKind.Delay => DelayHeaderBrush,
-        NodeKind.MouseMove => MouseMoveHeaderBrush,
-        NodeKind.Keyboard => KeyboardHeaderBrush,
-        NodeKind.ScrollWheel => ScrollWheelHeaderBrush,
-        NodeKind.Reroute => RerouteHeaderBrush,
-        NodeKind.If => IfHeaderBrush,
-        NodeKind.ForLoop => ForLoopHeaderBrush,
-        NodeKind.WhileLoop => WhileLoopHeaderBrush,
-        NodeKind.ToDo => ToDoHeaderBrush,
-        NodeKind.MultiThread => MultiThreadHeaderBrush,
-        NodeKind.StartProgram => StartProgramHeaderBrush,
-        NodeKind.PrintLog => PrintLogHeaderBrush,
-        NodeKind.SelectWindow => SelectWindowHeaderBrush,
-        NodeKind.FunctionEntry or NodeKind.FunctionReturn or NodeKind.FunctionCall => FunctionHeaderBrush,
-        _ => DefaultHeaderBrush,
-    };
-
-    public Brush HeaderForegroundBrush => HeaderForeground;
-
-    public Brush BorderBrush => IsSelected
-        ? SelectedBorderBrush
-        : DefaultBorderBrush;
+    public string EditHint => InlineNodeValue.Hint(this);
+    public string PresentationKey => NodePresentationCatalog.Get(NodeKind).ThemeResourceKey;
 
     public abstract void RefreshDescription();
 
@@ -246,12 +221,5 @@ public abstract class NodeBaseViewModel : ObservableObject
         var pin = OutputPins.FirstOrDefault(p => p.Name == name);
         if (pin is not null)
             OutputPins.Remove(pin);
-    }
-
-    private static Brush FrozenBrush(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
     }
 }

@@ -8,14 +8,6 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private void SaveGraph_Click(object sender, RoutedEventArgs e)
-    {
-        if (!EnsureCompiledBeforeSave())
-            return;
-
-        SaveAllAssets();
-    }
-
     private void SaveGraphAs_Click(object sender, RoutedEventArgs e)
     {
         var controller = _activeEditorSession is null
@@ -26,7 +18,16 @@ public partial class MainWindow
             SetStatus("没有可导出的当前图表。");
             return;
         }
-        controller.SaveAs();
+        try
+        {
+            ApplyInspectorChanges();
+            controller.SaveAs();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            SetStatus($"导出失败：{ex.Message}");
+            ThemedDialog.Show(this, ex.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void OpenGraph_Click(object sender, RoutedEventArgs e)
@@ -39,18 +40,27 @@ public partial class MainWindow
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = "外部导入",
-            Filter = "图谱文件 (*.json)|*.json|所有文件(*.*)|*.*",
+            Filter = "项目包或图表|*.aspack;*.json|项目包 (*.aspack)|*.aspack|图表 (*.json)|*.json",
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
         };
         if (dialog.ShowDialog(this) != true)
             return;
 
+        if (Path.GetExtension(dialog.FileName).Equals(".aspack", StringComparison.OrdinalIgnoreCase))
+            _ = ImportProjectAsync(dialog.FileName);
+        else ImportGraphFromPath(dialog.FileName);
+    }
+
+    private void ImportGraphFromPath(string path)
+    {
+        if (IsExecuting) return;
         try
         {
-            var graph = GraphListController.ReadGraphFile(dialog.FileName);
+            var graph = GraphListController.ReadGraphFile(path);
+            GraphResources.ResolveImportedPaths(graph, path);
             if (_activeContentAsset is null)
             {
-                CreateAssetFromImportedGraph(graph, dialog.FileName);
+                CreateAssetFromImportedGraph(graph, path);
                 return;
             }
             if (_activeContentAsset.Kind == ContentAssetKind.FunctionLibrary && graph.AssetKind != GraphAssetKind.Function)
@@ -58,9 +68,31 @@ public partial class MainWindow
             if (_activeContentAsset.Kind is not (ContentAssetKind.Script or ContentAssetKind.FunctionLibrary))
                 throw new InvalidOperationException("请选择脚本或函数库资产后再导入图表。");
 
-            OpenOrActivateAsset(_activeContentAsset);
-            var controller = graph.AssetKind == GraphAssetKind.Function ? _functionListController : _graphListController;
-            controller.ImportGraph(graph, dialog.FileName);
+            // Commit the previous controller before crossing graph kinds. Otherwise
+            // saving the session can write the new function into the old event graph.
+            CommitCurrentSessionToAsset();
+            var controller = GetControllerForKind(graph.AssetKind);
+            var previous = _activeAssetController;
+            bool suppressed = _suppressGraphChangedDirty;
+            try
+            {
+                _suppressGraphChangedDirty = true;
+                controller.ImportGraph(graph, path, persistAfterLoad: false);
+            }
+            catch
+            {
+                if (previous?.ActiveItem is { } old) previous.ReloadItemWithoutPersist(old);
+                else _editorService.ClearGraph();
+                throw;
+            }
+            finally { _suppressGraphChangedDirty = suppressed; }
+            SetSessionActiveGraphController(_activeEditorSession, controller);
+            ScheduleFitActiveGraphToView();
+            CommitCurrentSessionToAsset();
+            MarkCurrentContentDirty();
+            UpdateGraphSectionVisibility();
+            UpdateEditorSessionChrome();
+            TryCheckpointWorkspace(showPrompt: true);
         }
         catch (Exception ex)
         {
@@ -97,17 +129,72 @@ public partial class MainWindow
         GraphStructureNormalizer.NormalizeContentAsset(asset);
         ContentBrowserItems.Add(asset);
         RefreshContentBrowserViews();
-        PersistAssetLibrary();
+        CheckpointWorkspace();
         OpenOrActivateAsset(asset, item, graph.AssetKind);
     }
 
-    private void CompileGraph_Click(object sender, RoutedEventArgs e)
+    internal void PickParameter(EditorSurfaceContext context, NodeBaseViewModel node, PickPurpose purpose,
+        Func<IReadOnlyList<ScreenPixelSampler>>? capture = null)
     {
-        CompileActiveAsset(showPrompt: false);
+        bool Valid() => !_isClosing && !IsExecuting && ReferenceEquals(_activeEditorSession, context.Session)
+            && context.Session.Nodes.Contains(node) && node.IsSelected && NodePickBinding.CanPick(node, purpose);
+        if (!Valid()) return;
+        context.ApplyInspectorChanges();
+        if (Window.GetWindow(context.Surface) is { } owner) ImageHitMarker.Clear(owner);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!Valid() || _mousePickController.IsActive || (capture is null && Window.GetWindow(context.Surface)?.IsActive != true)) return;
+            _mousePickController.Start(purpose, selection =>
+            {
+                if (!Valid() || !context.InspectorController.ApplyExternal(node,
+                    () => NodePickBinding.Apply(node, purpose, selection)))
+                {
+                    SetStatus("拾取已取消：当前节点或参数来源已改变。");
+                    return;
+                }
+                SetStatus(purpose switch
+                {
+                    PickPurpose.Region => $"识别范围：({selection.Region.X}, {selection.Region.Y}) · {selection.Region.Width} × {selection.Region.Height} px",
+                    PickPurpose.Template => $"已收录目标图片 · {selection.Region.Width} × {selection.Region.Height} px · 可直接测试",
+                    PickPurpose.Window => $"已填入进程：{selection.ProcessName}",
+                    PickPurpose.Color => $"已填入颜色：{selection.Sample.HexText}",
+                    _ => $"已填入坐标：{selection.Sample.CoordinateText}",
+                });
+            }, capture);
+        }, System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
     private void MousePick_Click(object sender, RoutedEventArgs e)
     {
+        if (IsExecuting || _isClosing) return;
+        if (sender is System.Windows.Controls.MenuItem)
+        {
+            // Let WPF dismiss the menu before capturing the screen.
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (IsExecuting || _isClosing || !IsActive) return;
+                if (sender is not System.Windows.Controls.MenuItem { Tag: string tag } ||
+                    !Enum.TryParse<PickPurpose>(tag, out var mode))
+                {
+                    _mousePickController.Start();
+                    return;
+                }
+                _mousePickController.Start(mode, result =>
+                {
+                    string text = mode switch
+                    {
+                        PickPurpose.Region => $"{result.Region.X},{result.Region.Y},{result.Region.Width},{result.Region.Height}",
+                        PickPurpose.Window => result.ProcessName!,
+                        PickPurpose.Multiple => string.Join(Environment.NewLine,
+                            result.Points!.Select(p => $"{p.CoordinateText},{p.HexText}")),
+                        PickPurpose.Color => result.Sample.HexText,
+                        _ => result.Sample.CoordinateText,
+                    };
+                    SetStatus(ClipboardHelper.TrySetText(text) ? $"已复制：{text.Split('\n')[0]}" : "剪贴板写入失败。");
+                });
+            }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            return;
+        }
         _mousePickController.Toggle();
     }
 
@@ -116,17 +203,24 @@ public partial class MainWindow
         ShowFinalCodePreview();
     }
 
-    private async void RunGraph_Click(object sender, RoutedEventArgs e)
+    private async Task RunActiveScriptFromToolbarAsync(Runtime.DebugLaunch? launch = null)
     {
-        await RunActiveScriptFromToolbarAsync();
-    }
-
-    private async Task RunActiveScriptFromToolbarAsync()
-    {
-        var startResult = await _scriptExecutionCoordinator.RunActiveAsync();
-        if (startResult == ScriptExecutionStartResult.NoScriptAsset)
+        if (IsExecuting || _executionController.IsManualDebugRunning) return;
+        if (PreviewScript is { } preview)
         {
-            ThemedDialog.Show(this, "只有脚本资产可以执行。", "不能执行", MessageBoxButton.OK, MessageBoxImage.Information);
+            OpenContentAsset(preview);
+            if (!ReferenceEquals(_activeEditorSession?.ContentAsset, preview)) return;
+        }
+        try
+        {
+            var startResult = await _scriptExecutionCoordinator.RunActiveAsync(launch);
+            if (startResult == ScriptExecutionStartResult.NoScriptAsset)
+                SetStatus("请选择一个脚本再试跑。");
+        }
+        catch (Exception ex)
+        {
+            Logging.Logger.Error($"试跑失败：{ex.Message}");
+            SetStatus($"试跑失败：{ex.Message}");
         }
     }
 }

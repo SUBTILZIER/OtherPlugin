@@ -10,7 +10,12 @@ public enum GraphValidationSeverity
     Error,
 }
 
-public sealed record GraphValidationIssue(GraphValidationSeverity Severity, string Message);
+public sealed record GraphValidationIssue(GraphValidationSeverity Severity, string Message)
+{
+    public string? AssetId { get; init; }
+    public string? GraphId { get; init; }
+    public string? NodeId { get; init; }
+}
 
 internal enum GraphPlanEntryKind
 {
@@ -44,6 +49,7 @@ public sealed class GraphValidator
         ValidateNodeNumbers(plan, issues);
         ValidateConnectionEndpoints(plan, issues);
         ValidateConnectionTypes(plan, issues);
+        ValidateVariables(plan, issues);
         ValidateConnectionMultiplicity(plan, issues);
         ValidateMultiThreadNodes(plan, issues);
         if (entryKind == GraphPlanEntryKind.MainEvent &&
@@ -122,6 +128,26 @@ public sealed class GraphValidator
         }
     }
 
+    private static void ValidateVariables(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
+    {
+        var types = new Dictionary<string, PinKind>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in plan.Nodes.Where(n => !n.Disabled && n.NodeKind is (NodeKind.GetVariable or NodeKind.SetVariable)))
+        {
+            try
+            {
+                var variable = node.Variable ?? throw new FormatException("缺少变量定义。");
+                RuntimeVariables.ValidateName(variable);
+                string key = $"{variable.Scope}:{variable.Name}";
+                if (types.TryGetValue(key, out var kind) && kind != variable.Type)
+                    throw new FormatException($"同一作用域中的变量「{variable.Name}」类型不一致。");
+                types[key] = variable.Type;
+                if (node.NodeKind == NodeKind.GetVariable || !IsInputConnected(plan, node.Id, "input"))
+                    RuntimeVariables.Parse(variable);
+            }
+            catch (FormatException ex) { issues.Add(Error(ex.Message) with { NodeId = node.Id }); }
+        }
+    }
+
     private static void ValidateConnectionTypes(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
     {
         foreach (var connection in plan.Connections)
@@ -130,7 +156,7 @@ public sealed class GraphValidator
                 continue;
 
             // String input pins accept Boolean/Vector2D/String via RuntimeContext.FormatValue.
-            if (connection.TargetPinKind == PinKind.String)
+            if (connection.TargetPinKind == PinKind.String && connection.SourcePinKind != PinKind.Execution)
                 continue;
 
             issues.Add(Error(
@@ -163,7 +189,7 @@ public sealed class GraphValidator
         foreach (var node in plan.Nodes.Where(node => node.NodeKind == NodeKind.MultiThread))
         {
             if (node.ThreadOutputCount < MultiThreadNodeViewModel.MinimumThreadOutputCount)
-                issues.Add(Error($"多线程节点输出数量无效：{node.Title}。至少需要 {MultiThreadNodeViewModel.MinimumThreadOutputCount} 个线程输出。"));
+                issues.Add(Error($"多线程节点输出数量无效：{node.Title}。至少需要 {MultiThreadNodeViewModel.MinimumThreadOutputCount} 个线程输出。") with { NodeId = node.Id });
         }
     }
 
@@ -227,17 +253,17 @@ public sealed class GraphValidator
             var targetKey = ResolveStaticToDoTarget(plan, node);
             if (targetKey is null)
             {
-                issues.Add(Error($"ToDo 节点缺少目标节点名或编号：{node.Title}。"));
+                issues.Add(Error($"ToDo 节点缺少目标节点名或编号：{node.Title}。") with { NodeId = node.Id });
                 continue;
             }
 
             var matches = FindStaticToDoTargets(plan, node).ToList();
             if (matches.Count == 0)
-                issues.Add(Error($"ToDo 目标不存在：{node.Title} -> {targetKey.Value.Title} {targetKey.Value.NodeNumber}。"));
+                issues.Add(Error($"ToDo 目标不存在：{node.Title} -> {targetKey.Value.Title} {targetKey.Value.NodeNumber}。") with { NodeId = node.Id });
             else if (matches.Count > 1)
-                issues.Add(Error($"ToDo 目标不唯一：{node.Title} -> {targetKey.Value.Title} {targetKey.Value.NodeNumber}。"));
+                issues.Add(Error($"ToDo 目标不唯一：{node.Title} -> {targetKey.Value.Title} {targetKey.Value.NodeNumber}。") with { NodeId = node.Id });
             else if (matches[0].Id == node.Id)
-                issues.Add(Error($"ToDo 不能跳转到自身：{node.Title}。"));
+                issues.Add(Error($"ToDo 不能跳转到自身：{node.Title}。") with { NodeId = node.Id });
         }
     }
 
@@ -245,13 +271,18 @@ public sealed class GraphValidator
     {
         foreach (var node in plan.Nodes)
         {
+            if (node.Disabled) continue;
             switch (node.NodeKind)
             {
                 case NodeKind.FindImage:
+                    if (node.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage &&
+                        plan.Connections.Any(c => c.SourceNodeId == node.Id && c.SourcePinName == "center" &&
+                            plan.Index.GetNode(c.TargetNodeId)?.NodeKind is NodeKind.MouseClick or NodeKind.MouseMove))
+                        issues.Add(Warning("指定图片返回的是图内坐标，连接鼠标动作前请确认与屏幕坐标一致。") with { NodeId = node.Id });
                     if (!IsInputConnected(plan, node.Id, "image_path") && string.IsNullOrWhiteSpace(node.ImagePath))
-                        issues.Add(Warning($"找图未设置图片路径：{node.Title}。运行时会跳过并继续。"));
+                        issues.Add(Warning($"找图未设置图片路径：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     if (node.UseFindImageRegion && (node.FindImageRegionWidth <= 0 || node.FindImageRegionHeight <= 0))
-                        issues.Add(Warning($"找图区域宽高无效：{node.Title}。运行时会跳过并继续。"));
+                        issues.Add(Warning($"找图区域宽高无效：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     break;
                 case NodeKind.MouseClick:
                     WarnIfMissingPoint(plan, issues, node, "position", node.HasManualPosition, "鼠标点击");
@@ -260,16 +291,16 @@ public sealed class GraphValidator
                     WarnIfMissingPoint(plan, issues, node, "position", node.HasManualPosition, "鼠标移动");
                     break;
                 case NodeKind.Delay when node.DelayMs <= 0:
-                    issues.Add(Warning($"延迟时长无效：{node.Title}。运行时会使用默认时长。"));
+                    issues.Add(Warning($"延迟时长无效：{node.Title}。运行时会使用默认时长。") with { NodeId = node.Id });
                     break;
                 case NodeKind.Keyboard when string.IsNullOrWhiteSpace(node.Key):
-                    issues.Add(Warning($"键盘未设置按键：{node.Title}。运行时会跳过并继续。"));
+                    issues.Add(Warning($"键盘未设置按键：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     break;
                 case NodeKind.KeyChord when string.IsNullOrWhiteSpace(node.Text):
-                    issues.Add(Warning($"组合键未设置按键组合：{node.Title}。运行时会跳过并继续。"));
+                    issues.Add(Warning($"组合键未设置按键组合：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     break;
                 case NodeKind.StartProgram when string.IsNullOrWhiteSpace(node.ProgramPath):
-                    issues.Add(Warning($"启动程序未设置程序路径：{node.Title}。运行时会跳过并继续。"));
+                    issues.Add(Warning($"启动程序未设置程序路径：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     break;
                 case NodeKind.SelectWindow:
                     WarnIfMissingString(plan, issues, node, "process_name", node.ProcessName, "选中窗口");
@@ -319,7 +350,7 @@ public sealed class GraphValidator
         string nodeName)
     {
         if (!IsInputConnected(plan, node.Id, pinName) && !hasManualPosition)
-            issues.Add(Warning($"{nodeName}节点没有有效坐标：{node.Title}。运行时会跳过并继续。"));
+            issues.Add(Warning($"{nodeName}节点没有有效坐标：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
     }
 
     private static void WarnIfMissingString(
@@ -331,7 +362,7 @@ public sealed class GraphValidator
         string nodeName)
     {
         if (!IsInputConnected(plan, node.Id, pinName) && string.IsNullOrWhiteSpace(value))
-            issues.Add(Warning($"{nodeName}节点未设置必要文本：{node.Title}。运行时会跳过并继续。"));
+            issues.Add(Warning($"{nodeName}节点未设置必要文本：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
     }
 
     private static bool IsInputConnected(GraphExecutionPlan plan, string nodeId, string pinName)

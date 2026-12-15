@@ -4,7 +4,7 @@ public sealed class PrintLogNodeViewModel : NodeBaseViewModel
 {
     private string _message = string.Empty;
 
-    public PrintLogNodeViewModel(string id) : base(id, "打印log")
+    public PrintLogNodeViewModel(string id) : base(id, "打印日志")
     {
         AddInput("exec_in", string.Empty, PinKind.Execution);
         AddInput("message", "字符串", PinKind.String);

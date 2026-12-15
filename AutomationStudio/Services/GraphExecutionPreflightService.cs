@@ -60,7 +60,7 @@ internal sealed class GraphExecutionPreflightService
             }
 
             GraphRuntimePlanBuildResult build = _planBuilder.Build(graph);
-            issues.AddRange(build.Issues);
+            issues.AddRange(build.Issues.Select(issue => issue with { GraphId = graph.Id }));
             if (build.Plan is null)
                 continue;
 
@@ -72,6 +72,7 @@ internal sealed class GraphExecutionPreflightService
             GraphValidationResult validation = _validator.Validate(build.Plan, entryKind);
             issues.AddRange(validation.Issues.Select(issue => issue with
             {
+                GraphId = graph.Id,
                 Message = $"{graph.Name}: {issue.Message}",
             }));
             plansByGraphId[graph.Id] = build.Plan;
@@ -188,7 +189,7 @@ internal sealed class GraphExecutionPreflightService
 
     private static IReadOnlyList<GraphValidationIssue> DistinctIssues(IEnumerable<GraphValidationIssue> issues) =>
         issues
-            .DistinctBy(issue => (issue.Severity, issue.Message))
+            .DistinctBy(issue => (issue.Severity, issue.Message, issue.AssetId, issue.GraphId, issue.NodeId))
             .ToList()
             .AsReadOnly();
 

@@ -13,7 +13,7 @@ namespace AutomationStudioWpf.Interaction;
 
 public sealed class NodeDragSelectionController
 {
-    private const double GridSize = 20.0;
+    private const double GridSize = NodeBaseViewModel.GridStep;
 
     private readonly GraphEditorService _editorService;
     private readonly GraphCommandService _commandService;
@@ -30,12 +30,19 @@ public sealed class NodeDragSelectionController
     private readonly Action<string> _setStatus;
 
     private NodeBaseViewModel? _dragNode;
-    private List<(NodeBaseViewModel Node, double OffsetX, double OffsetY)> _dragGroup = [];
-    private GraphFileModel? _dragBeforeSnapshot;
+    private List<(NodeBaseViewModel Node, double X, double Y)> _dragGroup = [];
+    private UIElement? _dragCapture;
+    private Point _pressPoint;
+    private Point _pressGraphPoint;
+    private Point _dragOrigin;
+    private bool _dragStarted;
+    private bool _collapseSelectionOnClick;
+    private HashSet<string> _additiveSelection = [];
     private bool _isSelecting;
     private bool _dragFrameQueued;
-    private bool _dragChanged;
     private Point _pendingDragPoint;
+    private ConnectionPathViewModel? _dropTarget;
+    private static readonly System.Windows.Media.Pen WireHit = new(System.Windows.Media.Brushes.Black, 24);
     private Point _selectionStart;
 
     public NodeDragSelectionController(
@@ -72,7 +79,8 @@ public sealed class NodeDragSelectionController
 
     public bool IsCanvasFocusActive { get; private set; }
 
-    public bool IsDragging => _dragNode is not null;
+    public bool IsDragging => _dragStarted;
+    public bool HasPointerGesture => _dragNode is not null || _isSelecting;
 
     public bool IsSelecting => _isSelecting;
 
@@ -99,7 +107,7 @@ public sealed class NodeDragSelectionController
         if (sender is not FrameworkElement element || element.DataContext is not NodeBaseViewModel node)
             return false;
 
-        IsCanvasFocusActive = false;
+        IsCanvasFocusActive = true;
         SelectNode(node);
         e.Handled = true;
         return true;
@@ -112,27 +120,33 @@ public sealed class NodeDragSelectionController
         if (sender is not FrameworkElement element || element.DataContext is not NodeBaseViewModel node)
             return false;
 
-        IsCanvasFocusActive = false;
-        if (!node.IsSelected)
+        IsCanvasFocusActive = true;
+        _graphViewport.Focus();
+        var modifiers = Keyboard.Modifiers;
+        _collapseSelectionOnClick = node.IsSelected && (modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0;
+        if ((modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
+        {
+            _clearConnectionSelection();
+            node.IsSelected = (modifiers & ModifierKeys.Control) == 0 || !node.IsSelected;
+            _loadInspector(_editorService.Nodes.FirstOrDefault(n => n.IsSelected));
+            if (!node.IsSelected)
+            {
+                e.Handled = true;
+                return true;
+            }
+        }
+        else if (!node.IsSelected)
             SelectNode(node);
-        else
-            _loadInspector(node);
 
-        var point = _viewportToGraph(e.GetPosition(_graphViewport));
+        _pressPoint = e.GetPosition(_graphViewport);
+        _pressGraphPoint = _viewportToGraph(_pressPoint);
+        _dragOrigin = new Point(node.X, node.Y);
         _dragNode = node;
-        _dragBeforeSnapshot = _commandService.Capture();
-        _pendingDragPoint = point;
+        _dragStarted = false;
         _dragFrameQueued = false;
-        _dragChanged = false;
-
-        var selectedCount = _editorService.Nodes.Count(n => n.IsSelected);
-        _dragGroup = selectedCount > 1 && node.IsSelected
-            ? _editorService.Nodes
-                .Where(n => n.IsSelected)
-                .Select(n => (n, point.X - n.X, point.Y - n.Y))
-                .ToList()
-            : [(node, point.X - node.X, point.Y - node.Y)];
-
+        _dragGroup = _editorService.Nodes.Where(n => n.IsSelected).Select(n => (n, n.X, n.Y)).ToList();
+        _dragCapture = element;
+        element.LostMouseCapture += DragCaptureLost;
         element.CaptureMouse();
         e.Handled = true;
         return true;
@@ -143,36 +157,74 @@ public sealed class NodeDragSelectionController
         if (isConnecting) return;
         if (_dragNode is null || e.LeftButton != MouseButtonState.Pressed) return;
 
-        _pendingDragPoint = _viewportToGraph(e.GetPosition(_graphViewport));
+        UpdateDrag(e.GetPosition(_graphViewport));
+    }
+
+    internal static bool BeyondDragThreshold(Vector delta) =>
+        Math.Abs(delta.X) >= SystemParameters.MinimumHorizontalDragDistance ||
+        Math.Abs(delta.Y) >= SystemParameters.MinimumVerticalDragDistance;
+
+    internal void UpdateDrag(Point viewportPoint)
+    {
+        if (_dragNode is null || (!_dragStarted && !BeyondDragThreshold(viewportPoint - _pressPoint)))
+            return;
+        _dragStarted = true;
+        _pendingDragPoint = _viewportToGraph(viewportPoint);
         QueueDragFrame();
     }
 
+    private void DragCaptureLost(object sender, System.Windows.Input.MouseEventArgs e) => CancelDrag();
+
     public void EndNodeDrag(object sender)
     {
-        ApplyPendingDragFrame();
-
-        if (sender is UIElement element)
-            element.ReleaseMouseCapture();
-
-        if (_dragChanged)
+        if (_dragNode is null) return;
+        if (_dragStarted)
         {
-            if (_dragBeforeSnapshot is not null)
-                _commandService.RecordApplied("Move nodes", _dragBeforeSnapshot, _commandService.Capture());
-            _markDirty();
+            ApplyPendingDragFrame();
+            bool inserted = false;
+            if (_dropTarget is { } target && _dragGroup.Count == 1 && _editorService.ConnectionPaths.Contains(target))
+            {
+                var before = _commandService.Capture();
+                var old = before.Nodes.Single(n => n.Id == _dragNode.Id);
+                old.X = _dragOrigin.X;
+                old.Y = _dragOrigin.Y;
+                var wire = target.FindNearestConnection(_pendingDragPoint);
+                inserted = _editorService.InsertExecutionNode(wire, _dragNode, existing: true);
+                if (inserted)
+                    _commandService.RecordApplied("拖入执行线", before, _commandService.Capture());
+            }
+            if (!inserted && _commandService.RecordMove("移动节点", _dragGroup))
+                _markDirty();
         }
+        if (!_dragStarted && _collapseSelectionOnClick && _dragGroup.Count > 1)
+            SelectNode(_dragNode);
+        ResetDrag();
+    }
 
+    private void ResetDrag()
+    {
+        if (_dragCapture is { } capture)
+        {
+            capture.LostMouseCapture -= DragCaptureLost;
+            if (capture.IsMouseCaptured) capture.ReleaseMouseCapture();
+            _dragCapture = null;
+        }
+        SetDropTarget(null);
         _dragNode = null;
-        _dragBeforeSnapshot = null;
         _dragGroup.Clear();
         _dragFrameQueued = false;
-        _dragChanged = false;
+        _dragStarted = false;
     }
 
     public void BeginSelection(WpfMouseButtonEventArgs e)
     {
         IsCanvasFocusActive = true;
         _graphViewport.Focus();
-        SelectNode(null);
+        _additiveSelection.Clear();
+        if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
+            _additiveSelection.UnionWith(_editorService.Nodes.Where(n => n.IsSelected).Select(n => n.Id));
+        else
+            SelectNode(null);
 
         _isSelecting = true;
         _selectionStart = _viewportToGraph(e.GetPosition(_graphViewport));
@@ -230,80 +282,80 @@ public sealed class NodeDragSelectionController
         if (!_isSelecting) return;
 
         _isSelecting = false;
+        if (_graphViewport.IsMouseCaptured) _graphViewport.ReleaseMouseCapture();
         _selectionRectangle.Visibility = Visibility.Collapsed;
     }
 
     public void CancelDrag()
     {
-        _dragNode = null;
-        _dragBeforeSnapshot = null;
-        _dragGroup.Clear();
-        _dragFrameQueued = false;
-        _dragChanged = false;
+        if (_dragStarted)
+        {
+            foreach (var (node, x, y) in _dragGroup)
+            {
+                node.X = x;
+                node.Y = y;
+            }
+        }
+        ResetDrag();
     }
+
+    internal EditorCommandRouter Router { get; set; } = new();
 
     public bool HandleKeyDown(WpfKeyEventArgs e)
     {
-        if (e.Key == Key.Delete)
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var action = Router.Resolve(key, Keyboard.Modifiers, browser: false);
+        if (action.HasValue && ExecuteAction(action.Value))
         {
-            _commandService.Execute("Delete selected nodes", _editorService.RemoveSelectedNodes);
-            SelectNode(null);
             e.Handled = true;
             return true;
         }
 
-        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
-        {
-            if (e.Key == Key.C)
-            {
-                CopySelectedNodes();
-                e.Handled = true;
-                return true;
-            }
-
-            if (e.Key == Key.V)
-            {
-                PasteNodesAtMouse();
-                e.Handled = true;
-                return true;
-            }
-        }
-
-        if (e.Key == Key.F && IsCanvasFocusActive)
-        {
-            _fitGraphToView();
-            e.Handled = true;
-            return true;
-        }
-
-        if (e.Key == Key.Q)
-        {
-            AlignSelectedNodesHorizontal();
-            e.Handled = true;
-            return true;
-        }
-
-        var effectiveKey = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (effectiveKey == Key.S &&
-            (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Alt)) == (ModifierKeys.Shift | ModifierKeys.Alt))
-        {
-            AlignSelectedNodesVertical();
-            e.Handled = true;
-            return true;
-        }
-
-        if (TryMoveSelectedNodesByKeyboard(e))
-            return true;
-
-        return false;
+        return TryMoveSelectedNodesByKeyboard(e);
     }
+
+    internal bool ExecuteAction(EditorShortcutAction action)
+    {
+        switch (action)
+        {
+            case EditorShortcutAction.DeleteNodes:
+                if (!_editorService.Nodes.Any(n => n.IsSelected && n.CanDelete)) return false;
+                _commandService.Execute("删除节点", _editorService.RemoveSelectedNodes);
+                SelectNode(null);
+                break;
+            case EditorShortcutAction.DuplicateNodes: DuplicateNodes(); break;
+            case EditorShortcutAction.CommentSelection: AnnotateSelection(); break;
+            case EditorShortcutAction.ToggleDisabled: ToggleState(disable: true); break;
+            case EditorShortcutAction.ToggleBreakpoint: ToggleState(disable: false); break;
+            case EditorShortcutAction.DeleteAndReconnect:
+                bool removed = false;
+                _commandService.Execute("删除并接续执行线", () => removed = _editorService.DeleteAndReconnect());
+                if (removed) SelectNode(null);
+                else _setStatus("只可接续一条完整的执行链，且选中节点没有外部数据输出。");
+                break;
+            case EditorShortcutAction.CopyNodes: CopySelectedNodes(); break;
+            case EditorShortcutAction.PasteNodes: PasteNodesAtMouse(); break;
+            case EditorShortcutAction.FitGraph: _fitGraphToView(); break;
+            case EditorShortcutAction.AutoArrange: ArrangeNodes(); break;
+            case EditorShortcutAction.AlignHorizontal: AlignSelectedNodesHorizontal(); break;
+            case EditorShortcutAction.AlignVertical: AlignSelectedNodesVertical(); break;
+            case EditorShortcutAction.SelectAllNodes:
+                _clearConnectionSelection();
+                foreach (var node in _editorService.Nodes) node.IsSelected = true;
+                _loadInspector(_editorService.Nodes.FirstOrDefault());
+                break;
+            default: return false;
+        }
+        return true;
+    }
+
     private void ApplySelection(Rect selectionBounds)
     {
         var selectedNodes = new List<NodeBaseViewModel>();
         foreach (var node in _editorService.Nodes)
         {
             var nodeBounds = new Rect(node.X, node.Y, node.Width, node.Height);
-            var isSelected = selectionBounds.IntersectsWith(nodeBounds);
+            var isSelected = _additiveSelection.Contains(node.Id) || selectionBounds.IntersectsWith(nodeBounds);
             node.IsSelected = isSelected;
             if (isSelected)
                 selectedNodes.Add(node);
@@ -313,8 +365,61 @@ public sealed class NodeDragSelectionController
         _setStatus(selectedNodes.Count == 0 ? "未选中任何节点。" : $"已框选 {selectedNodes.Count} 个节点。");
     }
 
+    private void ToggleState(bool disable)
+    {
+        var nodes = _editorService.Nodes.Where(n => n.IsSelected && (disable ? n.CanDisable : n.CanBreak)).ToList();
+        if (nodes.Count == 0)
+        {
+            _setStatus(disable ? "请选中具有单一执行出口的动作节点。" : "请选中可执行的节点。");
+            return;
+        }
+        bool next = nodes.Any(n => !(disable ? n.Disabled : n.Breakpoint));
+        _commandService.Execute(disable ? "切换禁用" : "切换断点", () =>
+        {
+            foreach (var n in nodes)
+            {
+                if (disable) n.Disabled = next;
+                else n.Breakpoint = next;
+            }
+            if (disable) _editorService.NotifyMetadataChanged(); else _markDirty();
+        });
+        _loadInspector(_editorService.Nodes.FirstOrDefault(n => n.IsSelected));
+        _setStatus(disable ? $"已{(next ? "禁用" : "启用")} {nodes.Count} 个节点。"
+            : $"已{(next ? "添加" : "移除")} {nodes.Count} 个断点。断点仅限手动调试。");
+    }
+
+    private void AnnotateSelection()
+    {
+        var nodes = _editorService.Nodes.Where(n => n.IsSelected).ToList();
+        if (nodes.Count == 0) { _setStatus("先选中要添加注释的节点。"); return; }
+        var annotation = new GraphAnnotation(Guid.NewGuid().ToString("N"), "注释");
+        _commandService.Execute("添加注释框", () =>
+        {
+            foreach (var n in nodes) n.Annotation = annotation;
+        });
+        _markDirty();
+        _loadInspector(nodes[0]);
+        _setStatus("已添加注释框 · 在右侧属性中编辑标题或选择整组。");
+    }
+
+    private void DuplicateNodes()
+    {
+        var originals = _editorService.Nodes.Where(n => n.IsSelected && n.CanDelete).ToList();
+        if (originals.Count == 0) { _setStatus("没有可复制的选中节点。"); return; }
+        var scratch = new NodeClipboardService();
+        scratch.CopySelectedNodes(_editorService.Nodes, _editorService.Connections);
+        var position = new Point(originals.Average(n => n.X) + 40, originals.Average(n => n.Y) + 60);
+        ClearSelection();
+        Paste(scratch, position, "原位复制");
+    }
+
     private void CopySelectedNodes()
     {
+        if (!_editorService.Nodes.Any(n => n.IsSelected && n.CanDelete))
+        {
+            _setStatus("没有选中可复制的节点。");
+            return;
+        }
         _clipboardService.CopySelectedNodes(_editorService.Nodes, _editorService.Connections);
         _setStatus($"已复制 {_clipboardService.ClipboardNodeCount} 个节点。");
     }
@@ -325,31 +430,67 @@ public sealed class NodeDragSelectionController
 
         ClearSelection();
 
-        var pastedNodes = _clipboardService.PasteNodesAt(
-            LastMousePosition,
+        var viewportPoint = _graphViewport.IsMouseOver
+            ? Mouse.GetPosition(_graphViewport)
+            : new Point(_graphViewport.ActualWidth / 2, _graphViewport.ActualHeight / 2);
+        Paste(_clipboardService, _viewportToGraph(viewportPoint), "粘贴节点");
+    }
+
+    private void Paste(NodeClipboardService clipboard, Point position, string label)
+    {
+        var pastedNodes = clipboard.PasteNodesAt(
+            position,
             _nodeFactory.CreateNodeId,
             out var connections);
 
-        _commandService.Execute("Paste nodes", () =>
+        var pastedById = pastedNodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        _commandService.Execute(label, () => _editorService.RunBatchedEdit(() =>
         {
             foreach (var node in pastedNodes)
                 _editorService.AddNode(node);
 
+            foreach (var jump in pastedNodes.OfType<ToDoNodeViewModel>())
+            {
+                if (jump.TargetNodeId is null || !pastedById.TryGetValue(jump.TargetNodeId, out var target)) continue;
+                jump.TargetNodeNumber = target.NodeNumber;
+                jump.TargetNodeTitle = target.Title;
+                jump.RefreshDescription();
+            }
+
             foreach (var (sourceId, sourcePin, targetId, targetPin) in connections)
             {
-                var sourceNode = _editorService.Nodes.FirstOrDefault(n => n.Id == sourceId);
-                var targetNode = _editorService.Nodes.FirstOrDefault(n => n.Id == targetId);
-                if (sourceNode is null || targetNode is null) continue;
+                if (!pastedById.TryGetValue(sourceId, out var sourceNode) ||
+                    !pastedById.TryGetValue(targetId, out var targetNode)) continue;
 
                 var sPin = sourceNode.OutputPins.FirstOrDefault(p => p.Name == sourcePin);
                 var tPin = targetNode.InputPins.FirstOrDefault(p => p.Name == targetPin);
                 if (sPin is not null && tPin is not null)
                     _editorService.CreateConnection(sPin, tPin);
             }
-        });
+        }));
 
         _ensureCanvasLargeEnough();
-        _setStatus($"已粘贴 {pastedNodes.Count} 个节点。");
+        _loadInspector(pastedNodes.FirstOrDefault());
+        _setStatus($"{label} · {pastedNodes.Count} 个节点。");
+    }
+
+    private void ArrangeNodes()
+    {
+        var placements = GraphArrangeService.Plan(_editorService);
+        if (placements.Count == 0)
+        {
+            _setStatus("至少需要两个节点。");
+            return;
+        }
+        var before = placements.Keys.Select(n => (n, n.X, n.Y)).ToArray();
+        foreach (var (node, point) in placements)
+        {
+            node.X = point.X;
+            node.Y = point.Y;
+        }
+        if (_commandService.RecordMove("自动整理", before)) _markDirty();
+        _fitGraphToView();
+        _setStatus($"已整理 {placements.Count} 个节点。");
     }
 
     private void AlignSelectedNodesHorizontal()
@@ -357,13 +498,12 @@ public sealed class NodeDragSelectionController
         var selectedNodes = _editorService.Nodes.Where(n => n.IsSelected).ToList();
         if (selectedNodes.Count < 2) return;
 
-        var before = _commandService.Capture();
+        var before = selectedNodes.Select(n => (n, n.X, n.Y)).ToArray();
         var avgY = selectedNodes.Average(n => n.Y);
         foreach (var node in selectedNodes)
             node.Y = avgY;
 
-        _commandService.RecordApplied("Align nodes horizontal", before, _commandService.Capture());
-        _markDirty();
+        if (_commandService.RecordMove("水平对齐", before)) _markDirty();
         _setStatus($"已将 {selectedNodes.Count} 个节点横向对齐。");
     }
 
@@ -372,21 +512,20 @@ public sealed class NodeDragSelectionController
         var selectedNodes = _editorService.Nodes.Where(n => n.IsSelected).ToList();
         if (selectedNodes.Count < 2) return;
 
-        var before = _commandService.Capture();
+        var before = selectedNodes.Select(n => (n, n.X, n.Y)).ToArray();
         var avgX = selectedNodes.Average(n => n.X);
         foreach (var node in selectedNodes)
             node.X = avgX;
 
-        _commandService.RecordApplied("Align nodes vertical", before, _commandService.Capture());
-        _markDirty();
+        if (_commandService.RecordMove("垂直对齐", before)) _markDirty();
         _setStatus($"已将 {selectedNodes.Count} 个节点纵向对齐。");
     }
 
-    private bool TryMoveSelectedNodesByKeyboard(WpfKeyEventArgs e)
+    internal bool TryMoveSelectedNodesByKeyboard(WpfKeyEventArgs e)
     {
         double dx = 0;
         double dy = 0;
-        switch (e.Key)
+        switch (e.Key == Key.System ? e.SystemKey : e.Key)
         {
             case Key.Left:
                 dx = -KeyboardMoveStep();
@@ -408,16 +547,15 @@ public sealed class NodeDragSelectionController
         if (selectedNodes.Count == 0)
             return false;
 
-        var before = _commandService.Capture();
+        var before = selectedNodes.Select(n => (n, n.X, n.Y)).ToArray();
         foreach (var node in selectedNodes)
         {
-            node.X = SnapIfNeeded(node.X + dx);
-            node.Y = SnapIfNeeded(node.Y + dy);
+            node.X += dx;
+            node.Y += dy;
         }
 
-        _commandService.RecordApplied("Move nodes", before, _commandService.Capture());
-        _markDirty();
-        _setStatus($"Moved {selectedNodes.Count} node(s).");
+        if (_commandService.RecordMove("移动节点", before)) _markDirty();
+        _setStatus($"已移动 {selectedNodes.Count} 个节点。");
         e.Handled = true;
         return true;
     }
@@ -453,26 +591,48 @@ public sealed class NodeDragSelectionController
     private void ApplyPendingDragFrame()
     {
         _dragFrameQueued = false;
-        if (_dragNode is null)
-            return;
+        if (_dragNode is null || !_dragStarted) return;
 
-        foreach (var (item, offsetX, offsetY) in _dragGroup)
+        Vector delta = _pendingDragPoint - _pressGraphPoint;
+        // Snap one anchor, not each member: sub-grid relative spacing is intentional.
+        double dx = Math.Abs(delta.X) < 0.01 ? 0 : SnapIfNeeded(_dragOrigin.X + delta.X) - _dragOrigin.X;
+        double dy = Math.Abs(delta.Y) < 0.01 ? 0 : SnapIfNeeded(_dragOrigin.Y + delta.Y) - _dragOrigin.Y;
+        foreach (var (item, x, y) in _dragGroup)
         {
-            double nextX = SnapIfNeeded(_pendingDragPoint.X - offsetX);
-            double nextY = SnapIfNeeded(_pendingDragPoint.Y - offsetY);
-
-            if (Math.Abs(item.X - nextX) > 0.01)
-            {
-                item.X = nextX;
-                _dragChanged = true;
-            }
-
-            if (Math.Abs(item.Y - nextY) > 0.01)
-            {
-                item.Y = nextY;
-                _dragChanged = true;
-            }
+            item.X = x + dx;
+            item.Y = y + dy;
         }
+        SetDropTarget(FindDropTarget(_dragNode, _pendingDragPoint));
+    }
+
+    private ConnectionPathViewModel? FindDropTarget(NodeBaseViewModel node, Point p)
+    {
+        if (_dragGroup.Count != 1 || !node.CanDisable || Keyboard.Modifiers.HasFlag(ModifierKeys.Alt) ||
+            node.InputPins.Concat(node.OutputPins).Any(pin => pin.IsExecution && pin.HasConnection)) return null;
+        ConnectionPathViewModel? candidate = null;
+        foreach (var path in _editorService.ConnectionPaths)
+        {
+            if (!path.IsExecutionPath) continue;
+            var bounds = path.PathGeometry.Bounds;
+            bounds.Inflate(12, 12);
+            if (!bounds.Contains(p) || !path.PathGeometry.StrokeContains(WireHit, p)) continue;
+            if (candidate is not null) return null;
+            candidate = path;
+        }
+        return candidate;
+    }
+
+    private void SetDropTarget(ConnectionPathViewModel? path)
+    {
+        if (_dropTarget == path) return;
+        if (_dropTarget is not null) _dropTarget.IsDropTarget = false;
+        _dropTarget = path;
+        if (path is not null)
+        {
+            path.IsDropTarget = true;
+            _setStatus("松开插入执行线 · 按住 Alt 仅移动");
+        }
+        else _setStatus("移动节点");
     }
 
     private static bool IsPinInteractionSource(DependencyObject? source)

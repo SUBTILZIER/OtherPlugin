@@ -39,6 +39,8 @@ public enum NodeKind
     CustomEvent,
     CustomEventCall,
     MultiThread,
+    GetVariable,
+    SetVariable,
 }
 
 public enum GraphAssetKind
@@ -76,7 +78,17 @@ public enum PinKind
     Boolean,
     Vector2D,
     String,
+    Integer,
+    Float,
+    Color,
+    Rect,
+    Image,
+    Window,
+    Array,
+    DateTime,
 }
+
+public enum VariableScope { Local, Script }
 
 public enum ExecutionPinRole
 {
@@ -127,6 +139,8 @@ public enum WindowInputMode
     Auto,
     ExePath,
 }
+
+public enum ImageMatchAlgorithm { Auto, Structure, Color }
 
 public enum ImageSearchSourceMode
 {

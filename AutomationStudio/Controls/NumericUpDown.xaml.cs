@@ -25,13 +25,91 @@ public partial class NumericUpDown : WpfUserControl
     public string Unit { get=>(string)GetValue(UnitProperty); set=>SetValue(UnitProperty,value); }
     public bool IsValid { get=>(bool)GetValue(IsValidProperty); private set=>SetValue(IsValidProperty, value); }
     public string ErrorMessage { get=>(string)GetValue(ErrorMessageProperty); private set=>SetValue(ErrorMessageProperty, value); }
-    public NumericUpDown(){ InitializeComponent(); }
-    private static void OnValueChanged(DependencyObject d, DependencyPropertyChangedEventArgs e){ if(d is NumericUpDown n && n.Input is not null) n.Input.Text=((double)e.NewValue).ToString(n.Format,CultureInfo.CurrentCulture); }
-    internal static bool TryParseFinite(string text, out double value) => double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) && double.IsFinite(value);
-    private void Input_TextChanged(object s, TextChangedEventArgs e){ if(TryParseFinite(Input.Text, out var v)){ IsValid = v >= Minimum && v <= Maximum; ErrorMessage = IsValid ? string.Empty : $"范围 {Minimum:g}–{Maximum:g}"; if(IsValid) Value=v; } else { IsValid=false; ErrorMessage="请输入有效数字"; } }
-    private void Input_LostFocus(object s,RoutedEventArgs e)=>Commit();
-    private void Input_PreviewKeyDown(object s,WpfKeyEventArgs e){ if(e.Key==Key.Enter){Commit(); e.Handled=true;} else if(e.Key==Key.Escape){ Input.Text=Value.ToString(Format); e.Handled=true;} }
-    private void Commit(){ if(TryParseFinite(Input.Text, out var v)){ Value=Math.Clamp(v,Minimum,Maximum); Input.Text=Value.ToString(Format,CultureInfo.CurrentCulture); IsValid=true; ErrorMessage=string.Empty; } else { IsValid=false; ErrorMessage="请输入有效数字"; } }
-    private void Up_Click(object s,RoutedEventArgs e){ Value=Math.Clamp(Value+Step,Minimum,Maximum); }
-    private void Down_Click(object s,RoutedEventArgs e){ Value=Math.Clamp(Value-Step,Minimum,Maximum); }
+    public static readonly DependencyProperty IntegerOnlyProperty =
+        DependencyProperty.Register(nameof(IntegerOnly), typeof(bool), typeof(NumericUpDown), new PropertyMetadata(false));
+
+    public bool IntegerOnly
+    {
+        get => (bool)GetValue(IntegerOnlyProperty);
+        set => SetValue(IntegerOnlyProperty, value);
+    }
+
+    private bool _refreshing;
+    public NumericUpDown()
+    {
+        InitializeComponent();
+        RefreshText();
+    }
+
+    private static void OnValueChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is NumericUpDown { Input: not null } editor) editor.RefreshText();
+    }
+
+    private void RefreshText()
+    {
+        _refreshing = true;
+        try
+        {
+            Input.Text = Value.ToString(Format, CultureInfo.CurrentCulture);
+            IsValid = true;
+            ErrorMessage = "";
+        }
+        finally { _refreshing = false; }
+    }
+
+    internal static bool TryParseFinite(string text, out double value) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) && double.IsFinite(value);
+
+    private bool ValidateInput(out double number)
+    {
+        string error = !TryParseFinite(Input.Text, out number) ? "请输入有效数字" :
+            IntegerOnly && number != Math.Truncate(number) ? "请输入整数" :
+            number < Minimum || number > Maximum ? $"范围 {Minimum:g} – {Maximum:g}" : "";
+        ErrorMessage = error;
+        return IsValid = error.Length == 0;
+    }
+
+    private void Input_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_refreshing) ValidateInput(out _);
+    }
+
+    private void Input_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (!Commit()) RefreshText();
+    }
+
+    private void Input_PreviewKeyDown(object sender, WpfKeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Enter: Commit(); break;
+            case Key.Escape: RefreshText(); break;
+            case Key.Up: Nudge(1); break;
+            case Key.Down: Nudge(-1); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    // Do not format the model back into the field while the user types a decimal or minus sign.
+    internal bool Commit()
+    {
+        if (!ValidateInput(out double value)) return false;
+        SetCurrentValue(ValueProperty, value);
+        RefreshText();
+        return true;
+    }
+
+    private void Nudge(int direction)
+    {
+        double basis = ValidateInput(out var pending) ? pending : Value;
+        double step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 * Step : Step;
+        SetCurrentValue(ValueProperty, Math.Clamp(basis + direction * step, Minimum, Maximum));
+        RefreshText();
+    }
+
+    private void Up_Click(object sender, RoutedEventArgs e) => Nudge(1);
+    private void Down_Click(object sender, RoutedEventArgs e) => Nudge(-1);
 }

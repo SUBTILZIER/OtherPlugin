@@ -1,0 +1,124 @@
+using System.Drawing;
+using System.Globalization;
+using System.Text.Json;
+using AutomationStudioWpf.Graph;
+
+namespace AutomationStudioWpf.Runtime;
+
+/// <summary>Owned by one run. A function gets an empty local frame and shares
+/// its caller's script scope. A parallel branch receives a private snapshot of
+/// both frames: it never publishes partially ordered writes back to the parent.</summary>
+internal sealed class RuntimeVariables
+{
+    private sealed record Slot(PinKind Kind, object Value);
+    private readonly Dictionary<string, Slot> _local;
+    private readonly Dictionary<string, Slot> _script;
+
+    public RuntimeVariables() : this(new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase)) { }
+    private RuntimeVariables(Dictionary<string, Slot> local, Dictionary<string, Slot> script) =>
+        (_local, _script) = (local, script);
+    internal RuntimeVariables Child() => new(new(StringComparer.OrdinalIgnoreCase), _script);
+    internal RuntimeVariables Fork() => new(new(_local, _local.Comparer), new(_script, _script.Comparer));
+
+    private Dictionary<string, Slot> Frame(VariableBinding variable) =>
+        variable.Scope == VariableScope.Local ? _local : _script;
+
+    internal IReadOnlyList<string> Preview() =>
+        _local.Select(p => $"局部.{p.Key} = {DebugValues.Preview(p.Value.Value)}")
+            .Concat(_script.Select(p => $"脚本.{p.Key} = {DebugValues.Preview(p.Value.Value)}")).Take(12).ToArray();
+
+    internal object Read(VariableBinding variable)
+    {
+        ValidateName(variable);
+        if (!Frame(variable).TryGetValue(variable.Name, out var slot)) return Parse(variable);
+        CheckType(variable, slot);
+        return slot.Value;
+    }
+
+    internal object Write(VariableBinding variable, object? input)
+    {
+        ValidateName(variable);
+        var frame = Frame(variable);
+        if (frame.TryGetValue(variable.Name, out var slot)) CheckType(variable, slot);
+        object value = input is null ? Parse(variable) : Coerce(variable.Type, input);
+        frame[variable.Name] = new Slot(variable.Type, value);
+        return value;
+    }
+
+    internal static void ValidateName(VariableBinding v)
+    {
+        if (string.IsNullOrWhiteSpace(v.Name) || v.Name.Length > 64 || v.Name.Any(char.IsControl))
+            throw new FormatException("变量名须为 1 至 64 个可见字符。");
+        if (!Enum.IsDefined(v.Scope) || !Enum.IsDefined(v.Type) || v.Type == PinKind.Execution)
+            throw new FormatException("变量类型或作用域无效。");
+    }
+
+    private static void CheckType(VariableBinding variable, Slot slot)
+    {
+        if (slot.Kind != variable.Type)
+            throw new FormatException($"变量「{variable.Name}」已声明为{VariableBinding.TypeLabel(slot.Kind)}。");
+    }
+
+    private static object Coerce(PinKind type, object input) => (type, input) switch
+    {
+        (PinKind.String, _) => RuntimeContext.FormatValue(input),
+        (PinKind.Integer, long or int) => Convert.ToInt64(input, CultureInfo.InvariantCulture),
+        (PinKind.Float, double value) when double.IsFinite(value) => value,
+        (PinKind.Boolean, bool) or (PinKind.Vector2D, Point) or (PinKind.Rect, Rectangle)
+            or (PinKind.Color, Color) or (PinKind.DateTime, DateTimeOffset)
+            or (PinKind.Image or PinKind.Window, string) or (PinKind.Array, JsonElement) => input,
+        (PinKind.Array, Point[] points) => points.ToArray(),
+        _ => throw new FormatException($"输入不是有效的{VariableBinding.TypeLabel(type)}。"),
+    };
+
+    internal static object Parse(VariableBinding variable)
+    {
+        var culture = CultureInfo.InvariantCulture;
+        string s = variable.Literal.Trim();
+        switch (variable.Type)
+        {
+            case PinKind.Boolean:
+                if (bool.TryParse(s, out bool flag)) return flag;
+                if (s is "0" or "1") return s == "1";
+                break;
+            case PinKind.Integer:
+                if (long.TryParse(s, NumberStyles.Integer, culture, out long number)) return number;
+                break;
+            case PinKind.Float:
+                if (double.TryParse(s, NumberStyles.Float, culture, out double d) && double.IsFinite(d)) return d;
+                break;
+            case PinKind.Vector2D:
+            case PinKind.Rect:
+                string[] items = s.Trim('(', ')').Split(',', StringSplitOptions.TrimEntries);
+                if (items.Length != (variable.Type == PinKind.Rect ? 4 : 2)) break;
+                int[] fields = new int[items.Length];
+                for (int i = 0; i < fields.Length; i++)
+                    if (!int.TryParse(items[i], NumberStyles.Integer, culture, out fields[i])) throw Invalid();
+                if (items.Length == 2) return new Point(fields[0], fields[1]);
+                if (fields[2] > 0 && fields[3] > 0) return new Rectangle(fields[0], fields[1], fields[2], fields[3]);
+                break;
+            case PinKind.Color:
+                if (s.Length == 7 && s[0] == '#' && int.TryParse(s[1..], NumberStyles.HexNumber, culture, out int rgb))
+                    return Color.FromArgb(255, rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+                break;
+            case PinKind.DateTime:
+                if (DateTimeOffset.TryParse(s, culture, DateTimeStyles.AssumeUniversal, out var date)) return date;
+                break;
+            case PinKind.Array:
+                if (s.Length > 65536) break;
+                try
+                {
+                    using var doc = JsonDocument.Parse(s, new JsonDocumentOptions { MaxDepth = 16 });
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array) return doc.RootElement.Clone();
+                }
+                catch (JsonException) { }
+                break;
+            case PinKind.Image:
+            case PinKind.Window: return s;
+            case PinKind.String: return variable.Literal;
+        }
+        throw Invalid();
+
+        FormatException Invalid() => new($"「{variable.Name}」应为{VariableBinding.TypeLabel(variable.Type)}，例如 {VariableBinding.Default(variable.Type)}。");
+    }
+}

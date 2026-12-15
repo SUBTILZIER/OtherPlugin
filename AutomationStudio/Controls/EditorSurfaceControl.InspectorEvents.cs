@@ -28,6 +28,5 @@ public partial class EditorSurfaceControl
     private void SelectWindowAutoComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => Forward(EditorSurfaceEvent.SelectWindowAutoComboBoxSelectionChanged, sender, e);
     private void FindImageSourceModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => Forward(EditorSurfaceEvent.FindImageSourceModeComboBoxSelectionChanged, sender, e);
     private void PinAnchor_Loaded(object sender, RoutedEventArgs e) => Forward(EditorSurfaceEvent.PinAnchorLoaded, sender, e);
-    private void PinAnchor_LayoutUpdated(object sender, EventArgs e) => Forward(EditorSurfaceEvent.PinAnchorLayoutUpdated, sender, e);
     private void NodePaletteSearchBox_TextChanged(object sender, TextChangedEventArgs e) => Forward(EditorSurfaceEvent.NodePaletteSearchBoxTextChanged, sender, e);
 }

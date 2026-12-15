@@ -1,0 +1,3 @@
+# These bytes are pinned in vendor-manifest.json. Do not expand LF on Windows checkout.
+/Packaging/InnoLanguages/ChineseSimplified.isl text eol=lf
+/Packaging/InnoLanguages/LICENSE text eol=lf

@@ -9,12 +9,12 @@ namespace AutomationStudioWpf.Interaction;
 public sealed class GraphImportDropController
 {
     private readonly Window _owner;
-    private readonly GraphListController _graphListController;
+    private readonly Action<string> _import;
 
-    public GraphImportDropController(Window owner, GraphListController graphListController)
+    public GraphImportDropController(Window owner, Action<string> import)
     {
         _owner = owner;
-        _graphListController = graphListController;
+        _import = import;
     }
 
     public void HandleDragEnter(WpfDragEventArgs e)
@@ -32,6 +32,7 @@ public sealed class GraphImportDropController
     {
         if (!TryGetSingleJsonPath(e, out var filePath)) return;
 
+        e.Handled = true;
         var result = ThemedDialog.Show(
             _owner,
             $"是否导入图谱？\n\n{Path.GetFileName(filePath)}",
@@ -41,14 +42,7 @@ public sealed class GraphImportDropController
 
         if (result != MessageBoxResult.Yes) return;
 
-        try
-        {
-            _graphListController.ImportFile(filePath);
-        }
-        catch (Exception ex)
-        {
-            ThemedDialog.Show(_owner, ex.Message, "导入失败", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        _import(filePath);
     }
 
     private static bool TryGetSingleJsonPath(WpfDragEventArgs e, out string filePath)

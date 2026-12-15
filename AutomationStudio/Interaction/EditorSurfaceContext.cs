@@ -53,7 +53,6 @@ public sealed class EditorSurfaceContext : IDisposable
 
     internal NodePaletteController NodePaletteController { get; private set; } = null!;
 
-    public GraphImportDropController GraphImportDropController { get; private set; } = null!;
 
     public GraphListController? ActiveAssetController
     {
@@ -89,6 +88,8 @@ public sealed class EditorSurfaceContext : IDisposable
             SyncNodeFactorySequence,
             services.SetStatus);
 
+        CommandService.LayoutRestored -= services.MarkLayoutDirty;
+        CommandService.LayoutRestored += services.MarkLayoutDirty;
         GraphListController = new GraphListController(
             services.Owner,
             Session.EditorService,
@@ -117,6 +118,8 @@ public sealed class EditorSurfaceContext : IDisposable
             "新函数_",
             services.SetStatus);
 
+        GraphListController.GraphSwitched += () => CommandService.SwitchGraph(GraphListController.ActiveItem);
+        FunctionListController.GraphSwitched += () => CommandService.SwitchGraph(FunctionListController.ActiveItem);
         CanvasPanZoomController = new CanvasPanZoomController(
             Surface.GraphViewport,
             Surface.GraphZoomTransform,
@@ -249,6 +252,8 @@ public sealed class EditorSurfaceContext : IDisposable
             Surface.CommonNumber4Box,
             Surface.CommonFlagCheckBox,
             Surface.CommonHelpTextBlock);
+        InspectorController.Commands = CommandService;
+        InspectorController.DisplayChanged += Surface.DisplayNode;
         InspectorController.StructuredInspector.ConfigureSectionStateStore(
             services.GetInspectorSectionState,
             services.SetInspectorSectionState);
@@ -286,7 +291,7 @@ public sealed class EditorSurfaceContext : IDisposable
             node => PinConnectionController.TryAutoConnectNewNode(node),
             () => Surface.GraphViewport.Focus());
 
-        GraphImportDropController = new GraphImportDropController(services.Owner, GraphListController);
+        NodePaletteController.OnClosed = PinConnectionController.CancelPendingPaletteConnection;
     }
 
     internal void HandleEvent(EditorSurfaceEvent surfaceEvent, object sender, EventArgs e)
@@ -305,8 +310,10 @@ public sealed class EditorSurfaceContext : IDisposable
     {
         return surfaceEvent switch
         {
-            EditorSurfaceEvent.PinAnchorLoaded or
-            EditorSurfaceEvent.PinAnchorLayoutUpdated => SurfaceEventActivation.Passive,
+            // Losing focus may be a consequence of switching tabs. Commit to the old
+            // session without bringing it back over the newly attached editor.
+            EditorSurfaceEvent.GraphNameTextBoxLostFocus or
+            EditorSurfaceEvent.PinAnchorLoaded => SurfaceEventActivation.Passive,
 
             EditorSurfaceEvent.GraphViewportPreviewMouseMove or
             EditorSurfaceEvent.NodeHeaderPreviewMouseMove => e is System.Windows.Input.MouseEventArgs mouseEvent && HasPressedMouseButton(mouseEvent)
@@ -355,6 +362,46 @@ public sealed class EditorSurfaceContext : IDisposable
 
     public void ApplyInspectorChanges() => InspectorController.ApplyChanges();
 
+    internal void Pick(NodeBaseViewModel node, PickPurpose purpose) => _host?.PickParameter(this, node, purpose);
+
+    internal void AttachImageAction(FindImageNodeViewModel find)
+    {
+        if (_disposed || _host is null || _host.IsExecuting || !Session.Nodes.Contains(find) ||
+            !find.IsSelected || !ImageActionBuilder.CanAttach(find, Session.EditorService)) return;
+        CommandService.Execute("添加命中后点击", () =>
+            ImageActionBuilder.Attach(Session.EditorService, Session.NodeFactory, find));
+        _services?.MarkDirty();
+        LoadInspector(find);
+        CanvasPanZoomController.FitGraphToView();
+        _services?.SetStatus("已添加分支与单次点击。仅当找图命中时执行，未运行脚本。");
+    }
+
+    internal Task<string> TestImageAsync(FindImageNodeViewModel node, CancellationToken cancellationToken,
+        Action<Runtime.ImageRecognitionReport>? report = null) =>
+        _host?.TestImageAsync(Session, node, cancellationToken, report) ?? Task.FromResult("编辑会话已关闭。");
+
+    internal void ExtractFunction()
+    {
+        if (_disposed || _host is null || _host.IsExecuting || ActiveAssetController?.ActiveItem is not { } caller) return;
+        try
+        {
+            ApplyInspectorChanges();
+            string name;
+            int index = 1;
+            do { name = $"提取函数_{index++}"; } while (Session.FunctionListItems.Any(f => f.Name == name));
+            var plan = FunctionExtraction.Plan(Session.EditorService, Session.NodeFactory, name);
+            var history = new FunctionHistoryChange(Session.FunctionListItems, Session.GraphListItems, plan.Function, caller.Id);
+            CommandService.Extract(plan, history);
+            SelectNode(plan.Call);
+            FunctionListController.SetSectionExpanded(true);
+            _services?.MarkDirty();
+            _services?.SetStatus($"已创建「{name}」并替换为调用 · 双击调用节点可打开函数。");
+        }
+        catch (InvalidOperationException ex) { _services?.SetStatus($"未折叠：{ex.Message}"); }
+    }
+
+    internal void MarkLayoutDirty() => _services?.MarkLayoutDirty();
+
     internal void NotifyLayoutChanged() => _host?.NotifyLayoutChanged(Surface);
     internal void HandleNodePaletteKeyDown(System.Windows.Input.KeyEventArgs e) => NodePaletteController.HandleKeyDown(e);
 
@@ -371,7 +418,7 @@ public sealed class EditorSurfaceContext : IDisposable
         NodePaletteController.Open(viewportPos);
     }
 
-    public void OpenNodePaletteForConnection(Point viewportPos) => NodePaletteController.Open(viewportPos);
+    public void OpenNodePaletteForConnection(Point viewportPos) => NodePaletteController.Open(viewportPos, PinConnectionController.PendingPalettePin);
 
     public void CloseNodePalette()
     {
@@ -464,8 +511,11 @@ public sealed class EditorSurfaceContext : IDisposable
             return;
 
         _disposed = true;
+        try { NodeDragSelectionController?.CancelDrag(); } catch { }
+        try { NodeDragSelectionController?.CancelSelection(); } catch { }
         try { NodePaletteController?.Close(); } catch { }
         try { PinConnectionController?.CancelPendingPaletteConnection(); } catch { }
+        if (InspectorController is not null) InspectorController.DisplayChanged -= Surface.DisplayNode;
         try { InspectorController?.Dispose(); } catch { }
         try { CommandService?.Clear(); } catch { }
         try { Session.EditorService.ClearGraph(); } catch { }

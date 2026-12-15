@@ -12,6 +12,12 @@ public static class AppThemeService
 
     private static readonly Dictionary<string, string> DarkPalette = new()
     {
+        ["NodeEntryBrush"] = "#68DDC4",
+        ["NodeImageBrush"] = "#85B9FF",
+        ["NodeLogicBrush"] = "#C19AF9",
+        ["NodeLogBrush"] = "#F5BF74",
+        ["NodeActionBrush"] = "#83C7DC",
+        ["NodeNoticeBrush"] = "#FF858B",
         ["AppBackgroundBrush"] = "#1B1D1F",
         ["PanelBackgroundBrush"] = "#222426",
         ["PanelAltBackgroundBrush"] = "#292C30",
@@ -34,26 +40,26 @@ public static class AppThemeService
         ["ToolbarButtonBackgroundBrush"] = "#222426",
         ["ToolbarButtonBorderBrush"] = "#3A4048",
         ["CompileDirtyBackgroundBrush"] = "#4A3216",
-        ["CompileDirtyBorderBrush"] = "#D88A3D",
-        ["StatusMutedBrush"] = "#858C95",
+        ["CompileDirtyBorderBrush"] = "#F1B564",
+        ["StatusMutedBrush"] = "#ACB8C8",
         ["LogErrorBrush"] = "#E06C75",
         ["ValidationErrorBrush"] = "#E06C75",
         ["EditorRootBackgroundBrush"] = "#1B1D1F",
         ["EditorWindowBorderBrush"] = "#3A4048",
-        ["EditorPanelBackgroundBrush"] = "#222426",
-        ["EditorPanelBorderBrush"] = "#3A4048",
-        ["EditorPanelStrongBorderBrush"] = "#4A525C",
-        ["EditorCanvasBackgroundBrush"] = "#17191C",
-        ["EditorCanvasGridBackgroundBrush"] = "#1B1E22",
-        ["EditorCanvasGridLineBrush"] = "#292E34",
+        ["EditorPanelBackgroundBrush"] = "#20252D",
+        ["EditorPanelBorderBrush"] = "#373F4C",
+        ["EditorPanelStrongBorderBrush"] = "#465363",
+        ["EditorCanvasBackgroundBrush"] = "#151920",
+        ["EditorCanvasGridBackgroundBrush"] = "#151920",
+        ["EditorCanvasGridLineBrush"] = "#354150",
         ["EditorNodeBackgroundBrush"] = "#E624272B",
         ["EditorExecutionOverlayBrush"] = "#B0181D2A",
-        ["EditorExecutionPinBrush"] = "#F4F4F4",
+        ["EditorExecutionPinBrush"] = "#CFD9E6",
         ["EditorCompletionPinBrush"] = "#FFB848",
         ["EditorFailurePinBrush"] = "#FF5A64",
-        ["EditorBooleanPinBrush"] = "#B82D30",
-        ["EditorVectorPinBrush"] = "#50C472",
-        ["EditorStringPinBrush"] = "#CA2EA5",
+        ["EditorBooleanPinBrush"] = "#ED737E",
+        ["EditorVectorPinBrush"] = "#77D69D",
+        ["EditorStringPinBrush"] = "#E484D5",
         ["EditorDefaultPinBrush"] = "#B8BEC7",
         ["EditorConnectionOutlineBrush"] = "#CC101214",
         ["EditorConnectionHitBrush"] = "#2F9FD0",
@@ -62,32 +68,38 @@ public static class AppThemeService
         ["EditorListSelectedBrush"] = "#294A5B",
         ["EditorListHoverBrush"] = "#32383F",
         ["EditorDirtyBackgroundBrush"] = "#3F2A13",
-        ["EditorTextBrush"] = "#D8DCE3",
-        ["EditorTextBrightBrush"] = "#E7EAEE",
-        ["EditorMutedTextBrush"] = "#9CA3AD",
-        ["EditorPanelCardBrush"] = "#292C30",
+        ["EditorTextBrush"] = "#DBE2EC",
+        ["EditorTextBrightBrush"] = "#EAF0F7",
+        ["EditorMutedTextBrush"] = "#ABB6C7",
+        ["EditorPanelCardBrush"] = "#292F39",
         ["EditorPanelCardHoverBrush"] = "#32383F",
-        ["EditorPanelElevatedBrush"] = "#25282C",
-        ["EditorChromeBrush"] = "#1B1E22",
+        ["EditorPanelElevatedBrush"] = "#222831",
+        ["EditorChromeBrush"] = "#191F27",
         ["EditorChromeHighlightBrush"] = "#32383F",
         ["EditorToolbarGroupBrush"] = "#222426",
-        ["EditorToolbarSeparatorBrush"] = "#3A4048",
+        ["EditorToolbarSeparatorBrush"] = "#3B4550",
         ["EditorSectionHeaderAccentBrush"] = "#263C45",
-        ["EditorSelectedBorderBrush"] = "#3E9BB5",
-        ["EditorFieldCardBrush"] = "#272B30",
+        ["EditorSelectedBorderBrush"] = "#54C9B8",
+        ["EditorFieldCardBrush"] = "#1A2028",
         ["EditorDisabledChipBrush"] = "#202328",
         ["EditorDisabledChipBorderBrush"] = "#353A41",
         ["EditorToolTipBackgroundBrush"] = "#14171A",
         ["EditorToolTipTextBrush"] = "#F2F4F7",
-        ["EditorSelectionGlowBrush"] = "#3E9BB5",
+        ["EditorSelectionGlowBrush"] = "#54C9B8",
         ["EditorSelectionRingBrush"] = "#101214",
-        ["EditorSelectionBorderBrush"] = "#3E9BB5",
+        ["EditorSelectionBorderBrush"] = "#54C9B8",
         ["EditorSelectionFillBrush"] = "#335C97A8",
         ["EditorNodeNumberBackgroundBrush"] = "#66000000",
     };
 
     private static readonly Dictionary<string, string> LightPalette = new()
     {
+        ["NodeEntryBrush"] = "#007A67",
+        ["NodeImageBrush"] = "#275DA6",
+        ["NodeLogicBrush"] = "#7435AE",
+        ["NodeLogBrush"] = "#A05408",
+        ["NodeActionBrush"] = "#0D6579",
+        ["NodeNoticeBrush"] = "#AF2636",
         ["AppBackgroundBrush"] = "#F2F3F1",
         ["PanelBackgroundBrush"] = "#F7F8F6",
         ["PanelAltBackgroundBrush"] = "#E9ECEA",
@@ -111,17 +123,17 @@ public static class AppThemeService
         ["ToolbarButtonBorderBrush"] = "#C7CDCA",
         ["CompileDirtyBackgroundBrush"] = "#FFF4DC",
         ["CompileDirtyBorderBrush"] = "#B66A00",
-        ["StatusMutedBrush"] = "#727672",
+        ["StatusMutedBrush"] = "#536176",
         ["LogErrorBrush"] = "#B4232C",
         ["ValidationErrorBrush"] = "#B4232C",
         ["EditorRootBackgroundBrush"] = "#EBEEEC",
         ["EditorWindowBorderBrush"] = "#8B9590",
-        ["EditorPanelBackgroundBrush"] = "#F4F6F4",
-        ["EditorPanelBorderBrush"] = "#C7CDCA",
-        ["EditorPanelStrongBorderBrush"] = "#AEB8B3",
-        ["EditorCanvasBackgroundBrush"] = "#D6DEDA",
-        ["EditorCanvasGridBackgroundBrush"] = "#D6DEDA",
-        ["EditorCanvasGridLineBrush"] = "#B5C1BC",
+        ["EditorPanelBackgroundBrush"] = "#F5F7FA",
+        ["EditorPanelBorderBrush"] = "#CBD3DF",
+        ["EditorPanelStrongBorderBrush"] = "#B1BDCB",
+        ["EditorCanvasBackgroundBrush"] = "#EBEFF4",
+        ["EditorCanvasGridBackgroundBrush"] = "#EBEFF4",
+        ["EditorCanvasGridLineBrush"] = "#C8D3DE",
         ["EditorNodeBackgroundBrush"] = "#E6F1F3F1",
         ["EditorExecutionOverlayBrush"] = "#A8DDE2E1",
         ["EditorExecutionPinBrush"] = "#34465A",
@@ -139,12 +151,12 @@ public static class AppThemeService
         ["EditorListHoverBrush"] = "#EEF1EF",
         ["EditorDirtyBackgroundBrush"] = "#FFF4DC",
         ["EditorTextBrush"] = "#3A3D3A",
-        ["EditorTextBrightBrush"] = "#303330",
-        ["EditorMutedTextBrush"] = "#747A75",
+        ["EditorTextBrightBrush"] = "#19283C",
+        ["EditorMutedTextBrush"] = "#586779",
         ["EditorPanelCardBrush"] = "#F7F8F6",
         ["EditorPanelCardHoverBrush"] = "#EEF1EF",
-        ["EditorPanelElevatedBrush"] = "#F5F7F5",
-        ["EditorChromeBrush"] = "#EBEEEC",
+        ["EditorPanelElevatedBrush"] = "#F7F9FC",
+        ["EditorChromeBrush"] = "#E6EBF0",
         ["EditorChromeHighlightBrush"] = "#F1F3F1",
         ["EditorToolbarGroupBrush"] = "#E6EAE8",
         ["EditorToolbarSeparatorBrush"] = "#C7CDCA",
@@ -172,7 +184,7 @@ public static class AppThemeService
                 SetBrushColor(key, color);
         }
 
-        var defaultAccent = settings.ThemeMode == AppThemeMode.Light ? "#2F6FEB" : "#3E9BB5";
+        var defaultAccent = settings.ThemeMode == AppThemeMode.Light ? "#2F6FEB" : "#54C9B8";
         if (!TryParseColor(settings.AccentColor, out var accent))
             TryParseColor(defaultAccent, out accent);
 
@@ -198,7 +210,7 @@ public static class AppThemeService
         SetBrushColor("AccentBrush", accent);
         SetBrushColor("AccentHoverBrush", Lighten(accent, 18));
         SetBrushColor("AccentPressedBrush", Darken(accent, 22));
-        SetBrushColor("AccentForegroundBrush", Luminance(accent) > 155
+        SetBrushColor("AccentForegroundBrush", Luminance(accent) > 135
             ? WpfColor.FromRgb(0x1F, 0x29, 0x37)
             : WpfColor.FromRgb(0xFF, 0xFF, 0xFF));
         SetBrushColor("EditorSelectionTextBrush", settings.ThemeMode == AppThemeMode.Light
@@ -349,7 +361,7 @@ public static class AppThemeService
     {
         if (themeMode == AppThemeMode.Dark)
         {
-            var darkSelection = Blend(baseColor, accent, 0.34 + (0.28 * opacity));
+            var darkSelection = Blend(baseColor, accent, 0.13 + (0.24 * opacity));
             while (Luminance(darkSelection) > 170)
                 darkSelection = Darken(darkSelection, 14);
             return darkSelection;

@@ -16,17 +16,21 @@ internal sealed class OwnedProcessHandle : IDisposable
 
     internal OwnedProcessHandle(
         Process process,
+        FileStream? standardInput,
         StreamReader? standardOutput,
         StreamReader? standardError,
         IntPtr primaryThreadHandle)
     {
         Process = process;
+        StandardInput = standardInput;
         _standardOutput = standardOutput;
         _standardError = standardError;
         PrimaryThreadHandle = primaryThreadHandle;
     }
 
     public Process Process { get; }
+
+    public FileStream? StandardInput { get; }
 
     public StreamReader? StandardOutput => _standardOutput;
 
@@ -56,6 +60,7 @@ internal sealed class OwnedProcessHandle : IDisposable
         _disposed = true;
         _registration?.Dispose();
         _registration = null;
+        StandardInput?.Dispose();
         _standardOutput?.Dispose();
         _standardError?.Dispose();
         Process.Dispose();
@@ -70,7 +75,8 @@ internal sealed class OwnedProcessHandle : IDisposable
         if (string.IsNullOrWhiteSpace(startInfo.FileName))
             throw new ArgumentException("子进程文件名为空。", nameof(startInfo));
 
-        using var stdin = CreateNullHandle();
+        SafeFileHandle? stdinRead = null;
+        SafeFileHandle? stdinWrite = null;
         SafeFileHandle? stdoutRead = null;
         SafeFileHandle? stdoutWrite = null;
         SafeFileHandle? stderrRead = null;
@@ -82,6 +88,11 @@ internal sealed class OwnedProcessHandle : IDisposable
 
         try
         {
+            if (startInfo.RedirectStandardInput)
+            {
+                CreatePipePair(out stdinRead, out stdinWrite);
+                SetNonInheritable(stdinWrite);
+            }
             if (startInfo.RedirectStandardOutput)
                 CreatePipePair(out stdoutRead, out stdoutWrite);
             if (startInfo.RedirectStandardError)
@@ -96,7 +107,7 @@ internal sealed class OwnedProcessHandle : IDisposable
             {
                 cb = Marshal.SizeOf<STARTUPINFO>(),
                 dwFlags = STARTF_USESTDHANDLES,
-                hStdInput = stdin.DangerousGetHandle(),
+                hStdInput = (stdinRead ??= CreateNullHandle()).DangerousGetHandle(),
                 hStdOutput = (stdoutWrite ??= CreateNullHandle()).DangerousGetHandle(),
                 hStdError = (stderrWrite ??= CreateNullHandle()).DangerousGetHandle(),
             };
@@ -130,6 +141,8 @@ internal sealed class OwnedProcessHandle : IDisposable
             CloseHandle(processInfo.hProcess);
             processInfo.hProcess = IntPtr.Zero;
 
+            stdinRead.Dispose();
+            stdinRead = null;
             stdoutWrite?.Dispose();
             stdoutWrite = null;
             stderrWrite?.Dispose();
@@ -140,7 +153,9 @@ internal sealed class OwnedProcessHandle : IDisposable
             stdoutRead = null;
             var error = stderrRead is null ? null : CreateReader(stderrRead);
             stderrRead = null;
-            var owned = new OwnedProcessHandle(process, output, error, primaryThread);
+            var input = stdinWrite is null ? null : new FileStream(stdinWrite, FileAccess.Write, 1, isAsync: false);
+            stdinWrite = null;
+            var owned = new OwnedProcessHandle(process, input, output, error, primaryThread);
             primaryThreadTransferred = true;
             return owned;
         }
@@ -170,6 +185,8 @@ internal sealed class OwnedProcessHandle : IDisposable
                 CloseHandle(processInfo.hProcess);
             if (primaryThread != IntPtr.Zero && !primaryThreadTransferred)
                 CloseHandle(primaryThread);
+            stdinRead?.Dispose();
+            stdinWrite?.Dispose();
             stdoutRead?.Dispose();
             stdoutWrite?.Dispose();
             stderrRead?.Dispose();

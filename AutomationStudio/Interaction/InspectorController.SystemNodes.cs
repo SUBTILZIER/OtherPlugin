@@ -45,15 +45,18 @@ public sealed partial class InspectorController
         if (_isLoading)
             return;
 
-        var mode = GetFindImageSourceMode();
-        if (mode == ImageSearchSourceMode.RealtimeScreenshot &&
-            _editorService.Nodes.FirstOrDefault(node => node.IsSelected) is FindImageNodeViewModel findImageNode)
+        EditStructure("切换找图源", () =>
         {
-            ClearInputConnections(findImageNode, "source_image_path");
-        }
+            var mode = GetFindImageSourceMode();
+            if (mode == ImageSearchSourceMode.RealtimeScreenshot &&
+                _editorService.Nodes.FirstOrDefault(node => node.IsSelected) is FindImageNodeViewModel findImageNode)
+            {
+                ClearInputConnections(findImageNode, "source_image_path");
+            }
 
-        UpdateFindImageSourcePathVisibility(mode);
-        ApplyChanges();
+            UpdateFindImageSourcePathVisibility(mode);
+            ApplyChanges();
+        });
     }
 
     public void BrowseStartProgramPath()
@@ -82,13 +85,14 @@ public sealed partial class InspectorController
             return;
 
         bool locked = IsInputPinConnected(node, "process_name");
+        var before = Services.NodeSerializer.ToFileModel(node);
         node.InputMode = mode;
         UpdateSelectWindowModeVisibility(mode, locked);
 
         if (mode == WindowInputMode.Auto && !locked)
             SetComboSingleValue(_selectWindowAutoComboBox, node.ProcessName);
 
-        _markDirty();
+        CompleteApply(node, before);
     }
 
     public void SelectWindowAutoChanged()

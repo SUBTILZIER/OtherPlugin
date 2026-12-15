@@ -61,6 +61,5 @@ internal enum EditorSurfaceEvent
     SelectWindowAutoComboBoxSelectionChanged,
     FindImageSourceModeComboBoxSelectionChanged,
     PinAnchorLoaded,
-    PinAnchorLayoutUpdated,
     NodePaletteSearchBoxTextChanged,
 }

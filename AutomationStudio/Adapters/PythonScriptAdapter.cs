@@ -30,6 +30,13 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
         if (!File.Exists(scriptPath))
             return new PythonScriptResult(false, -1, string.Empty, string.Empty, $"Python 脚本不存在：{scriptPath}");
 
+        // Only the bundled, known JSON-lines protocol is reusable. Other scripts
+        // (including release probes) retain their independent one-shot lifetime.
+        if (string.Equals(Path.GetFullPath(scriptPath),
+                Path.Combine(ApplicationPaths.InstallRoot, "Python", "find_image.py"),
+                StringComparison.OrdinalIgnoreCase))
+            return _environment.Vision.Execute(scriptPath, payload, timeout, ct);
+
         string requestPath = Path.Combine(
             ApplicationPaths.PythonRequestDirectory,
             $"automation_studio_{Guid.NewGuid():N}.json");

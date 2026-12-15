@@ -19,7 +19,7 @@ public sealed class LayoutStateService
     }
 
     public LayoutSnapshot ReadSnapshot(double sidebar, double inspector, double logHeight, double contentTree) =>
-        new(ClampSize(sidebar, 180, 420, 224), ClampSize(inspector, 420, 720, 420), ClampSize(logHeight, 180, 2000, 280), ClampSize(contentTree, 120, 420, 180));
+        new(ClampSize(sidebar, 168, 420, 192), ClampSize(inspector, 300, 720, 336), ClampSize(logHeight, 150, 2000, 220), ClampSize(contentTree, 120, 420, 180));
 
     public void ApplySnapshot(AppSettings settings, Action<double, double, double, double> apply)
     {

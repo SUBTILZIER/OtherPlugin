@@ -17,6 +17,8 @@ public sealed class GraphFileModel
     public List<ConnectionFileModel> Connections { get; set; } = [];
 }
 
+public sealed record GraphAnnotation(string Id, string Text);
+
 public sealed class NodeFileModel
 {
     public string Id { get; set; } = string.Empty;
@@ -26,6 +28,11 @@ public sealed class NodeFileModel
     public string Title { get; set; } = string.Empty;
 
     public string NodeNumber { get; set; } = string.Empty;
+
+    public VariableBinding? Variable { get; set; }
+    public GraphAnnotation? Annotation { get; set; }
+    public bool Disabled { get; set; }
+    public bool Breakpoint { get; set; }
 
     public double X { get; set; }
 
@@ -49,6 +56,9 @@ public sealed class NodeFileModel
     public double FindImageRegionWidth { get; set; }
 
     public double FindImageRegionHeight { get; set; }
+    public ImageMatchAlgorithm FindImageAlgorithm { get; set; }
+    public bool FindImageMultiScale { get; set; }
+    public int FindImageMaxMatches { get; set; } = 1;
 
     // StartProgram 节点属性。新保存使用明确字段，旧图兼容读取 ImagePath/DelayMs/ScrollAction/ScrollSpeed。
     public string? ProgramPath { get; set; }

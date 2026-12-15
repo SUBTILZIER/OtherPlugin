@@ -39,6 +39,8 @@ public sealed class SettingsWindow : Window
     private readonly Dictionary<string, WpfTextBox> _shortcutInputs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TextBlock> _shortcutErrors = new(StringComparer.OrdinalIgnoreCase);
     private string? _capturingShortcut;
+    private bool _applied;
+    private bool _previewed;
 
     public SettingsWindow(Window owner, AppSettings currentSettings, Func<AppSettings, bool> apply)
     {
@@ -46,6 +48,10 @@ public sealed class SettingsWindow : Window
         _draft = currentSettings.Clone();
         _draft.Normalize();
         _baselineSettings = _draft.Clone();
+        Closed += (_, _) =>
+        {
+            if (_previewed && !_applied) AppThemeService.Apply(_baselineSettings);
+        };
 
         Owner = owner;
         Title = "设置";
@@ -133,17 +139,17 @@ public sealed class SettingsWindow : Window
         AutomationProperties.SetName(_darkThemeRadio, "暗色主题");
         _lightThemeRadio = new WpfRadioButton
         {
-            Content = "亮色主题（Codex 风格）",
+            Content = "亮色主题",
             IsChecked = _draft.ThemeMode == AppThemeMode.Light,
             Visibility = Visibility.Collapsed,
         };
         AutomationProperties.SetName(_lightThemeRadio, "亮色主题");
         themeRows.Children.Add(_darkThemeRadio);
         themeRows.Children.Add(_lightThemeRadio);
-        _darkThemeCard = BuildThemeChoiceCard("暗色", "UE 风格石墨灰", "#17191C", "#292C30", "#3E9BB5", _darkThemeRadio);
+        _darkThemeCard = BuildThemeChoiceCard("暗色", "石墨灰", "#17191C", "#292C30", "#54C9B8", _darkThemeRadio);
         Grid.SetColumn(_darkThemeCard, 0);
         themeRows.Children.Add(_darkThemeCard);
-        _lightThemeCard = BuildThemeChoiceCard("亮色", "Codex 中性灰白", "#F2F3F1", "#F7F8F6", "#2F6FEB", _lightThemeRadio);
+        _lightThemeCard = BuildThemeChoiceCard("亮色", "雾灰白", "#F2F3F1", "#F7F8F6", "#2F6FEB", _lightThemeRadio);
         Grid.SetColumn(_lightThemeCard, 2);
         themeRows.Children.Add(_lightThemeCard);
         themeCardBody.Children.Add(themeRows);
@@ -211,7 +217,7 @@ public sealed class SettingsWindow : Window
         AutomationProperties.SetHelpText(resetButton, "恢复默认颜色和透明度");
         resetButton.Click += (_, _) =>
         {
-            _accentTextBox.Text = "#3E9BB5";
+            _accentTextBox.Text = "#54C9B8";
             SetOpacityPercent(62);
             ApplyLivePreviewIfValid();
         };
@@ -340,9 +346,23 @@ public sealed class SettingsWindow : Window
     {
         var page = new StackPanel();
         page.Children.Add(BuildPageHeader("快捷键", "配置编辑器全局快捷键；脚本启动和停止热键仍在脚本设置中管理。"));
-        var card = BuildCard("编辑器快捷键", "点击设置后按下组合键。重复快捷键会立即标红并禁止应用。", out var body);
+        var card = BuildCard("编辑器快捷键", "点击修改后按下组合键。Backspace 清空，Esc 取消。", out var body);
+        var restore = new WpfButton
+        {
+            Content = "恢复默认快捷键",
+            HorizontalAlignment = WpfHorizontalAlignment.Left,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        restore.Click += (_, _) =>
+        {
+            _capturingShortcut = null;
+            _draft.EditorShortcuts = ShortcutBindingService.CreateDefaults();
+            foreach (var pair in _shortcutInputs) pair.Value.Text = _draft.EditorShortcuts[pair.Key];
+            ValidateShortcutDraft();
+        };
+        body.Children.Add(restore);
         var grid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(134) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -362,12 +382,18 @@ public sealed class SettingsWindow : Window
                 Margin = new Thickness(0, 5, 8, 5),
             };
             SetResource(name, TextBlock.ForegroundProperty, "EditorTextBrush"); Grid.SetRow(name, row); grid.Children.Add(name);
-            var input = new WpfTextBox { Text = _draft.EditorShortcuts.TryGetValue(key, out var value) ? value : definition.DefaultGesture, IsReadOnly = true, MinHeight = 28, Margin = new Thickness(0, 3, 8, 3), ToolTip = "点击设置后按下快捷键；留空表示取消绑定" };
+            var input = new WpfTextBox { Text = _draft.EditorShortcuts.TryGetValue(key, out var value) ? value : definition.DefaultGesture, IsReadOnly = true, MinHeight = 28, Margin = new Thickness(0, 3, 8, 3), ToolTip = "点击修改后按下快捷键；留空表示取消绑定" };
             AutomationProperties.SetName(input, $"{definition.DisplayName}快捷键");
             AutomationProperties.SetHelpText(input, "点击设置并按下组合键，Backspace 清空");
             input.PreviewMouseDown += (_, _) => BeginShortcutCapture(key, input);
+            input.LostKeyboardFocus += (_, _) =>
+            {
+                if (_capturingShortcut != key) return;
+                _capturingShortcut = null;
+                ValidateShortcutDraft();
+            };
             Grid.SetColumn(input, 1); Grid.SetRow(input, row); grid.Children.Add(input); _shortcutInputs[key] = input;
-            var set = new WpfButton { Content = "设置", MinWidth = 58, Margin = new Thickness(0, 3, 6, 3), ToolTip = "按键后自动完成设置" };
+            var set = new WpfButton { Content = "修改", MinWidth = 58, Margin = new Thickness(0, 3, 6, 3), ToolTip = "按键后自动完成设置" };
             set.Click += (_, _) => BeginShortcutCapture(key, input); Grid.SetColumn(set, 2); Grid.SetRow(set, row); grid.Children.Add(set);
             var error = new TextBlock
             {
@@ -400,16 +426,34 @@ public sealed class SettingsWindow : Window
 
     private void BeginShortcutCapture(string key, WpfTextBox input)
     {
-        _capturingShortcut = key; input.Focus(); input.SelectAll();
+        input.Focus();
+        input.SelectAll();
+        _capturingShortcut = key;
         if (_shortcutErrors.TryGetValue(key, out var error)) error.Text = "请按下组合键，Esc 取消，Backspace 清空";
     }
 
     private void SettingsWindow_PreviewKeyDown(object sender, WpfKeyEventArgs e)
     {
-        if (_capturingShortcut is null) return;
+        if (_capturingShortcut is null)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Close();
+            }
+            return;
+        }
         if (!_shortcutInputs.TryGetValue(_capturingShortcut, out var input)) return;
         if (e.Key == Key.Escape) { _capturingShortcut = null; ValidateShortcutDraft(); e.Handled = true; return; }
-        if (e.Key is Key.Back or Key.Delete) { input.Text = string.Empty; _draft.EditorShortcuts[_capturingShortcut] = string.Empty; _capturingShortcut = null; ValidateShortcutDraft(); e.Handled = true; return; }
+        if (e.Key == Key.Back && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            input.Text = string.Empty;
+            _draft.EditorShortcuts[_capturingShortcut] = string.Empty;
+            _capturingShortcut = null;
+            ValidateShortcutDraft();
+            e.Handled = true;
+            return;
+        }
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
         var gesture = new ShortcutGesture(key, Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift | ModifierKeys.Windows));
@@ -581,7 +625,7 @@ public sealed class SettingsWindow : Window
 
         _settingsStatusText = new TextBlock
         {
-            Text = "修改会实时预览，点击应用并关闭保存。",
+            Text = "主题即时预览。应用后保存，直接关闭则还原。",
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -961,7 +1005,8 @@ public sealed class SettingsWindow : Window
         }
         _accentTextBox.Text = _draft.AccentColor;
         SetOpacityPercent(_draft.AccentOpacity * 100);
-        return _apply(_draft.Clone());
+        _applied = _apply(_draft.Clone());
+        return _applied;
     }
 
     private void ApplyLivePreviewIfValid()
@@ -981,9 +1026,8 @@ public sealed class SettingsWindow : Window
         _draft.AccentOpacity = ReadAccentOpacity();
         _draft.WindowCloseAction = ReadWindowCloseAction();
         _draft.Normalize();
-        var preview = _draft.Clone();
-        preview.EditorShortcuts = new Dictionary<string, string>(_baselineSettings.EditorShortcuts, StringComparer.OrdinalIgnoreCase);
-        _apply(preview);
+        _previewed = true;
+        AppThemeService.Apply(_draft);
         ValidateShortcutDraft();
         UpdateApplyButtonState();
     }
@@ -1011,7 +1055,7 @@ public sealed class SettingsWindow : Window
             _settingsStatusText.Text = !validColor
                 ? "强调色格式无效，请修正后应用。"
                 : hasConflict ? "快捷键存在冲突，请修改后再应用。"
-                : changed ? "修改会实时预览，点击应用并关闭保存。" : "当前设置已保存。";
+                : changed ? "主题即时预览。应用后保存，直接关闭则还原。" : "当前设置已保存。";
             SetResource(_settingsStatusText, TextBlock.ForegroundProperty, !validColor ? "ValidationErrorBrush" : "EditorMutedTextBrush");
         }
     }

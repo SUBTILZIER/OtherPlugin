@@ -70,8 +70,6 @@ public partial class MainWindow
         AttachGraphCollectionChangeHandlers();
         ContentBrowserItems.CollectionChanged += GraphCollections_AssetCompileStateChanged;
         AddHandler(WpfUIElement.PreviewMouseLeftButtonDownEvent, new WpfMouseButtonEventHandler(GraphCallableNode_PreviewMouseLeftButtonDown), true);
-        AddHandler(WpfKeyboard.PreviewKeyDownEvent, new System.Windows.Input.KeyEventHandler(MainWindow_NavigationPreviewKeyDown), true);
-        ContentBrowserListBox.PreviewKeyDown += ContentBrowserListBox_NavigationPreviewKeyDown;
         ContentVisibleItems.CollectionChanged += ContentVisibleItems_SearchRefreshRequested;
         ScheduleFitActiveGraphToView();
         QueueAssetCompileButtonStateUpdate();
@@ -264,8 +262,6 @@ public partial class MainWindow
         _attachedFunctionListItems = null;
 
         RemoveHandler(WpfUIElement.PreviewMouseLeftButtonDownEvent, new WpfMouseButtonEventHandler(GraphCallableNode_PreviewMouseLeftButtonDown));
-        RemoveHandler(WpfKeyboard.PreviewKeyDownEvent, new System.Windows.Input.KeyEventHandler(MainWindow_NavigationPreviewKeyDown));
-        ContentBrowserListBox.PreviewKeyDown -= ContentBrowserListBox_NavigationPreviewKeyDown;
         if (_contentBrowserSearchBox is not null)
             _contentBrowserSearchBox.TextChanged -= ContentBrowserSearchBox_TextChanged;
         ContentBrowserHeaderBar.SizeChanged -= ContentBrowserHeaderBar_SizeChanged;
@@ -280,7 +276,7 @@ public partial class MainWindow
         var label = new WpfTextBlock
         {
             Text = "搜索",
-            Foreground = AppBrush("ForegroundPrimaryBrush", 0xE6, 0xED, 0xF5),
+            Foreground = AppBrush("EditorTextBrush", 0xE6, 0xED, 0xF5),
             Margin = new Thickness(14, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
             FontSize = 12,
@@ -313,12 +309,12 @@ public partial class MainWindow
         ContentBrowserHeaderBar.Children.Add(label);
         ContentBrowserHeaderBar.Children.Add(_contentBrowserSearchBox);
         ContentBrowserHeaderBar.Children.Add(hint);
-        ContentBrowserHeaderBar.Children.Add(_contentBreadcrumbBar);
         _contentTypeFilter = new WpfComboBox { Width = 90, Height = 22, Margin = new Thickness(0,4,6,4), ToolTip = "按资产类型过滤" };
         _contentTypeFilter.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, "资产类型过滤");
         _contentTypeFilter.Items.Add("全部"); _contentTypeFilter.Items.Add("脚本"); _contentTypeFilter.Items.Add("函数库"); _contentTypeFilter.Items.Add("文件夹"); _contentTypeFilter.SelectedIndex = _appSettings.ContentBrowserTypeFilter switch { "script" => 1, "function" => 2, "folder" => 3, _ => 0 };
         _contentTypeFilter.SelectionChanged += (_, _) => { _appSettings.ContentBrowserTypeFilter = _contentTypeFilter.SelectedIndex switch { 1=>"script",2=>"function",3=>"folder",_=>null }; try { _appSettingsService.Save(_appSettings); } catch { } if (_contentBrowserSearchBox is null) return; var q = System.Text.RegularExpressions.Regex.Replace(_contentBrowserSearchBox.Text, @"\btype:\S+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim(); string? t = _contentTypeFilter.SelectedIndex switch { 1=>"script",2=>"function",3=>"folder",_=>null }; _contentBrowserSearchBox.Text = t is null ? q : (q + " type:" + t).Trim(); };
         ContentBrowserHeaderBar.Children.Add(_contentTypeFilter);
+        ContentBrowserHeaderBar.Children.Add(_contentBreadcrumbBar);
         ContentBrowserHeaderBar.SizeChanged += ContentBrowserHeaderBar_SizeChanged;
         UpdateContentBreadcrumb();
     }
@@ -328,9 +324,11 @@ public partial class MainWindow
         if (_contentBrowserSearchBox is null || _contentBreadcrumbBar is null)
             return;
         double width = e.NewSize.Width;
-        _contentBrowserSearchBox.Width = width < 640 ? 140 : width < 820 ? 180 : 240;
+        BrowserTitle.Visibility = width < 465 ? Visibility.Collapsed : Visibility.Visible;
+        _contentBrowserSearchBox.Width = width < 500 ? 90 : width < 640 ? 125 : width < 820 ? 180 : 240;
+        _contentBreadcrumbBar.Visibility = width < 630 ? Visibility.Collapsed : Visibility.Visible;
         if (_contentBrowserHint is not null)
-            _contentBrowserHint.Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
+            _contentBrowserHint.Visibility = width < 970 ? Visibility.Collapsed : Visibility.Visible;
         _contentBreadcrumbBar.MaxWidth = Math.Max(80, width < 720 ? 120 : width < 960 ? 220 : 360);
     }
 
@@ -494,41 +492,10 @@ public partial class MainWindow
         return GetContentBrowserIndex().GetContentAssetPath(item);
     }
 
-    private void MainWindow_NavigationPreviewKeyDown(object sender, WpfKeyEventArgs e)
-    {
-        if (e.Handled || (WpfKeyboard.Modifiers & WpfModifierKeys.Control) == 0 || e.Key != WpfKey.B)
-            return;
-        if (WpfKeyboard.FocusedElement is WpfTextBox)
-            return;
-
-        if (IsFocusInside(ContentBrowserListBox) && ContentBrowserListBox.SelectedItem is ContentAssetViewModel selectedAsset)
-        {
-            LocateContentAsset(selectedAsset);
-            e.Handled = true;
-            return;
-        }
-
-        if (_activeContentAsset is not null)
-        {
-            LocateContentAsset(_activeContentAsset);
-            e.Handled = true;
-        }
-    }
-
-    private void ContentBrowserListBox_NavigationPreviewKeyDown(object sender, WpfKeyEventArgs e)
-    {
-        if ((WpfKeyboard.Modifiers & WpfModifierKeys.Control) == 0 || e.Key != WpfKey.B)
-            return;
-
-        if (ContentBrowserListBox.SelectedItem is not ContentAssetViewModel asset)
-            return;
-
-        LocateContentAsset(asset);
-        e.Handled = true;
-    }
-
     private void LocateContentAsset(ContentAssetViewModel asset)
     {
+        OpenDrawer(Drawer.Assets);
+        if (_contentTypeFilter is not null) _contentTypeFilter.SelectedIndex = 0;
         if (_contentBrowserSearchBox is not null && !string.IsNullOrWhiteSpace(_contentBrowserSearchBox.Text))
             _contentBrowserSearchBox.Text = string.Empty;
 
@@ -547,7 +514,7 @@ public partial class MainWindow
 
     private void GraphCallableNode_PreviewMouseLeftButtonDown(object sender, WpfMouseButtonEventArgs e)
     {
-        if (e.ChangedButton != WpfMouseButton.Left || e.ClickCount < 2)
+        if (IsExecuting || e.ChangedButton != WpfMouseButton.Left || e.ClickCount < 2)
             return;
         if (e.OriginalSource is not DependencyObject source)
             return;

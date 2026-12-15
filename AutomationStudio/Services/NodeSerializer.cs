@@ -16,6 +16,9 @@ public static class NodeSerializer
         var file = new NodeFileModel
         {
             Id = node.Id,
+            Annotation = node.Annotation,
+            Disabled = node.Disabled,
+            Breakpoint = node.Breakpoint,
             NodeTypeKey = NodeDescriptorCatalog.TryGet(node.NodeKind, out var descriptor)
                 ? descriptor.TypeKey
                 : node.NodeTypeKey,
@@ -27,6 +30,10 @@ public static class NodeSerializer
 
         switch (node)
         {
+            case VariableNodeViewModel variable:
+                file.Variable = variable.Binding;
+                break;
+
             case FindImageNodeViewModel findImage:
                 file.ImagePath = findImage.ImagePath;
                 file.SourceImagePath = findImage.SourceImagePath;
@@ -37,6 +44,9 @@ public static class NodeSerializer
                 file.FindImageRegionY = findImage.RegionY;
                 file.FindImageRegionWidth = findImage.RegionWidth;
                 file.FindImageRegionHeight = findImage.RegionHeight;
+                file.FindImageAlgorithm = findImage.Algorithm;
+                file.FindImageMultiScale = findImage.MultiScale;
+                file.FindImageMaxMatches = findImage.MaxMatches;
                 break;
 
             case StartProgramNodeViewModel startProg:
@@ -183,6 +193,11 @@ public static class NodeSerializer
                 Y = file.Y,
             },
 
+            NodeKind.GetVariable or NodeKind.SetVariable => new VariableNodeViewModel(file.Id, serializedKind.Value, file.Variable)
+            {
+                Title = file.Title, X = file.X, Y = file.Y,
+            },
+
             NodeKind.FindImage => new FindImageNodeViewModel(file.Id)
             {
                 Title = file.Title,
@@ -199,6 +214,9 @@ public static class NodeSerializer
                 RegionY = file.FindImageRegionY,
                 RegionWidth = file.FindImageRegionWidth,
                 RegionHeight = file.FindImageRegionHeight,
+                Algorithm = file.FindImageAlgorithm,
+                MultiScale = file.FindImageMultiScale,
+                MaxMatches = file.FindImageMaxMatches,
             },
 
             NodeKind.StartProgram => new StartProgramNodeViewModel(file.Id)
@@ -376,6 +394,9 @@ public static class NodeSerializer
 
         if (node is not null)
         {
+            node.Annotation = file.Annotation;
+            node.Disabled = file.Disabled;
+            node.Breakpoint = file.Breakpoint;
             node.Title = NormalizeLegacyDefaultTitle(node.NodeKind, node.Title);
             if (node is ToDoNodeViewModel toDoNode)
                 toDoNode.TargetNodeTitle = NormalizeLegacyDefaultTitle(null, toDoNode.TargetNodeTitle);
@@ -399,6 +420,9 @@ public static class NodeSerializer
         {
             StartNodeViewModel startNode => GraphRuntimeNode.ForStart(startNode.Id, startNode.Title),
 
+            VariableNodeViewModel variable => GraphRuntimeNode.ForCommon(
+                variable.Id, variable.Title, variable.NodeKind, "", "", "", 0, 0, 0, 0, false) with { Variable = variable.Binding },
+
             FindImageNodeViewModel findImageNode => GraphRuntimeNode.ForFindImage(
                 findImageNode.Id, findImageNode.Title,
                 findImageNode.ImagePath,
@@ -409,7 +433,12 @@ public static class NodeSerializer
                 findImageNode.RegionX,
                 findImageNode.RegionY,
                 findImageNode.RegionWidth,
-                findImageNode.RegionHeight),
+                findImageNode.RegionHeight) with
+            {
+                FindImageAlgorithm = findImageNode.Algorithm,
+                FindImageMultiScale = findImageNode.MultiScale,
+                FindImageMaxMatches = findImageNode.MaxMatches,
+            },
 
             StartProgramNodeViewModel startProg => GraphRuntimeNode.ForStartProgram(
                 startProg.Id, startProg.Title,
@@ -498,7 +527,12 @@ public static class NodeSerializer
             _ => throw new InvalidOperationException($"不支持执行的节点类型: {node.GetType().Name}"),
         };
 
-        return runtime with { NodeNumber = NodeTraits.ShouldAssignNodeNumber(node.NodeKind) ? node.NodeNumber : string.Empty };
+        return runtime with
+        {
+            NodeNumber = NodeTraits.ShouldAssignNodeNumber(node.NodeKind) ? node.NodeNumber : string.Empty,
+            Disabled = node.Disabled,
+            Breakpoint = node.Breakpoint,
+        };
     }
 
     private static RerouteNodeViewModel CreateRerouteFromFile(NodeFileModel file)

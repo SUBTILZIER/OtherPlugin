@@ -156,6 +156,8 @@ public sealed class GraphListController
         _graphListBox.SelectedItem = null;
     }
 
+    internal event Action? GraphSwitched;
+
     public void LoadItem(GraphListItemViewModel item, bool snapshotCurrent = true, bool persistAfterLoad = true) =>
         Load(item, snapshotCurrent, persistAfterLoad);
 
@@ -190,24 +192,22 @@ public sealed class GraphListController
         SnapshotActive();
         Persist();
 
-        foreach (var item in _items)
-            item.IsDirty = false;
-
-        _setStatus($"已保存全部{_displayName}：{_items.Count} 个。");
+        _setStatus($"已暂存{_displayName}，请使用保存全部写入正式库。");
     }
 
     public void SaveAs()
     {
         var dialog = new SaveFileDialog
         {
-            Title = "保存图谱",
+            Title = "导出当前图表",
             Filter = "图谱文件 (*.json)|*.json|所有文件(*.*)|*.*",
-            FileName = "graph.json",
+            FileName = string.IsNullOrWhiteSpace(_activeItem?.Name) ? "graph.json" :
+                string.Join("_", _activeItem.Name.Split(Path.GetInvalidFileNameChars())) + ".json",
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
         };
 
         if (dialog.ShowDialog(_owner) == true)
-            _editorService.SaveGraph(dialog.FileName);
+            _editorService.SaveGraph(dialog.FileName, _activeItem?.Name);
     }
 
     public void ImportFromDialog()
@@ -246,7 +246,7 @@ public sealed class GraphListController
         return readResult.Value;
     }
 
-    public GraphListItemViewModel ImportGraph(GraphFileModel graph, string sourcePath)
+    public GraphListItemViewModel ImportGraph(GraphFileModel graph, string sourcePath, bool persistAfterLoad = true)
     {
         if (graph.AssetKind != _kind)
             throw new InvalidOperationException($"不能把 {graph.AssetKind} 图导入 {_kind} 列表。");
@@ -269,9 +269,17 @@ public sealed class GraphListController
         GraphStructureNormalizer.NormalizeGraphItem(item, "外部导入");
 
         _items.Add(item);
-        _graphListBox.SelectedItem = item;
-        Load(item, persistAfterLoad: false);
-        Persist();
+        try
+        {
+            Load(item, snapshotCurrent: persistAfterLoad, persistAfterLoad: false);
+        }
+        catch
+        {
+            _items.Remove(item);
+            if (persistAfterLoad && _activeItem is not null) ReloadItemWithoutPersist(_activeItem);
+            throw;
+        }
+        if (persistAfterLoad) Persist();
         return item;
     }
 
@@ -351,7 +359,11 @@ public sealed class GraphListController
             else
             {
                 ClearActive();
-                _editorService.ClearGraph();
+                if (deletingActive)
+                {
+                    _editorService.ClearGraph();
+                    GraphSwitched?.Invoke();
+                }
                 RefreshSectionExpansion();
             }
         }
@@ -363,7 +375,7 @@ public sealed class GraphListController
             var next = _items[Math.Clamp(oldIndex, 0, _items.Count - 1)];
             _graphListBox.SelectedItem = next;
             if (deletingActive)
-                Load(next, persistAfterLoad: false);
+                Load(next, snapshotCurrent: false, persistAfterLoad: false);
         }
 
         Persist();
@@ -488,14 +500,14 @@ public sealed class GraphListController
         return item;
     }
 
-    public void ReloadItemWithoutPersist(GraphListItemViewModel item)
+    public void ReloadItemWithoutPersist(GraphListItemViewModel item, IReadOnlySet<string>? selectedIds = null)
     {
         _isLoadingGraph = true;
         try
         {
             if (_kind == GraphAssetKind.EventGraph)
                 item.Graph.EntryRole = item.EntryRole;
-            _editorService.LoadFromModel(item.Graph);
+            _editorService.LoadFromModel(item.Graph, selectedIds);
             _syncNodeFactorySequence();
             _activeItem = item;
             _graphListBox.SelectedItem = item;
@@ -566,6 +578,8 @@ public sealed class GraphListController
             _graphListBox.SelectedItem = item;
             _editorService.LoadFromModel(item.Graph);
             _syncNodeFactorySequence();
+            if (!ReferenceEquals(previousActiveItem, item))
+                GraphSwitched?.Invoke();
             _setStatus($"已进入{_displayName}：{item.Name}");
             if (persistAfterLoad)
                 Persist();
@@ -585,9 +599,10 @@ public sealed class GraphListController
     private void StartRename(GraphListItemViewModel item)
     {
         item.IsEditing = true;
+        _graphListBox.ScrollIntoView(item);
         _graphListBox.Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (_graphListBox.ItemContainerGenerator.ContainerFromItem(item) is not ListBoxItem container)
+            if (!_graphListBox.IsVisible || !item.IsEditing || _graphListBox.ItemContainerGenerator.ContainerFromItem(item) is not ListBoxItem container)
                 return;
 
             var tb = FindVisualChild<WpfTextBox>(container);

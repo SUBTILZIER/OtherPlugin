@@ -1,144 +1,275 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Forms;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using WpfColor = System.Windows.Media.Color;
+using Point = System.Windows.Point;
+using Size = System.Windows.Size;
+using Rectangle = System.Drawing.Rectangle;
+using WpfImage = System.Windows.Controls.Image;
+using Brushes = System.Windows.Media.Brushes;
+using Cursors = System.Windows.Input.Cursors;
 
 namespace AutomationStudioWpf.Interaction;
 
+/// <summary>One opaque, hit-testable surface per physical monitor. Except for
+/// holding Space the source is immutable; the cursor never samples the UI.</summary>
 internal sealed class MousePickOverlayWindow : Window
 {
-    private static readonly SolidColorBrush BackgroundBrush = FrozenBrush(16, 20, 27, 235);
-    private static readonly SolidColorBrush BorderBrushValue = FrozenBrush(79, 163, 255);
+    private static readonly SolidColorBrush BackgroundBrush = FrozenBrush(16, 20, 27, 246);
+    private static readonly SolidColorBrush Accent = FrozenBrush(92, 178, 255);
     private static readonly SolidColorBrush TextBrush = FrozenBrush(232, 237, 245);
-    private static readonly SolidColorBrush MutedTextBrush = FrozenBrush(167, 177, 191);
-    private static readonly SolidColorBrush ColorPreviewBorderBrush = FrozenBrush(90, 103, 126);
+    private static readonly SolidColorBrush Muted = FrozenBrush(180, 193, 210);
 
-    private readonly TextBlock _coordinateText = new();
-    private readonly TextBlock _rgbText = new();
-    private readonly TextBlock _hexText = new();
-    private readonly Border _colorPreview = new();
-    private ScreenPickSample? _currentSample;
+    private readonly TextBlock _coordinate = new() { Foreground = TextBrush, FontWeight = FontWeights.SemiBold };
+    private readonly TextBlock _color = new() { Foreground = TextBrush, FontWeight = FontWeights.SemiBold };
+    private readonly TextBlock _values = new() { Foreground = Muted, FontSize = 11, LineHeight = 17 };
+    private readonly TextBlock _caption = new() { Foreground = Accent, FontSize = 12 };
+    private readonly Border _swatch = new() { Width = 21, Height = 14, BorderBrush = Muted,
+        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 6, 0) };
+    private readonly Border _selection = new() { IsHitTestVisible = false, BorderBrush = Accent,
+        BorderThickness = new Thickness(1.5), Visibility = Visibility.Hidden };
+    private readonly Canvas _layer = new() { Background = Brushes.Transparent, ClipToBounds = true };
+    private readonly Canvas _markers = new() { IsHitTestVisible = false };
+    private readonly WpfImage _image = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
+    private readonly ImageBrush _magnifier = new() { ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
+    private readonly Border _focusPixel = new() { BorderThickness = new Thickness(1.5), BorderBrush = Brushes.White,
+        HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly UIElement _tip;
+    private readonly MousePickController _controller;
+    private MousePickChoicePanel? _choice;
+    internal ScreenPixelSampler Frame { get; private set; }
 
-    public MousePickOverlayWindow(Window owner)
+    internal MousePickOverlayWindow(Window owner, ScreenPixelSampler frame, MousePickController controller)
     {
+        Frame = frame;
+        _controller = controller;
         Owner = owner;
+        Title = "冻结拾取";
+        WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
+        ResizeMode = ResizeMode.NoResize;
         ShowActivated = false;
         ShowInTaskbar = false;
-        ResizeMode = ResizeMode.NoResize;
-        SizeToContent = SizeToContent.WidthAndHeight;
-        Background = System.Windows.Media.Brushes.Transparent;
         Topmost = true;
-        IsHitTestVisible = false;
+        Width = Height = 1;
+        Cursor = Cursors.Cross;
+        _image.Source = _magnifier.ImageSource = frame.Image;
+        RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.NearestNeighbor);
+        _tip = CreateTip();
+        _tip.IsHitTestVisible = false;
+        _tip.Visibility = Visibility.Hidden;
+        _layer.Children.Add(_selection);
+        _layer.Children.Add(_markers);
+        _layer.Children.Add(_tip);
+        Content = new Grid { Children = { _image, _layer } };
 
-        Content = CreateContent();
-        SourceInitialized += (_, _) => ApplyToolWindowStyles();
-    }
-
-    public void Update(ScreenPickSample sample)
-    {
-        var previous = _currentSample;
-        if (previous is null || previous.Value.X != sample.X || previous.Value.Y != sample.Y)
-            _coordinateText.Text = $"坐标  {sample.X}, {sample.Y}";
-
-        if (previous is null || previous.Value.R != sample.R || previous.Value.G != sample.G || previous.Value.B != sample.B)
+        MouseMove += (_, _) => RefreshPointer();
+        MouseLeave += (_, _) => HideTip();
+        PreviewMouseWheel += (_, e) => { _controller.ZoomBy(e.Delta); e.Handled = true; };
+        PreviewMouseLeftButtonDown += (_, e) =>
         {
-            _rgbText.Text = sample.RgbText;
-            _hexText.Text = sample.HexText;
-            _colorPreview.Background = new SolidColorBrush(WpfColor.FromRgb(sample.R, sample.G, sample.B));
-        }
-
-        _currentSample = sample;
-        MoveNear(sample.X, sample.Y);
+            if (_controller.Choosing) return;
+            e.Handled = true;
+            if (!_controller.IsBox) return;
+            var p = System.Windows.Forms.Cursor.Position;
+            _controller.BeginBox(p.X, p.Y);
+            CaptureMouse();
+        };
+        PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (_controller.Choosing) return;
+            e.Handled = true;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            var cursor = System.Windows.Forms.Cursor.Position;
+            PickAt(cursor.X, cursor.Y);
+        };
+        PreviewMouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            _controller.Stop("已退出鼠标拾取。");
+        };
+        PreviewKeyDown += (_, e) => e.Handled = _controller.HandleKey(e.Key, e.IsRepeat);
+        PreviewKeyUp += (_, e) => { if (e.Key == Key.Space && _controller.IsLive) _controller.FreezeAgain(); };
+        Closed += (_, _) => _controller.SurfaceClosed(this);
     }
 
-    private UIElement CreateContent()
+    internal void ShowFrozen()
+    {
+        PlaceAndShow(this);
+        RefreshPointer();
+    }
+
+    internal Window CreateLiveGuard(Window owner)
+    {
+        var window = new Window
+        {
+            Owner = owner, Title = "松开空格重新冻结", ShowInTaskbar = false, ShowActivated = false,
+            WindowStyle = WindowStyle.None, WindowStartupLocation = WindowStartupLocation.Manual,
+            ResizeMode = ResizeMode.NoResize, Topmost = true, Width = 1, Height = 1,
+            AllowsTransparency = true, Background = FrozenBrush(0, 0, 0, 1), Cursor = Cursors.Cross,
+        };
+        try { PlaceAndShow(window); return window; }
+        catch { window.Close(); throw; }
+    }
+
+    internal void ReplaceFrame(ScreenPixelSampler frame)
+    {
+        Frame = frame;
+        _image.Source = _magnifier.ImageSource = frame.Image;
+        HideTip();
+        PlaceAndShow(this);
+    }
+
+    private void PlaceAndShow(Window window)
+    {
+        var handle = new WindowInteropHelper(window).EnsureHandle();
+        const uint noActivate = 0x0010, noOwnerZOrder = 0x0200;
+        var b = Frame.Bounds;
+        void Place()
+        {
+            if (!SetWindowPos(handle, new IntPtr(-1), b.Left, b.Top, b.Width, b.Height, noActivate | noOwnerZOrder))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+        Place();
+        window.Show();
+        Place();
+        window.UpdateLayout();
+    }
+
+    internal void RefreshPointer()
+    {
+        var cursor = System.Windows.Forms.Cursor.Position;
+        PreviewAt(cursor.X, cursor.Y);
+    }
+
+    internal void PreviewAt(int x, int y) => _controller.Move(x, y);
+    internal void PickAt(int x, int y) => _controller.Select(x, y);
+
+    internal void RenderPointer(int x, int y)
+    {
+        if (!IsVisible) return;
+        if (_controller.Region is { } r && r.IntersectsWith(Frame.Bounds))
+        {
+            var a = PointFromScreen(new Point(r.Left, r.Top));
+            var b = PointFromScreen(new Point(r.Right, r.Bottom));
+            Canvas.SetLeft(_selection, a.X);
+            Canvas.SetTop(_selection, a.Y);
+            _selection.Width = Math.Max(1, b.X - a.X);
+            _selection.Height = Math.Max(1, b.Y - a.Y);
+            _selection.Visibility = Visibility.Visible;
+        }
+        else _selection.Visibility = Visibility.Hidden;
+        if (!Frame.Bounds.Contains(x, y)) { HideTip(); return; }
+
+        var s = Frame.SampleAt(x, y);
+        int zoom = _controller.Zoom;
+        _magnifier.Viewbox = new Rect(x - Frame.Bounds.Left - zoom / 2, y - Frame.Bounds.Top - zoom / 2, zoom, zoom);
+        _focusPixel.Width = _focusPixel.Height = 90d / zoom;
+        _focusPixel.BorderBrush = s.R * 3 + s.G * 6 + s.B > 1400 ? Brushes.Black : Brushes.White;
+        _coordinate.Text = $"X {x}   Y {y}";
+        _caption.Text = _controller.Region is { } rect
+            ? $"{_controller.WindowAtPointer?.Name}  {rect.Width} × {rect.Height} px".Trim()
+            : _controller.Instruction;
+        _swatch.Background = new SolidColorBrush(WpfColor.FromRgb(s.R, s.G, s.B));
+        _color.Text = s.HexText;
+        _values.Text = $"{s.RgbText}\n{s.HsvText}";
+        _tip.Visibility = Visibility.Visible;
+        PositionNear(_tip, s);
+    }
+
+    internal void UpdateMarkers()
+    {
+        _markers.Children.Clear();
+        int index = 0;
+        foreach (var p in _controller.Points)
+        {
+            index++;
+            if (!Frame.Bounds.Contains(p.X, p.Y)) continue;
+            var pos = PointFromScreen(new Point(p.X, p.Y));
+            var item = new Border
+            {
+                Background = BackgroundBrush, BorderBrush = Accent, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12), Padding = new Thickness(6, 3, 6, 3),
+                Child = new TextBlock { Foreground = TextBrush, Text = index.ToString(), FontSize = 11 },
+            };
+            Canvas.SetLeft(item, pos.X - 10);
+            Canvas.SetTop(item, pos.Y - 10);
+            _markers.Children.Add(item);
+        }
+    }
+
+    internal void HideTip() => _tip.Visibility = Visibility.Hidden;
+
+    internal void ShowChoice(ScreenPickSample sample)
+    {
+        _controller.BeginChoice(this);
+        Cursor = Cursors.Arrow;
+        _choice = new MousePickChoicePanel(sample, result => _controller.CompleteChoice(this, sample, result));
+        _layer.Children.Add(_choice);
+        PositionNear(_choice, sample);
+    }
+
+    internal void DismissChoice()
+    {
+        if (_choice is null) return;
+        _layer.Children.Remove(_choice);
+        _choice = null;
+        Cursor = Cursors.Cross;
+    }
+
+    private void PositionNear(UIElement element, ScreenPickSample sample)
+    {
+        element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var point = PointFromScreen(new Point(sample.X, sample.Y));
+        var size = element.DesiredSize;
+        Canvas.SetLeft(element, Offset(point.X, size.Width, ActualWidth));
+        Canvas.SetTop(element, Offset(point.Y, size.Height, ActualHeight));
+    }
+
+    private static double Offset(double coordinate, double size, double available)
+    {
+        const double gap = 18;
+        double position = coordinate + gap + size <= available - 4 ? coordinate + gap : coordinate - gap - size;
+        return Math.Clamp(position, 4, Math.Max(4, available - size - 4));
+    }
+
+    private UIElement CreateTip()
     {
         var root = new Border
         {
-            Background = BackgroundBrush,
-            BorderBrush = BorderBrushValue,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(10, 8, 10, 8),
+            Background = BackgroundBrush, BorderBrush = Accent, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10),
         };
-
-        var panel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Vertical };
-        _coordinateText.Foreground = TextBrush;
-        _coordinateText.FontSize = 12;
-        _coordinateText.FontWeight = FontWeights.SemiBold;
-        panel.Children.Add(_coordinateText);
-
-        var colorRow = new StackPanel
-        {
-            Orientation = System.Windows.Controls.Orientation.Horizontal,
-            Margin = new Thickness(0, 5, 0, 0),
-        };
-        _colorPreview.Width = 34;
-        _colorPreview.Height = 18;
-        _colorPreview.BorderBrush = ColorPreviewBorderBrush;
-        _colorPreview.BorderThickness = new Thickness(1);
-        _colorPreview.CornerRadius = new CornerRadius(3);
-        _colorPreview.Margin = new Thickness(0, 0, 8, 0);
-        colorRow.Children.Add(_colorPreview);
-
-        var colorTexts = new StackPanel { Orientation = System.Windows.Controls.Orientation.Vertical };
-        _rgbText.Foreground = TextBrush;
-        _rgbText.FontSize = 12;
-        _hexText.Foreground = TextBrush;
-        _hexText.FontSize = 12;
-        colorTexts.Children.Add(_rgbText);
-        colorTexts.Children.Add(_hexText);
-        colorRow.Children.Add(colorTexts);
-        panel.Children.Add(colorRow);
-
+        var panel = new StackPanel();
+        panel.Children.Add(_caption);
+        var magnified = new Grid { Width = 90, Height = 90, Background = _magnifier, ClipToBounds = true };
+        RenderOptions.SetBitmapScalingMode(magnified, BitmapScalingMode.NearestNeighbor);
+        foreach (bool horizontal in new[] { true, false })
+            magnified.Children.Add(new Border { Background = FrozenBrush(110, 191, 255, 160),
+                Width = horizontal ? 90 : 1, Height = horizontal ? 1 : 90 });
+        magnified.Children.Add(_focusPixel);
+        var detail = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 6) };
+        detail.Children.Add(new Border { Background = Brushes.Black, Child = magnified });
+        var right = new StackPanel { Margin = new Thickness(10, 1, 1, 0) };
+        right.Children.Add(_coordinate);
+        var colors = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 4) };
+        colors.Children.Add(_swatch);
+        colors.Children.Add(_color);
+        right.Children.Add(colors);
+        right.Children.Add(_values);
+        detail.Children.Add(right);
+        panel.Children.Add(detail);
         panel.Children.Add(new TextBlock
         {
-            Text = "左键复制  右键退出",
-            Foreground = MutedTextBrush,
-            FontSize = 11,
-            Margin = new Thickness(0, 6, 0, 0),
+            Text = "方向键微调 · 滚轮缩放 · Enter 确认\n按住空格预览 · 松开冻结 · 右键退出",
+            Foreground = Muted, FontSize = 11, LineHeight = 17,
         });
-
         root.Child = panel;
         return root;
-    }
-
-    private void MoveNear(int screenX, int screenY)
-    {
-        var screen = Screen.FromPoint(new System.Drawing.Point(screenX, screenY));
-        var workArea = screen.WorkingArea;
-        var dpi = VisualTreeHelper.GetDpi(this);
-        var width = (ActualWidth > 0 ? ActualWidth : 150) * dpi.DpiScaleX;
-        var height = (ActualHeight > 0 ? ActualHeight : 86) * dpi.DpiScaleY;
-        double x = screenX + 18;
-        double y = screenY + 22;
-
-        if (x + width > workArea.Right)
-            x = screenX - width - 18;
-        if (y + height > workArea.Bottom)
-            y = screenY - height - 22;
-
-        x = Math.Max(workArea.Left + 4, Math.Min(x, workArea.Right - width - 4));
-        y = Math.Max(workArea.Top + 4, Math.Min(y, workArea.Bottom - height - 4));
-
-        Left = x / dpi.DpiScaleX;
-        Top = y / dpi.DpiScaleY;
-    }
-
-    private void ApplyToolWindowStyles()
-    {
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle == IntPtr.Zero)
-            return;
-
-        var style = GetWindowLong(handle, GWL_EXSTYLE);
-        style |= WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
-        SetWindowLong(handle, GWL_EXSTYLE, style);
     }
 
     private static SolidColorBrush FrozenBrush(byte r, byte g, byte b, byte a = 255)
@@ -148,14 +279,6 @@ internal sealed class MousePickOverlayWindow : Window
         return brush;
     }
 
-    private const int GWL_EXSTYLE = -20;
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
-    private const int WS_EX_TRANSPARENT = 0x00000020;
-    private const int WS_EX_NOACTIVATE = 0x08000000;
-
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr order, int x, int y, int width, int height, uint flags);
 }

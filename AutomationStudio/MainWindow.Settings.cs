@@ -24,6 +24,11 @@ public partial class MainWindow
     private void SetInspectorSectionState(string key, bool value)
     {
         _appSettings.InspectorSectionStates[key] = value;
+        QueueLayoutSave();
+    }
+
+    private void QueueLayoutSave()
+    {
         _layoutSaveTimer.Stop();
         _layoutSaveTimer.Tick -= LayoutSaveTimer_Tick;
         _layoutSaveTimer.Tick += LayoutSaveTimer_Tick;
@@ -38,12 +43,8 @@ public partial class MainWindow
 
     internal void ApplyLayoutSettings(Controls.EditorSurfaceControl surface)
     {
-        _layoutStateService.ApplySnapshot(_appSettings, (sidebar, inspector, log, tree) =>
-        {
-            surface.ApplyLayout(sidebar, inspector);
-            LogRow.Height = new GridLength(log);
-            ContentTreeColumn.Width = new GridLength(tree);
-        });
+        _layoutStateService.ApplySnapshot(_appSettings, (sidebar, inspector, _, _) =>
+            surface.ApplyLayout(sidebar, inspector));
         _layoutLoaded = true;
     }
 
@@ -51,7 +52,7 @@ public partial class MainWindow
     {
         _layoutStateService.ApplySnapshot(_appSettings, (_, _, log, tree) =>
         {
-            LogRow.Height = new GridLength(log);
+            _preferredDrawerHeight = log;
             ContentTreeColumn.Width = new GridLength(tree);
         });
         _layoutLoaded = true;
@@ -61,11 +62,9 @@ public partial class MainWindow
     {
         if (!_layoutLoaded) return;
         var current = surface?.ReadLayout() ?? (_appSettings.GraphSidebarWidth, _appSettings.InspectorWidth);
-        _layoutStateService.UpdateSettings(_appSettings, _layoutStateService.ReadSnapshot(current.Sidebar, current.Inspector, LogRow.ActualHeight, ContentTreeColumn.ActualWidth));
-        _layoutSaveTimer.Stop();
-        _layoutSaveTimer.Tick -= LayoutSaveTimer_Tick;
-        _layoutSaveTimer.Tick += LayoutSaveTimer_Tick;
-        _layoutSaveTimer.Start();
+        double tree = ContentTreeColumn.ActualWidth > 0 ? ContentTreeColumn.ActualWidth : _appSettings.ContentTreeWidth;
+        _layoutStateService.UpdateSettings(_appSettings, _layoutStateService.ReadSnapshot(current.Sidebar, current.Inspector, _preferredDrawerHeight, tree));
+        QueueLayoutSave();
     }
 
     private void LayoutSaveTimer_Tick(object? sender, EventArgs e)
@@ -76,6 +75,9 @@ public partial class MainWindow
 
     private void GridSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
+        if (ReferenceEquals(sender, LogPanelSplitter)) _preferredDrawerHeight = LogRow.ActualHeight;
+        if (ReferenceEquals(sender, ContentLogSplitter))
+            _splitFraction = AssetsColumn.ActualWidth / Math.Max(1, AssetsColumn.ActualWidth + LogColumn.ActualWidth);
         NotifyLayoutChanged(_activeEditorSession?.SurfaceContext?.Surface);
     }
 
@@ -91,8 +93,12 @@ public partial class MainWindow
         {
             settings.Normalize();
             AppThemeService.Apply(settings);
-            _appSettings = settings.Clone();
-            _appSettingsService.Save(_appSettings);
+            _appSettingsService.Save(settings);
+            _appSettings = _layoutStateService.Normalize(settings);
+            foreach (var session in _editorSessions)
+                if (session.SurfaceContext is { IsConfigured: true } context)
+                    context.NodeDragSelectionController.Router = _editorCommandRouter;
+            RefreshCommandHints();
             SetStatus("设置已保存。");
             return true;
         }
@@ -111,7 +117,7 @@ public partial class MainWindow
         Dispatcher.InvokeAsync(() =>
         {
             ApplyContextMenuResourceReferences();
-            RefreshVisibleScriptPropertiesSummaries();
+            if (_drawer is Drawer.Trace or Drawer.Issues) RefreshDiagnostics();
             _logPanelController?.Refresh();
             _finalCodePreviewWindow?.RefreshTheme();
             foreach (var session in _editorSessions)

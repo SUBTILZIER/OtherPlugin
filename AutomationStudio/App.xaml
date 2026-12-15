@@ -6,14 +6,24 @@
              ShutdownMode="OnMainWindowClose"
              >
     <Application.Resources>
+        <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="/AutomationStudioWpf;component/Themes/WorkbenchControls.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
         <!-- Runtime themes mutate these brushes. Keep them unfrozen; otherwise existing StaticResource users keep stale colors. -->
+        <SolidColorBrush x:Key="NodeEntryBrush" Color="#68DDC4" po:Freeze="False" />
+        <SolidColorBrush x:Key="NodeImageBrush" Color="#85B9FF" po:Freeze="False" />
+        <SolidColorBrush x:Key="NodeLogicBrush" Color="#C19AF9" po:Freeze="False" />
+        <SolidColorBrush x:Key="NodeLogBrush" Color="#F5BF74" po:Freeze="False" />
+        <SolidColorBrush x:Key="NodeActionBrush" Color="#83C7DC" po:Freeze="False" />
+        <SolidColorBrush x:Key="NodeNoticeBrush" Color="#FF858B" po:Freeze="False" />
         <SolidColorBrush x:Key="AppBackgroundBrush" Color="#1B1D1F" po:Freeze="False" />
         <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#222426" po:Freeze="False" />
         <SolidColorBrush x:Key="PanelAltBackgroundBrush" Color="#292C30" po:Freeze="False" />
         <SolidColorBrush x:Key="BorderBrushDark" Color="#3A4048" po:Freeze="False" />
         <SolidColorBrush x:Key="ForegroundPrimaryBrush" Color="#D8DCE3" po:Freeze="False" />
         <SolidColorBrush x:Key="ForegroundSecondaryBrush" Color="#9CA3AD" po:Freeze="False" />
-        <SolidColorBrush x:Key="AccentBrush" Color="#3E9BB5" po:Freeze="False" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#54C9B8" po:Freeze="False" />
         <SolidColorBrush x:Key="AccentHoverBrush" Color="#65B3FF" po:Freeze="False" />
         <SolidColorBrush x:Key="AccentPressedBrush" Color="#357AD8" po:Freeze="False" />
         <SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF" po:Freeze="False" />
@@ -32,26 +42,26 @@
         <SolidColorBrush x:Key="ToolbarButtonBackgroundBrush" Color="#222426" po:Freeze="False" />
         <SolidColorBrush x:Key="ToolbarButtonBorderBrush" Color="#3A4048" po:Freeze="False" />
         <SolidColorBrush x:Key="CompileDirtyBackgroundBrush" Color="#4A3216" po:Freeze="False" />
-        <SolidColorBrush x:Key="CompileDirtyBorderBrush" Color="#D88A3D" po:Freeze="False" />
-        <SolidColorBrush x:Key="StatusMutedBrush" Color="#858C95" po:Freeze="False" />
+        <SolidColorBrush x:Key="CompileDirtyBorderBrush" Color="#F1B564" po:Freeze="False" />
+        <SolidColorBrush x:Key="StatusMutedBrush" Color="#ACB8C8" po:Freeze="False" />
         <SolidColorBrush x:Key="LogErrorBrush" Color="#E06C75" po:Freeze="False" />
         <SolidColorBrush x:Key="ValidationErrorBrush" Color="#E06C75" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorRootBackgroundBrush" Color="#1B1D1F" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorWindowBorderBrush" Color="#3A4048" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorPanelBackgroundBrush" Color="#222426" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorPanelBorderBrush" Color="#3A4048" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorPanelStrongBorderBrush" Color="#4A525C" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorCanvasBackgroundBrush" Color="#17191C" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorCanvasGridBackgroundBrush" Color="#1B1E22" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorCanvasGridLineBrush" Color="#292E34" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorPanelBackgroundBrush" Color="#20252D" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorPanelBorderBrush" Color="#373F4C" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorPanelStrongBorderBrush" Color="#465363" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorCanvasBackgroundBrush" Color="#151920" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorCanvasGridBackgroundBrush" Color="#151920" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorCanvasGridLineBrush" Color="#354150" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorNodeBackgroundBrush" Color="#E624272B" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorExecutionOverlayBrush" Color="#B0181D2A" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorExecutionPinBrush" Color="#F4F4F4" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorExecutionPinBrush" Color="#CFD9E6" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorCompletionPinBrush" Color="#FFB848" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorFailurePinBrush" Color="#FF5A64" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorBooleanPinBrush" Color="#B82D30" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorVectorPinBrush" Color="#50C472" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorStringPinBrush" Color="#CA2EA5" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorBooleanPinBrush" Color="#ED737E" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorVectorPinBrush" Color="#77D69D" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorStringPinBrush" Color="#E484D5" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorDefaultPinBrush" Color="#B8BEC7" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorConnectionOutlineBrush" Color="#CC101214" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorConnectionHitBrush" Color="#2F9FD0" po:Freeze="False" />
@@ -60,28 +70,28 @@
         <SolidColorBrush x:Key="EditorListSelectedBrush" Color="#294A5B" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorListHoverBrush" Color="#32383F" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorDirtyBackgroundBrush" Color="#3F2A13" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorTextBrush" Color="#D8DCE3" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorTextBrightBrush" Color="#E7EAEE" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorMutedTextBrush" Color="#9CA3AD" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorPanelCardBrush" Color="#292C30" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorTextBrush" Color="#DBE2EC" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorTextBrightBrush" Color="#EAF0F7" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorMutedTextBrush" Color="#ABB6C7" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorPanelCardBrush" Color="#292F39" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorPanelCardHoverBrush" Color="#32383F" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorPanelElevatedBrush" Color="#25282C" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorChromeBrush" Color="#1B1E22" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorPanelElevatedBrush" Color="#222831" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorChromeBrush" Color="#191F27" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorChromeHighlightBrush" Color="#32383F" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorToolbarGroupBrush" Color="#222426" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorToolbarSeparatorBrush" Color="#3A4048" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorToolbarSeparatorBrush" Color="#3B4550" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorSectionHeaderAccentBrush" Color="#263C45" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorSelectedAccentBrush" Color="#3E9BB5" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorSelectedBorderBrush" Color="#3E9BB5" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorFieldCardBrush" Color="#272B30" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorSelectedAccentBrush" Color="#54C9B8" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorSelectedBorderBrush" Color="#54C9B8" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorFieldCardBrush" Color="#1A2028" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorDisabledChipBrush" Color="#202328" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorDisabledChipBorderBrush" Color="#353A41" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorToolTipBackgroundBrush" Color="#14171A" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorToolTipBorderBrush" Color="#3E9BB5" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorToolTipBorderBrush" Color="#54C9B8" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorToolTipTextBrush" Color="#F2F4F7" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorSelectionGlowBrush" Color="#3E9BB5" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorSelectionGlowBrush" Color="#54C9B8" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorSelectionRingBrush" Color="#101214" po:Freeze="False" />
-        <SolidColorBrush x:Key="EditorSelectionBorderBrush" Color="#3E9BB5" po:Freeze="False" />
+        <SolidColorBrush x:Key="EditorSelectionBorderBrush" Color="#54C9B8" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorSelectionFillBrush" Color="#335C97A8" po:Freeze="False" />
         <SolidColorBrush x:Key="EditorNodeNumberBackgroundBrush" Color="#66000000" po:Freeze="False" />
         <Color x:Key="EditorSelectionGlowColor">#FF3E9BB5</Color>
@@ -597,22 +607,6 @@
             </Setter>
         </Style>
 
-        <Style TargetType="ScrollBar">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource EditorPanelStrongBorderBrush}" />
-            <Setter Property="Opacity" Value="0.72" />
-            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Opacity" Value="1" />
-                    <Setter Property="Foreground" Value="{DynamicResource EditorSelectedBorderBrush}" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Opacity" Value="0.35" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
         <Style x:Key="DarkDropdownListBoxItemStyle" TargetType="{x:Type ListBoxItem}">
             <Setter Property="Foreground" Value="{DynamicResource DropdownTextBrush}" />
             <Setter Property="Background" Value="Transparent" />
@@ -679,5 +673,6 @@
         <Style TargetType="Separator">
             <Setter Property="Margin" Value="8,0" />
         </Style>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>
