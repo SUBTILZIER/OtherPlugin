@@ -1,9 +1,13 @@
-using System.Windows.Media;
-using WpfBrush = System.Windows.Media.Brush;
+using System.Windows.Controls;
 
 namespace AutomationStudioWpf.Interaction;
 
 public partial class InspectorController
 {
-    private static WpfBrush ResourceBrush(string key) => ThemeResourceHelper.Brush(key);
+    private static TextBlock CreateInputLabel(string text)
+    {
+        var label = new TextBlock { Text = text };
+        label.SetResourceReference(TextBlock.ForegroundProperty, "EditorTextBrush");
+        return label;
+    }
 }

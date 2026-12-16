@@ -115,8 +115,8 @@ public partial class MainWindow
             _currentContentFolderId = null;
         }
 
-        var childrenByParent = BuildContentChildrenLookup(foldersOnly: false);
-        ContentVisibleItems.ReplaceAll(SortContentChildren(childrenByParent[_currentContentFolderId]));
+        RefreshContentResults(CurrentContentQuery());
+        UpdateContentBreadcrumb();
     }
 
     private void RefreshContentBrowserTreeKeepingExpansion()

@@ -16,6 +16,29 @@ public sealed class PinViewModel : ObservableObject
         get => _canLink;
         internal set => SetProperty(ref _canLink, value);
     }
+    private bool _offerRounding;
+    public bool OfferRounding
+    {
+        get => _offerRounding;
+        internal set { if (SetProperty(ref _offerRounding, value)) OnPropertyChanged(nameof(Hint)); }
+    }
+
+    public bool ShowsLiteral => IsInput && !HasConnection && (Owner is NumberNodeViewModel or ValueToolNodeViewModel ||
+        Owner.NodeKind == NodeKind.ForRange && Kind == PinKind.Integer);
+    public string LiteralText => !ShowsLiteral ? "" : Owner switch
+    {
+        NumberNodeViewModel n => Kind == PinKind.Boolean ? n.Default(Name) == 1 ? "True" : "False" : n.DefaultText(Name),
+        ValueToolNodeViewModel tool => tool.SummaryFor(Name),
+        IterationNodeViewModel n => n.Bound(Name).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        _ => ""
+    };
+
+    internal void UpdateLiteral()
+    {
+        OnPropertyChanged(nameof(ShowsLiteral));
+        OnPropertyChanged(nameof(LiteralText));
+    }
+
     public string Label => IsExecution && DisplayName is "执行输入" or "执行输出" ? "" : DisplayName;
     private string? _runtimeValue;
     public string? RuntimeValue
@@ -24,6 +47,7 @@ public sealed class PinViewModel : ObservableObject
         internal set { if (SetProperty(ref _runtimeValue, value)) OnPropertyChanged(nameof(Hint)); }
     }
     public string Hint => $"{(IsInput ? "输入" : "输出")} · {KindLabel}  {DisplayName}" +
+        (OfferRounding ? "\n松开后选择取整方式" : "") +
         (RuntimeValue is null ? "" : $"\n最近值  {RuntimeValue}");
     private Point _anchorPoint;
     private string _displayName;
@@ -65,12 +89,26 @@ public sealed class PinViewModel : ObservableObject
         }
     }
     public PinDirection Direction { get; }
-    public PinKind Kind { get; }
+    public PinKind Kind { get; private set; }
     public ExecutionPinRole ExecutionRole { get; }
-    public Brush PinBrush { get; }
+    public Brush PinBrush { get; private set; }
+
+    // A drag still points at this exact object during first-wire type inference.
+    internal void SetDataKind(PinKind kind)
+    {
+        if (Kind == kind) return;
+        if (kind == PinKind.Execution || IsExecution || HasConnection)
+            throw new InvalidOperationException("请先断开相关数据线再切换元素类型。");
+        Kind = kind;
+        PinBrush = PinBrushes.ForKind(kind);
+        foreach (string key in new[] { nameof(Kind), nameof(KindLabel), nameof(IsArray), nameof(Hint), nameof(PinBrush), nameof(PinFillBrush) })
+            OnPropertyChanged(key);
+        UpdateLiteral();
+    }
 
     public bool IsExecution => Kind == PinKind.Execution;
     public bool IsData => Kind != PinKind.Execution;
+    public bool IsArray => ArrayKinds.IsArray(Kind);
     public bool IsInput => Direction == PinDirection.Input;
     public bool IsOutput => Direction == PinDirection.Output;
 
@@ -83,7 +121,10 @@ public sealed class PinViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _hasConnection, value))
+            {
                 OnPropertyChanged(nameof(PinFillBrush));
+                if (IsInput && Owner is NumberNodeViewModel or ValueToolNodeViewModel or IterationNodeViewModel) UpdateLiteral();
+            }
         }
     }
 

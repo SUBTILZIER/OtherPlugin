@@ -18,6 +18,7 @@ public partial class EditorSurfaceControl
 
     private void ZoomLevelChanged(object? sender, EventArgs e)
     {
+        PositionFirstStep();
         bool compact = GraphZoomTransform.ScaleX < 0.70;
         bool overview = GraphZoomTransform.ScaleX < 0.43;
         if (compact != CompactGraph) SetValue(CompactGraphProperty, compact);
@@ -133,6 +134,7 @@ public partial class EditorSurfaceControl
     internal void CloseSearch()
     {
         GraphSearchBar.Visibility = Visibility.Collapsed;
+        GraphSearchResults.ItemsSource = null;
         UpdateFirstStep();
         GraphViewport.Focus();
     }
@@ -142,10 +144,25 @@ public partial class EditorSurfaceControl
     private void SearchNext_Click(object sender, RoutedEventArgs e) => Search(1);
     private void SearchClose_Click(object sender, RoutedEventArgs e) => CloseSearch();
 
+    private void SearchSuggestion_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Content: string label }) return;
+        GraphSearchBox.Text = label;
+        GraphSearchBox.Focus();
+        GraphSearchBox.SelectAll();
+    }
+
+    private void SearchResult_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: NodeBaseViewModel node } || Session?.Nodes.Contains(node) != true) return;
+        CloseSearch();
+        RevealNode(node);
+    }
+
     private void Search_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key is not (Key.Enter or Key.F3)) return;
-        Search(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1);
+        if (e.Key is not (Key.Enter or Key.F3 or Key.Up or Key.Down)) return;
+        Search(e.Key == Key.Up || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1);
         e.Handled = true;
     }
 
@@ -153,23 +170,35 @@ public partial class EditorSurfaceControl
     {
         if (Session is null || SurfaceContext is null || !IsSearchOpen) return;
         string query = GraphSearchBox.Text.Trim();
-        if (query.Length == 0)
-        {
-            GraphSearchCount.Text = "名称 / 编号";
-            return;
-        }
-        var results = Session.Nodes.Where(n => n.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            n.NodeNumber.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            n.Description.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            n.NodeTypeKey.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        var results = SurfaceContext.SearchNodes(query);
+        GraphSearchHint.Visibility = GraphSearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchSuggestions.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchNextButton.IsEnabled = SearchPreviousButton.IsEnabled = results.Count > 1;
+        bool showResults = results.Count > 1 && GraphViewport.ActualHeight >= 330;
+        GraphSearchResults.Visibility = showResults ? Visibility.Visible : Visibility.Collapsed;
+        if (!showResults) GraphSearchResults.ItemsSource = null;
+        else if (GraphSearchResults.ItemsSource is not List<NodeBaseViewModel> previous || !previous.SequenceEqual(results))
+            GraphSearchResults.ItemsSource = results;
         if (results.Count == 0)
         {
-            GraphSearchCount.Text = "无匹配";
+            GraphSearchCount.Text = query.Length == 0 ? "" : "无匹配";
             return;
         }
         _searchIndex = step == 0 ? 0 : (_searchIndex + step + results.Count) % results.Count;
         GraphSearchCount.Text = $"{_searchIndex + 1} / {results.Count}";
-        RevealNode(results[_searchIndex]);
+        var target = results[_searchIndex];
+        if (showResults)
+        {
+            GraphSearchResults.SelectedItem = target;
+            GraphSearchResults.ScrollIntoView(target);
+        }
+        if (!IsExecutionFrozen && (!target.IsSelected || Session.Nodes.Any(n => n != target && n.IsSelected)))
+            SurfaceContext.SelectNode(target);
+        double width = GraphViewport.ActualWidth;
+        double height = Math.Min(results.Count, 5) * (showResults ? 35 : 0) + 74;
+        var occlusion = new Rect(Math.Max(0, width - GraphSearchBar.Width - 24), 0, GraphSearchBar.Width + 24, height);
+        SurfaceContext.CanvasPanZoomController.Reveal(target, occlusion);
+        if (step != 0) GraphSearchBox.Focus();
     }
 
     internal void RevealNode(NodeBaseViewModel node)
@@ -179,15 +208,78 @@ public partial class EditorSurfaceControl
         SurfaceContext.CanvasPanZoomController.Reveal(node);
     }
 
+    private StartNodeViewModel? _emptyGraphStart;
+
     internal void UpdateFirstStep()
     {
+        var start = Session?.Nodes.Count == 1 ? Session.Nodes[0] as StartNodeViewModel : null;
+        if (!ReferenceEquals(start, _emptyGraphStart))
+        {
+            if (_emptyGraphStart is not null)
+                System.ComponentModel.PropertyChangedEventManager.RemoveHandler(_emptyGraphStart, StartMoved, "");
+            _emptyGraphStart = start;
+            if (start is not null)
+                System.ComponentModel.PropertyChangedEventManager.AddHandler(start, StartMoved, "");
+        }
         bool blankLibrary = Session?.ContentAsset.Kind == ContentAssetKind.FunctionLibrary && Session.FunctionListItems.Count == 0;
-        bool onlyStart = Session?.Nodes.Count == 1 && Session.Nodes[0] is StartNodeViewModel;
-        FirstStepHint.Visibility = (onlyStart || blankLibrary) && !IsExecutionFrozen && !IsSearchOpen &&
-            NodePalette.Visibility != Visibility.Visible && GraphViewport.ActualHeight > 230
+        FirstStepHint.Visibility = (start is not null || blankLibrary) && !IsExecutionFrozen && !IsSearchOpen &&
+            !IsDrawingFrame && !HasFrameGesture && Session?.EditorService.Frames.Count == 0 &&
+            NodePalette.Visibility != Visibility.Visible && GraphViewport.ActualHeight >= 160
             ? Visibility.Visible : Visibility.Collapsed;
-        FirstStepButton.Content = blankLibrary ? "＋ 新建函数" : "＋ 添加第一步";
-        FirstStepDescription.Text = blankLibrary ? "此函数库还没有函数" : "选择节点后自动连接到开始节点";
+        if (FirstStepHint.Visibility != Visibility.Visible) return;
+        FirstStepTitle.Text = blankLibrary ? "新建函数" : "添加第一步";
+        FirstStepDescription.Text = blankLibrary ? "创建第一个可调用的函数" : "选择动作后自动连线";
+        FirstStepButton.ToolTip = blankLibrary ? "在此函数库中创建一个函数" : "选择第一个动作并连接到开始节点";
+        System.Windows.Automation.AutomationProperties.SetName(FirstStepButton, FirstStepTitle.Text);
+        PositionFirstStep();
+    }
+
+    private void StartMoved(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(NodeBaseViewModel.X) or nameof(NodeBaseViewModel.Y) or nameof(NodeBaseViewModel.Width))
+            PositionFirstStep();
+    }
+
+    private void PositionFirstStep()
+    {
+        if (FirstStepHint.Visibility != Visibility.Visible) return;
+        const double margin = 14;
+        double width = GraphViewport.ActualWidth, height = GraphViewport.ActualHeight;
+        double w = FirstStepButton.Width, h = FirstStepButton.Height;
+        double left = (width - w) / 2, top = (height - h) / 2;
+        FirstStepWire.Visibility = Visibility.Collapsed;
+        if (_emptyGraphStart is { } node && node.FindPin("exec_out") is { } pin)
+        {
+            var anchor = node.GetPinAnchor(pin);
+            double z = GraphZoomTransform.ScaleX;
+            double x = (node.X + anchor.X) * z + GraphPanTransform.X;
+            double y = (node.Y + anchor.Y) * z + GraphPanTransform.Y;
+            if (x + w + 46 < width && y >= h / 2 + margin && y < height - h / 2 - margin && x > 0)
+            {
+                left = x + Math.Min(80, width - x - w - margin);
+                top = y - h / 2;
+                FirstStepWire.X1 = x + 8 * z;
+                FirstStepWire.X2 = left;
+                FirstStepWire.Y1 = FirstStepWire.Y2 = y;
+                FirstStepWire.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                double above = node.Y * z + GraphPanTransform.Y - h - margin;
+                double below = (node.Y + node.Height) * z + GraphPanTransform.Y + margin;
+                top = above > margin ? above : below;
+                if (top + h > height - margin && above < margin && x >= 0 && x <= width)
+                {
+                    // Very short viewports: keep the start pin accessible.
+                    FirstStepButton.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                top = Math.Clamp(top, margin, Math.Max(margin, height - h - margin));
+            }
+        }
+        FirstStepButton.Visibility = Visibility.Visible;
+        Canvas.SetLeft(FirstStepButton, Math.Round(left));
+        Canvas.SetTop(FirstStepButton, Math.Round(top));
     }
 
     private void FirstStep_Click(object sender, RoutedEventArgs e)
@@ -201,7 +293,7 @@ public partial class EditorSurfaceControl
         if (Session.Nodes.Count != 1 || Session.Nodes[0] is not StartNodeViewModel start ||
             start.FindPin("exec_out") is not { } output) return;
         var position = new System.Windows.Point((start.X + start.Width + 72) * GraphZoomTransform.ScaleX + GraphPanTransform.X,
-            start.Y * GraphZoomTransform.ScaleY + GraphPanTransform.Y);
+            (start.Y + start.GetPinAnchor(output).Y) * GraphZoomTransform.ScaleY + GraphPanTransform.Y);
         SurfaceContext.PinConnectionController.OpenPaletteFromPin(output, position);
     }
 
@@ -215,6 +307,13 @@ public partial class EditorSurfaceControl
 
     private bool TryEditSummary(MouseButtonEventArgs e)
     {
+        if (!IsExecutionFrozen && e.ClickCount == 2 && SurfaceContext is not null &&
+            e.OriginalSource is TextBlock { Name: "NodeSummary", DataContext: ValueToolNodeViewModel { IsFormat: true } format })
+        {
+            SurfaceContext.SelectNode(format);
+            FocusPattern();
+            return true;
+        }
         if (IsExecutionFrozen || e.ClickCount != 2 || SurfaceContext is null ||
             e.OriginalSource is not TextBlock { Name: "NodeSummary", DataContext: NodeBaseViewModel node } summary ||
             InlineNodeValue.Read(node) is not { } value)
@@ -227,21 +326,37 @@ public partial class EditorSurfaceControl
             return true;
         }
 
+        ShowQuickEdit(node, summary, value, null);
+        return true;
+    }
+
+    private void ShowQuickEdit(NodeBaseViewModel node, FrameworkElement summary, string value, string? argument)
+    {
+        _editArgument = argument;
         var location = summary.TranslatePoint(new System.Windows.Point(summary.ActualWidth / 2, 0), GraphViewport);
-        Canvas.SetLeft(QuickValueBox, Math.Clamp(location.X - 89, 4, Math.Max(4, GraphViewport.ActualWidth - 182)));
-        Canvas.SetTop(QuickValueBox, Math.Clamp(location.Y - 8, 4, Math.Max(4, GraphViewport.ActualHeight - 40)));
+        bool multiline = node is ValueToolNodeViewModel tool && tool.Fields.Any(f => f.Name == argument && f.Multiline);
+        double width = Math.Min(multiline ? 256 : 178, Math.Max(70, GraphViewport.ActualWidth - 8));
+        QuickValueBox.Width = width;
+        QuickValueBox.AcceptsReturn = multiline;
+        QuickValueBox.TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        QuickValueBox.MinLines = multiline ? 2 : 1;
+        QuickValueBox.MaxLines = multiline ? 4 : 1;
+        QuickValueBox.VerticalScrollBarVisibility = multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+        Canvas.SetLeft(QuickValueBox, Math.Clamp(location.X - width / 2, 4, Math.Max(4, GraphViewport.ActualWidth - width - 4)));
+        Canvas.SetTop(QuickValueBox, Math.Clamp(location.Y - 8, 4, Math.Max(4, GraphViewport.ActualHeight - (multiline ? 105 : 40))));
         QuickValueBox.DataContext = node;
         QuickValueBox.Text = value;
-        QuickValueBox.ToolTip = node.EditHint;
+        QuickValueBox.ClearValue(BorderBrushProperty);
+        QuickValueBox.ToolTip = argument is null ? node.EditHint : multiline ? "Enter 确认，Shift+Enter 换行，Esc 放弃" : "Enter 确认，Esc 放弃";
         QuickValueBox.Visibility = Visibility.Visible;
         QuickValueBox.Focus();
         QuickValueBox.SelectAll();
-        return true;
     }
 
     private void QuickValue_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key is not (Key.Enter or Key.Escape)) return;
+        if (e.Key == Key.Enter && QuickValueBox.AcceptsReturn && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
         e.Handled = true;
         if (FinishQuickEdit(e.Key == Key.Enter)) GraphViewport.Focus();
     }
@@ -265,11 +380,23 @@ public partial class EditorSurfaceControl
         if (QuickValueBox.DataContext is not NodeBaseViewModel node) return true;
         if (commit && !IsExecutionFrozen && SurfaceContext is not null &&
             Session?.Nodes.Contains(node) == true &&
-            !SurfaceContext.InspectorController.ApplyInline(node, QuickValueBox.Text) && !discardInvalid)
+            !(_editArgument is null ? SurfaceContext.InspectorController.ApplyInline(node, QuickValueBox.Text) :
+                node switch
+                {
+                    NumberNodeViewModel number => CommitQuickArgument(number, _editArgument),
+                    ValueToolNodeViewModel value => CommitToolArgument(value, _editArgument),
+                    IterationNodeViewModel range when int.TryParse(QuickValueBox.Text, out int value)
+                        && (_editArgument != "step" || value != 0) => SurfaceContext.InspectorController.ApplyExternal(range,
+                            () => range.SetBound(_editArgument,value)),
+                    _ => false
+                }) && !discardInvalid)
         {
+            QuickValueBox.SetResourceReference(BorderBrushProperty, "ValidationErrorBrush");
+            QuickValueBox.ToolTip = "输入无效，请检查类型或范围。Esc 放弃";
             QuickValueBox.SelectAll();
             return false;
         }
+        _editArgument = null;
         QuickValueBox.ClearValue(DataContextProperty);
         QuickValueBox.Visibility = Visibility.Collapsed;
         return true;

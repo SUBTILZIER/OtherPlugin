@@ -66,6 +66,9 @@ public sealed class NodeRegistry
                 IReadOnlyList<NodePinDefinition> pins = descriptor.Pins
                     .Select(pin => new NodePinDefinition(pin.Name, pin.Label, pin.Kind, pin.Direction))
                     .ToList();
+                var numeric = NumericCatalog.Find(descriptor.Kind);
+                var tool = ValueToolCatalog.Find(descriptor.Kind);
+                string hint = NodeGuide.Explain(descriptor.Kind);
                 return (INodeDefinition)new NodeDefinition(
                     descriptor.Kind,
                     descriptor.TypeKey,
@@ -73,7 +76,14 @@ public sealed class NodeRegistry
                     presentation.Category,
                     pins,
                     BuildSearchTags(descriptor.Kind, descriptor.TypeKey, presentation.Category, pins),
-                    InspectorSchemaKey(presentation.InspectorKind),
+                    IterationCatalog.IsControl(descriptor.Kind) ? descriptor.TypeKey :
+                        numeric?.TypeKey ?? tool?.TypeKey ?? InspectorSchemaKey(presentation.InspectorKind),
+                    defaultValues: numeric?.Arguments.ToDictionary(a => a.Name, a =>
+                        a.Initial.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+                        ?? tool?.Arguments.ToDictionary(a => a.Name, a => a.Initial)
+                        ?? (descriptor.Kind == NodeKind.ForRange ? IterationCatalog.RangeInputs.ToDictionary(a => a.Name, a =>
+                            a.Initial.ToString(global::System.Globalization.CultureInfo.InvariantCulture)) : null),
+                    validationHints: new Dictionary<string, string> { ["description"] = hint },
                     traits: descriptor.Traits,
                     canCreate: descriptor.CanCreate,
                     canDelete: descriptor.CanDelete,
@@ -95,6 +105,9 @@ public sealed class NodeRegistry
             .. category.Split('/', StringSplitOptions.RemoveEmptyEntries),
             .. pins.Select(pin => pin.Name),
             .. pins.Select(pin => pin.Label),
+            .. IterationCatalog.Tags(kind),
+            .. NumericCatalog.Find(kind)?.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [],
+            .. ValueToolCatalog.Find(kind)?.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [],
         ];
     }
 

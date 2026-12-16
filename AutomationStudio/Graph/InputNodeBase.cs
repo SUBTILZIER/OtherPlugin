@@ -47,7 +47,8 @@ public abstract class InputNodeBase : NodeBaseViewModel
 
     protected string TriggerDescription()
     {
-        string countLabel = TriggerCount == 0 ? "无限次" : $"{TriggerCount} 次";
-        return $"{countLabel} / 间隔 {TriggerIntervalMs}ms";
+        if (TriggerCount == 1) return "仅一次";
+        string countLabel = TriggerCount == 0 ? "持续" : $"{TriggerCount} 次";
+        return $"{countLabel} · 间隔 {TriggerIntervalMs} ms";
     }
 }

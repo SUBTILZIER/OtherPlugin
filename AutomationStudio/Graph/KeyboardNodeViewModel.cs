@@ -31,6 +31,7 @@ public sealed class KeyboardNodeViewModel : InputNodeBase
             PressReleaseMode.Click => "点击",
             _ => "按下",
         };
-        Description = $"{Key} / {modeLabel}\n{TriggerDescription()}";
+        string key = string.IsNullOrWhiteSpace(Key) ? "未设置按键" : Key;
+        Description = $"{key} · {modeLabel}\n{TriggerDescription()}";
     }
 }

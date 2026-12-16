@@ -176,6 +176,9 @@ public sealed partial class InspectorController : IDisposable
         new CommonNodeInspectorProvider(),
         new InputNodeInspectorProvider(),
         new ControlFlowInspectorProvider(),
+        new NumberInspectorProvider(),
+        new ValueToolInspectorProvider(),
+        new WaitInspectorProvider(),
     ];
     private INodeInspectorProvider? _activeStructuredProvider;
 
@@ -456,7 +459,11 @@ public sealed partial class InspectorController : IDisposable
 
         _disposed = true;
         _structuredInspector.FieldChanged -= StructuredInspectorFieldChanged;
+        _structuredInspector.ConfigureSchemaKeyResolver(null);
+        _structuredInspector.ConfigureSectionStateStore(null, null);
         _structuredInspector.Reset(null);
+        _displayedNode = null;
+        _activeStructuredProvider = null;
         if (ReferenceEquals(_structuredInspectorHost.DataContext, _structuredInspector))
             _structuredInspectorHost.DataContext = null;
     }
@@ -512,18 +519,18 @@ public sealed partial class InspectorController : IDisposable
                     _findImagePathTextBox.Text = findImage.ImagePath;
                     _findImageThresholdTextBox.Text = findImage.SimilarityThresholdPercent.ToString();
                     _findImageUseRegionCheckBox.IsChecked = findImage.UseRegion;
-                    _findImageRegionXTextBox.Text = findImage.RegionX.ToString("0.##");
-                    _findImageRegionYTextBox.Text = findImage.RegionY.ToString("0.##");
-                    _findImageRegionWidthTextBox.Text = findImage.RegionWidth.ToString("0.##");
-                    _findImageRegionHeightTextBox.Text = findImage.RegionHeight.ToString("0.##");
+                    _findImageRegionXTextBox.Text = findImage.RegionX.ToString("G");
+                    _findImageRegionYTextBox.Text = findImage.RegionY.ToString("G");
+                    _findImageRegionWidthTextBox.Text = findImage.RegionWidth.ToString("G");
+                    _findImageRegionHeightTextBox.Text = findImage.RegionHeight.ToString("G");
                     break;
 
                 case MouseClickNodeViewModel mouseNode:
                     if (!TryLoadStructuredInspector(mouseNode))
                     {
                         _mouseLeftInspectorPanel.Visibility = Visibility.Visible;
-                        _mousePositionXTextBox.Text = mouseNode.PositionX.ToString("0.##");
-                        _mousePositionYTextBox.Text = mouseNode.PositionY.ToString("0.##");
+                        _mousePositionXTextBox.Text = mouseNode.PositionX.ToString("G");
+                        _mousePositionYTextBox.Text = mouseNode.PositionY.ToString("G");
                         _mouseClickOperationModeComboBox.SelectedIndex = (int)mouseNode.OperationMode;
                         _mouseButtonComboBox.SelectedIndex = (int)mouseNode.MouseButton;
                         _mouseTriggerCountTextBox.Text = mouseNode.TriggerCount.ToString();
@@ -585,6 +592,10 @@ public sealed partial class InspectorController : IDisposable
                     }
                     break;
 
+                case IterationNodeViewModel iteration:
+                    TryLoadStructuredInspector(iteration);
+                    break;
+
                 case ForLoopNodeViewModel forLoopNode:
                     if (!TryLoadStructuredInspector(forLoopNode))
                     {
@@ -617,8 +628,8 @@ public sealed partial class InspectorController : IDisposable
                     if (!TryLoadStructuredInspector(moveNode))
                     {
                         _mouseMoveInspectorPanel.Visibility = Visibility.Visible;
-                        _mouseMovePositionXTextBox.Text = moveNode.PositionX.ToString("0.##");
-                        _mouseMovePositionYTextBox.Text = moveNode.PositionY.ToString("0.##");
+                        _mouseMovePositionXTextBox.Text = moveNode.PositionX.ToString("G");
+                        _mouseMovePositionYTextBox.Text = moveNode.PositionY.ToString("G");
                     }
                     break;
 
@@ -663,8 +674,15 @@ public sealed partial class InspectorController : IDisposable
                     LoadToDoNode(toDoNode);
                     break;
 
+                case ValueToolNodeViewModel valueTool:
+                    TryLoadStructuredInspector(valueTool);
+                    break;
+                case NumberNodeViewModel numberNode:
+                    TryLoadStructuredInspector(numberNode);
+                    break;
+
                 case CommonNodeViewModel commonNode:
-                    if (!TryLoadStructuredInspector(commonNode))
+                    if (!TryLoadStructuredInspector(commonNode) || _activeStructuredProvider is WaitInspectorProvider)
                     {
                         _commonInspectorPanel.Visibility = Visibility.Visible;
                         LoadCommonNode(commonNode);
@@ -722,6 +740,8 @@ public sealed partial class InspectorController : IDisposable
         if (_activeStructuredProvider is not null &&
             ReferenceEquals(_structuredInspector.Node, node))
         {
+            if (_activeStructuredProvider is WaitInspectorProvider && node is CommonNodeViewModel wait)
+                ApplyCommonNodeChanges(wait);
             _activeStructuredProvider.Apply(node, _structuredInspector);
             CompleteApply(node, before);
             return;
@@ -739,7 +759,8 @@ public sealed partial class InspectorController : IDisposable
                     findImage.SourceImagePath = _findImageSourcePathTextBox.Text.Trim();
                 if (!IsInputPinConnected(findImage, "image_path"))
                     findImage.ImagePath = _findImagePathTextBox.Text.Trim();
-                if (int.TryParse(_findImageThresholdTextBox.Text.Trim(), out var threshold) && threshold is >= 1 and <= 100)
+                if (!IsInputPinConnected(findImage, GraphCore.WaitInputs.Threshold) &&
+                    int.TryParse(_findImageThresholdTextBox.Text.Trim(), out var threshold) && threshold is >= 1 and <= 100)
                     findImage.SimilarityThresholdPercent = threshold;
                 findImage.UseRegion = _findImageUseRegionCheckBox.IsChecked == true;
                 if (TryFinite(_findImageRegionXTextBox.Text.Trim(), out var regionX))
@@ -980,6 +1001,12 @@ public sealed partial class InspectorController : IDisposable
 
         _activeStructuredProvider = provider;
         provider.Load(node, _structuredInspector);
+        foreach (var field in _structuredInspector.Sections.SelectMany(section => section.Fields).Where(f => !f.IsEnabled))
+        {
+            string pin = field.Key is "position_x" or "position_y" ? "position" : field.Key;
+            if (NumericSourceBuilder.SourcePin(_editorService, node, pin) is { } output)
+                field.SetSource(pin, output);
+        }
         _structuredInspectorHost.Visibility = Visibility.Visible;
         return true;
     }

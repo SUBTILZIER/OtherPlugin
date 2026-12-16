@@ -59,14 +59,8 @@ internal sealed class PythonEnvironmentService : IDisposable
 
     public async Task<bool> EnsureReadyAsync(IProgress<string> progress, CancellationToken ct)
     {
-        var (result, fromCache) = await GetEnvironmentResultAsync(progress, ct);
-        if (result.IsAvailable)
-        {
-            Logger.Info(fromCache
-                ? $"Python 环境正常（缓存）: {result.PythonPath}"
-                : $"Python 环境正常: {result.PythonPath}");
-            return true;
-        }
+        var (result, _) = await GetEnvironmentResultAsync(progress, ct);
+        if (result.IsAvailable) return true;
 
         if (result.BundledRuntimeExpected)
         {

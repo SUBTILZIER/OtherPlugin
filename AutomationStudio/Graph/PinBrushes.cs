@@ -13,6 +13,9 @@ public static class PinBrushes
     private static readonly SolidColorBrush BooleanBrush = MutableBrush(184, 45, 48);
     private static readonly SolidColorBrush Vector2DBrush = MutableBrush(80, 196, 114);
     private static readonly SolidColorBrush StringBrush = MutableBrush(202, 46, 165);
+    private static readonly SolidColorBrush IntegerBrush = MutableBrush(255, 173, 112);
+    private static readonly SolidColorBrush FloatBrush = MutableBrush(98, 222, 171);
+    private static readonly SolidColorBrush ArrayBrush = MutableBrush(181, 164, 255);
     private static readonly SolidColorBrush DefaultBrush = MutableBrush(190, 190, 190);
 
     static PinBrushes()
@@ -31,9 +34,11 @@ public static class PinBrushes
         PinKind.Boolean => BooleanBrush,
         PinKind.Vector2D => Vector2DBrush,
         PinKind.String or PinKind.Window or PinKind.Image => StringBrush,
-        PinKind.Integer or PinKind.Float => CompletionExecutionBrush,
+        PinKind.Integer => IntegerBrush,
+        PinKind.Float => FloatBrush,
+        _ when ArrayKinds.IsArray(kind) => ArrayBrush,
         PinKind.Color or PinKind.Rect => Vector2DBrush,
-        PinKind.DateTime or PinKind.Array => DefaultBrush,
+        PinKind.DateTime => DefaultBrush,
         _ => DefaultBrush,
     };
 
@@ -45,6 +50,9 @@ public static class PinBrushes
         SyncBrush(BooleanBrush, "EditorBooleanPinBrush");
         SyncBrush(Vector2DBrush, "EditorVectorPinBrush");
         SyncBrush(StringBrush, "EditorStringPinBrush");
+        SyncBrush(IntegerBrush, "EditorIntegerPinBrush");
+        SyncBrush(FloatBrush, "EditorFloatPinBrush");
+        SyncBrush(ArrayBrush, "EditorArrayPinBrush");
         SyncBrush(DefaultBrush, "EditorDefaultPinBrush");
     }
 

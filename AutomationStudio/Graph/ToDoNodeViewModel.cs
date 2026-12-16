@@ -49,8 +49,7 @@ public sealed class ToDoNodeViewModel : NodeBaseViewModel
         string target = string.IsNullOrWhiteSpace(TargetNodeTitle) && string.IsNullOrWhiteSpace(TargetNodeNumber)
             ? "未设置目标"
             : $"{TargetNodeTitle} {TargetNodeNumber}".Trim();
-        Description = ReturnAfterTarget
-            ? $"跳转到 {target}，完成后返回。"
-            : $"跳转到 {target}。";
+        if (InputPins.Any(p => p.IsData && p.HasConnection)) target = "由连线指定";
+        Description = ReturnAfterTarget ? $"{target}\n执行后返回" : target;
     }
 }

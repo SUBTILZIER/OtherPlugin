@@ -21,6 +21,7 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
     {
         AddInput("exec_in", "执行输入", PinKind.Execution);
         AddInput("image_path", "查找目标", PinKind.String);
+        AddInput(GraphCore.WaitInputs.Threshold, "阈值 %", PinKind.Float);
         AddOutput("exec_out", "执行输出", PinKind.Execution);
         AddOutput("result", "结果", PinKind.Boolean);
         AddOutput("center", "中心点", PinKind.Vector2D);
@@ -153,7 +154,8 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
         if (ImagePath?.StartsWith("asset://", StringComparison.OrdinalIgnoreCase) == true && target != "前置输入")
             target = "图库模板";
         string scope = UseRegion ? "选区" : SourceMode == ImageSearchSourceMode.ManualImage ? "源图" : "全屏";
-        Description = $"{target}\n{scope}  ·  {SimilarityThresholdPercent}%{(MultiScale ? "  ·  多尺度" : "")}{(MaxMatches > 1 ? $"  ·  ×{MaxMatches}" : "")}";
+        string threshold = FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection == true ? "动态阈值" : $"{SimilarityThresholdPercent}%";
+        Description = $"{target}\n{scope}  ·  {threshold}{(MultiScale ? "  ·  多尺度" : "")}{(MaxMatches > 1 ? $"  ·  ×{MaxMatches}" : "")}";
     }
 
     public void SyncSourceInputPin()

@@ -232,11 +232,6 @@ public sealed class GraphCallReferenceSyncService
                                     pair.First.Type == pair.Second.Type &&
                                     pair.First.DefaultValue == pair.Second.DefaultValue);
 
-    private static PinKind ToPinKind(GraphParameterType type) => type switch
-    {
-        GraphParameterType.Boolean => PinKind.Boolean,
-        GraphParameterType.Vector2D => PinKind.Vector2D,
-        _ => PinKind.String,
-    };
+    private static PinKind ToPinKind(GraphParameterType type) => GraphParameterDefinition.PinFor(type);
 
 }

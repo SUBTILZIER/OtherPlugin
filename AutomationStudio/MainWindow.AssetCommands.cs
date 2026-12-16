@@ -46,9 +46,15 @@ public partial class MainWindow
         if (dialog.ShowDialog(this) != true)
             return;
 
-        if (Path.GetExtension(dialog.FileName).Equals(".aspack", StringComparison.OrdinalIgnoreCase))
-            _ = ImportProjectAsync(dialog.FileName);
-        else ImportGraphFromPath(dialog.FileName);
+        ImportWorkspaceFile(dialog.FileName);
+    }
+
+    private void ImportWorkspaceFile(string path)
+    {
+        if (IsExecuting || _projectBusy || _isClosing) return;
+        if (Path.GetExtension(path).Equals(".aspack", StringComparison.OrdinalIgnoreCase))
+            _ = ImportProjectAsync(path);
+        else ImportGraphFromPath(path);
     }
 
     private void ImportGraphFromPath(string path)

@@ -8,6 +8,8 @@ internal sealed partial class FinalCodePreviewGenerator
 {
     private const int MaxDepth = 64;
     private const int MaxLines = 4000;
+    private const int MaxExpressionSteps = 20000;
+    private const int MaxCharacters = 512 * 1024;
 
     public FinalCodePreviewResult Generate(
         GraphExecutionPlan plan,
@@ -27,8 +29,16 @@ internal sealed partial class FinalCodePreviewGenerator
         {
             AppendLine(builder, $"# asset: {assetName}");
             AppendLine(builder, $"# graph kind: {graphKind}");
+            if (plan.Nodes.Any(n => GraphCore.NumericCatalog.Find(n.NodeKind) is not null))
+                AppendLine(builder, "# 同一步共用的输入只求值一次（v := 值）；不同步骤或下一轮会重新求值。");
             AppendLine(builder, string.Empty);
 
+            foreach (var declaration in plan.Variables)
+            {
+                string literal = ArrayKinds.IsArray(declaration.Type) || declaration.Type is PinKind.Integer or PinKind.Float or PinKind.Boolean
+                    ? declaration.Literal : Quote(declaration.Literal);
+                EmitLine(builder, state, 0, $"var {declaration.Scope}.{declaration.Name}: {declaration.Type} = {literal};");
+            }
             var entries = plan.Nodes.Where(node => node.NodeKind is NodeKind.Start or NodeKind.FunctionEntry or NodeKind.CustomEvent).ToList();
             if (entries.Count == 0)
             {
@@ -54,6 +64,8 @@ internal sealed partial class FinalCodePreviewGenerator
                 EmitLine(builder, state, 0, string.Empty);
             }
 
+            if (state.LineCount >= MaxLines || state.ExpressionSteps > MaxExpressionSteps || builder.Length >= MaxCharacters)
+                AppendLine(builder, "# 预览已截断，运行不受影响。");
             return new FinalCodePreviewResult(builder.ToString().TrimEnd(), null);
         }
         catch (Exception ex)
@@ -72,11 +84,10 @@ internal sealed partial class FinalCodePreviewGenerator
 
     private string DescribeNode(GraphRuntimeNode node, GraphExecutionPlan plan, GenerationState state)
     {
-        if (node.Disabled) return $"# 已禁用：{node.Title}";
         return node.NodeKind switch
         {
             NodeKind.PrintLog => $"print({ResolveStringInputExpression(plan, node, "message", node.PrintLogMessage ?? string.Empty, state)})",
-            NodeKind.Delay => $"delay({node.DelayMs})",
+            NodeKind.Delay => $"delay_ms({ResolveValueExpression(plan, node, "delay_ms", node.DelayMs.ToString(), state)})",
             NodeKind.MouseClick => FormatRepeat(node, $"mouse_{FormatMode(node.OperationMode)}({FormatMouseButton(node.MouseButton)}, position: {ResolveVectorInputExpression(plan, node, "position", node.PositionX, node.PositionY, state)})"),
             NodeKind.MouseMove => $"mouse_move({ResolveVectorInputExpression(plan, node, "position", node.PositionX, node.PositionY, state)})",
             NodeKind.GetMousePosition => "get_mouse_position() -> position, result",
@@ -85,32 +96,51 @@ internal sealed partial class FinalCodePreviewGenerator
             NodeKind.StartProgram => $"start_program({Quote(node.ProgramPath ?? string.Empty)})",
             NodeKind.KeyChord => FormatRepeat(node, $"key_chord_{FormatMode(node.OperationMode)}({Quote(node.Text ?? string.Empty)})"),
             NodeKind.SelectWindow => $"select_window({ResolveStringInputExpression(plan, node, "process_name", node.ProcessName ?? string.Empty, state)})",
-            NodeKind.WaitWindow => $"wait_window({ResolveStringInputExpression(plan, node, "process_name", node.Text ?? string.Empty, state)})",
+            NodeKind.WaitWindow => $"wait_window({ResolveStringInputExpression(plan, node, "process_name", node.Text ?? string.Empty, state)}, {WaitOptions(plan, node, state)})",
             NodeKind.CloseWindow => $"close_window({ResolveStringInputExpression(plan, node, "process_name", node.Text ?? string.Empty, state)})",
             NodeKind.WindowExists => $"window_exists({ResolveStringInputExpression(plan, node, "process_name", node.Text ?? string.Empty, state)})",
             NodeKind.GetForegroundWindow => "get_foreground_window()",
-            NodeKind.FindImage => $"find_image(target: {ResolveStringInputExpression(plan, node, "image_path", node.ImagePath ?? string.Empty, state)}, source: {ResolveStringInputExpression(plan, node, "source_image_path", node.SourceImagePath ?? string.Empty, state)})",
-            NodeKind.WaitImage => $"wait_image(target: {ResolveStringInputExpression(plan, node, "image_path", node.ImagePath ?? string.Empty, state)}, source: {ResolveStringInputExpression(plan, node, "source_image_path", node.SourceImagePath ?? string.Empty, state)})",
-            NodeKind.WaitImageDisappear => $"wait_image_disappear(target: {ResolveStringInputExpression(plan, node, "image_path", node.ImagePath ?? string.Empty, state)}, source: {ResolveStringInputExpression(plan, node, "source_image_path", node.SourceImagePath ?? string.Empty, state)})",
+            NodeKind.FindImage or NodeKind.WaitImage or NodeKind.WaitImageDisappear => DescribeImageNode(plan, node, state),
             NodeKind.ShowMessage => $"show_message({ResolveStringInputExpression(plan, node, "text", node.Text ?? string.Empty, state)})",
             NodeKind.SaveScreenshot => $"save_screenshot({ResolveStringInputExpression(plan, node, "path", node.Text ?? string.Empty, state)})",
             NodeKind.SetVariable when node.Variable is { } variable =>
-                $"{variable.Scope}.{variable.Name} = {ResolveStringInputExpression(plan, node, "input", variable.Literal, state)}",
+                $"{variable.Scope}.{variable.Name} = {ResolveValueExpression(plan, node, "input",
+                    ArrayKinds.IsArray(variable.Type) || variable.Type is PinKind.Integer or PinKind.Float or PinKind.Boolean ? variable.Literal : Quote(variable.Literal), state)}",
             NodeKind.GetVariable or NodeKind.Compare or NodeKind.BooleanAnd or NodeKind.BooleanOr or NodeKind.BooleanNot or NodeKind.StringConcat => ResolvePureNodeExpression(plan, node, state, 0, new HashSet<string>(StringComparer.Ordinal)),
             _ => FormatNode(node),
         };
     }
 
-    private static string NormalizeCompareOp(string? op) => (op ?? "Equal").ToLowerInvariant() switch
+    private string WaitOptions(GraphExecutionPlan plan, GraphRuntimeNode node, GenerationState state)
     {
-        "greaterthan" or ">" => ">",
-        "lessthan" or "<" => "<",
-        "greaterorequal" or ">=" => ">=",
-        "lessorequal" or "<=" => "<=",
-        "notequal" or "!=" => "!=",
-        "contains" => "contains",
-        _ => "==",
-    };
+        string timeout = ResolveValueExpression(plan, node, GraphCore.WaitInputs.Timeout,
+            GraphCore.WaitInputs.TimeoutOrDefault(node.Number).ToString(), state);
+        string interval = ResolveValueExpression(plan, node, GraphCore.WaitInputs.Interval,
+            GraphCore.WaitInputs.IntervalOrDefault(node.NodeKind, node.Number2).ToString(), state);
+        return $"timeout_ms: {timeout}, interval_ms: {interval}";
+    }
+
+    private string DescribeImageNode(GraphExecutionPlan plan, GraphRuntimeNode node, GenerationState state)
+    {
+        bool wait = node.NodeKind != NodeKind.FindImage;
+        string operation = node.NodeKind switch
+        {
+            NodeKind.WaitImage => "wait_image",
+            NodeKind.WaitImageDisappear => "wait_image_disappear",
+            _ => "find_image",
+        };
+        string target = ResolveStringInputExpression(plan, node, "image_path", (wait ? node.Text : node.ImagePath) ?? "", state);
+        bool manual = wait ? string.Equals(node.Text2, nameof(ImageSearchSourceMode.ManualImage), StringComparison.OrdinalIgnoreCase)
+            : node.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage;
+        string source = manual ? ResolveStringInputExpression(plan, node, "source_image_path",
+            (wait ? node.Text3 : node.SourceImagePath) ?? "", state) : "screen";
+        int fallback = GraphCore.WaitInputs.ThresholdOrDefault(wait ? node.Number3 : node.SimilarityThresholdPercent);
+        string timing = wait ? ", " + WaitOptions(plan, node, state) : "";
+        string threshold = ResolveValueExpression(plan, node, GraphCore.WaitInputs.Threshold, fallback.ToString(), state);
+        return $"{operation}(target: {target}, source: {source}{timing}, threshold_percent: {threshold})";
+    }
+
+    private static string NormalizeCompareOp(string? op) => GraphCore.ValueComparison.Resolve(op).Symbol;
 
     private static string FormatNode(GraphRuntimeNode node) =>
         string.IsNullOrWhiteSpace(node.NodeNumber) ? node.Title : $"{node.Title} {node.NodeNumber}";
@@ -144,34 +174,21 @@ internal sealed partial class FinalCodePreviewGenerator
         _ => "left",
     };
 
-    private static string FormatCall(GraphRuntimeNode node) =>
-        string.IsNullOrWhiteSpace(node.NodeNumber) ? node.Title : $"{node.Title} {node.NodeNumber}";
+    private static string OutputReference(GraphRuntimeNode node) =>
+        string.IsNullOrWhiteSpace(node.NodeNumber) ? node.Id : node.NodeNumber;
 
     private static string ParameterLabel(GraphRuntimeParameter parameter) =>
         string.IsNullOrWhiteSpace(parameter.Name) ? parameter.Id : parameter.Name;
 
     private static string GetOutputLabel(GraphRuntimeNode node, string pinName)
     {
-        GraphRuntimeParameter? parameter = node.Parameters.FirstOrDefault(parameter => parameter.Id == pinName);
-        if (parameter is not null)
-            return ParameterLabel(parameter);
-
-        return pinName switch
-        {
-            "result" => "result",
-            "position" => "position",
-            "process_name" => "process_name",
-            "window_title" => "window_title",
-            "image_path" => "image_path",
-            "center" => "center",
-            "value" => "value",
-            _ => pinName,
-        };
+        var parameters = node.NodeKind == NodeKind.FunctionCall ? node.OutputParameters : node.Parameters;
+        return parameters.FirstOrDefault(p => p.Id == pinName) is { } parameter ? ParameterLabel(parameter) : pinName;
     }
 
     private static string Quote(string value) => $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n")}\"";
 
-    private static string FormatPoint(double x, double y) => $"({x:0.##}, {y:0.##})";
+    private static string FormatPoint(double x, double y) => FormattableString.Invariant($"({x:0.##}, {y:0.##})");
 
     private static string FormatVectorDefault(string value)
     {
@@ -186,26 +203,16 @@ internal sealed partial class FinalCodePreviewGenerator
         return string.IsNullOrWhiteSpace(value) ? "(0, 0)" : value;
     }
 
-    private static PinKind ToPinKind(GraphParameterType type) => type switch
-    {
-        GraphParameterType.Boolean => PinKind.Boolean,
-        GraphParameterType.Vector2D => PinKind.Vector2D,
-        _ => PinKind.String,
-    };
-
-    private static GraphParameterType ToParameterType(PinKind kind) => kind switch
-    {
-        PinKind.Boolean => GraphParameterType.Boolean,
-        PinKind.Vector2D => GraphParameterType.Vector2D,
-        _ => GraphParameterType.String,
-    };
-
     private static void AppendLine(StringBuilder builder, string line) => builder.AppendLine(line);
 
     private static void EmitLine(StringBuilder builder, GenerationState state, int depth, string line)
     {
-        if (state.LineCount >= MaxLines)
+        if (state.LineCount >= MaxLines) return;
+        if (builder.Length + line.Length > MaxCharacters)
+        {
+            state.LineCount = MaxLines;
             return;
+        }
 
         if (string.IsNullOrEmpty(line))
         {
@@ -235,8 +242,16 @@ internal sealed partial class FinalCodePreviewGenerator
         IReadOnlyDictionary<string, string> functionNames,
         IReadOnlyDictionary<string, RuntimeCustomEventTarget> customEvents)
     {
-        private static readonly IReadOnlyDictionary<string, string> EmptyParameterBindings = new Dictionary<string, string>(StringComparer.Ordinal);
-        private readonly Stack<IReadOnlyDictionary<string, string>> _parameterBindings = [];
+        private readonly Dictionary<GraphExecutionPlan, Dictionary<string, int>> _users = new(ReferenceEqualityComparer.Instance);
+        public Dictionary<string, string> Locals { get; } = new(StringComparer.Ordinal);
+        public int ExpressionSteps;
+        public int Users(GraphExecutionPlan plan, string sourceId)
+        {
+            if (!_users.TryGetValue(plan, out var counts))
+                _users[plan] = counts = plan.Connections.Where(c => c.SourcePinKind != PinKind.Execution)
+                    .GroupBy(c => c.SourceNodeId).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+            return counts.GetValueOrDefault(sourceId);
+        }
 
         public IReadOnlyDictionary<string, GraphExecutionPlan> FunctionPlans { get; } = functionPlans;
         public IReadOnlyDictionary<string, string> FunctionNames { get; } = functionNames;
@@ -244,22 +259,6 @@ internal sealed partial class FinalCodePreviewGenerator
         public HashSet<string> CallStack { get; } = new(StringComparer.Ordinal);
         public int LineCount { get; set; }
         public bool LastLineWasBlank { get; set; }
-
-        public bool TryGetParameterBinding(string parameterId, out string expression)
-        {
-            expression = string.Empty;
-            var bindings = _parameterBindings.Count == 0 ? EmptyParameterBindings : _parameterBindings.Peek();
-            return bindings.TryGetValue(parameterId, out expression!);
-        }
-
-        public void PushParameterBindings(IReadOnlyDictionary<string, string> bindings) =>
-            _parameterBindings.Push(bindings);
-
-        public void PopParameterBindings()
-        {
-            if (_parameterBindings.Count > 0)
-                _parameterBindings.Pop();
-        }
     }
 }
 

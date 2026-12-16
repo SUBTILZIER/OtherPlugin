@@ -89,18 +89,26 @@
                                           RecognizesAccessKey="True" />
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsEnabled" Value="True"/>
+                                <Condition Property="IsMouseOver" Value="True"/>
+                            </MultiTrigger.Conditions>
                             <Setter TargetName="ButtonChrome" Property="Background" Value="{DynamicResource EditorPanelCardHoverBrush}" />
                             <Setter TargetName="ButtonChrome" Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}" />
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsEnabled" Value="True"/>
+                                <Condition Property="IsPressed" Value="True"/>
+                            </MultiTrigger.Conditions>
                             <Setter TargetName="ButtonChrome" Property="Background" Value="{DynamicResource EditorListSelectedBrush}" />
-                        </Trigger>
+                        </MultiTrigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="ButtonChrome" Property="BorderBrush" Value="{DynamicResource EditorSelectedAccentBrush}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.45" />
+                            <Setter Property="Foreground" Value="{DynamicResource DisabledForegroundBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -160,9 +168,68 @@
                 <Setter Property="Data" Value="{StaticResource Glyph.Workflow}"/>
                 <Setter Property="Stroke" Value="{DynamicResource NodeEntryBrush}"/>
             </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Text">
+                <Setter Property="Data" Value="{StaticResource Glyph.Format}"/>
+                <Setter Property="Stroke" Value="{DynamicResource EditorStringPinBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Data">
+                <Setter Property="Data" Value="{StaticResource Glyph.List}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeVariableBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Math">
+                <Setter Property="Data" Value="{StaticResource Glyph.Math}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeMathBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Random">
+                <Setter Property="Data" Value="{StaticResource Glyph.Dice}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeMathBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="GetVariable">
+                <Setter Property="Data" Value="{StaticResource Glyph.Variable}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeVariableBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="SetVariable">
+                <Setter Property="Data" Value="{StaticResource Glyph.Variable}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeVariableBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="ForEachLoop">
+                <Setter Property="Data" Value="{StaticResource Glyph.List}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeVariableBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="ForRange">
+                <Setter Property="Data" Value="{StaticResource Glyph.Number}"/>
+                <Setter Property="Stroke" Value="{DynamicResource NodeMathBrush}"/>
+            </DataTrigger>
             <DataTrigger Binding="{Binding NodeKind}" Value="Delay">
                 <Setter Property="Data" Value="{StaticResource Glyph.Time}"/>
                 <Setter Property="Stroke" Value="{DynamicResource NodeActionBrush}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Fixed anchor size; use one shape instead of two live shapes inside
+         a Grid per pin. Both paths keep the connection centre at (6, 6). -->
+    <EllipseGeometry x:Key="DataPinShape" Center="6,6" RadiusX="4.8" RadiusY="4.8"/>
+    <Geometry x:Key="ArrayPinShape">M1,1 H4.8 V4.8 H1 Z M7.2,1 H11 V4.8 H7.2 Z M1,7.2 H4.8 V11 H1 Z M7.2,7.2 H11 V11 H7.2 Z</Geometry>
+    <Geometry x:Key="ExecPinShape">M2,1 L11,6 L2,11 Z</Geometry>
+    <Style x:Key="GraphPinGlyph" TargetType="Path">
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="Stretch" Value="None"/>
+        <Setter Property="SnapsToDevicePixels" Value="False"/>
+        <Setter Property="StrokeLineJoin" Value="Round"/>
+        <Setter Property="Stroke" Value="{Binding PinBrush}"/>
+        <Setter Property="Fill" Value="{Binding PinFillBrush}"/>
+        <Setter Property="Data" Value="{StaticResource DataPinShape}"/>
+        <Setter Property="StrokeThickness" Value="1.45"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsArray}" Value="True">
+                <Setter Property="Data" Value="{StaticResource ArrayPinShape}"/>
+                <Setter Property="StrokeThickness" Value="1.05"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsExecution}" Value="True">
+                <Setter Property="Data" Value="{StaticResource ExecPinShape}"/>
+                <Setter Property="StrokeThickness" Value="1.3"/>
             </DataTrigger>
         </Style.Triggers>
     </Style>
@@ -182,12 +249,19 @@
                         <DataTrigger Binding="{Binding CanLink}" Value="True">
                             <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource EditorSectionHeaderAccentBrush}"/>
                         </DataTrigger>
+                        <DataTrigger Binding="{Binding OfferRounding}" Value="True">
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource CompileDirtyBackgroundBrush}"/>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding CanLink}" Value="False">
                             <Setter Property="Opacity" Value="0.30"/>
                         </DataTrigger>
-                        <Trigger Property="IsMouseOver" Value="True">
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsEnabled" Value="True"/>
+                                <Condition Property="IsMouseOver" Value="True"/>
+                            </MultiTrigger.Conditions>
                             <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource EditorListSelectedBrush}"/>
-                        </Trigger>
+                        </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

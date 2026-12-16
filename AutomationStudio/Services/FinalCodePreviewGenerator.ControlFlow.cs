@@ -14,72 +14,100 @@ internal sealed partial class FinalCodePreviewGenerator
         EmitChain(plan, scopeKey, sourceNode, sourcePinName, builder, state, depth, stack);
     }
 
-    private void EmitChain(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode sourceNode, string sourcePinName, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
+    // Follow long linear chains iteratively. Only nested branches, loops and
+    // calls use recursion; each restores the active path when it returns.
+    private void EmitChain(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode sourceNode, string sourcePinName,
+        StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
     {
-        if (state.LineCount >= MaxLines)
-            return;
         if (depth > MaxDepth)
         {
-            EmitLine(builder, state, depth, "# depth limit reached");
+            EmitLine(builder, state, depth, "# 预览嵌套深度达到上限");
             return;
         }
-
-        GraphRuntimeConnection? connection = plan.Index.GetExecutionConnection(sourceNode.Id, sourcePinName);
-        if (connection is null)
-            return;
-        GraphRuntimeNode? node = plan.Index.GetNode(connection.TargetNodeId);
-        if (node is null)
+        var entered = new List<string>();
+        try
         {
-            EmitLine(builder, state, depth, $"# broken exec link: {FormatNode(sourceNode)}.{sourcePinName} -> {connection.TargetNodeId}.{connection.TargetPinName}");
-            return;
-        }
+            while (state.LineCount < MaxLines && plan.Index.GetExecutionConnection(sourceNode.Id, sourcePinName) is { } connection)
+            {
+                if (plan.Index.GetNode(connection.TargetNodeId) is not { } node)
+                {
+                    EmitLine(builder, state, depth, $"# broken exec link: {FormatNode(sourceNode)}.{sourcePinName} -> {connection.TargetNodeId}");
+                    break;
+                }
 
-        string stackKey = $"{scopeKey}:{node.Id}";
-        if (!stack.Add(stackKey))
-        {
-            EmitLine(builder, state, depth, $"# loop detected: {FormatNode(node)}");
-            return;
+                string key = $"{scopeKey}:{node.Id}";
+                if (!stack.Add(key))
+                {
+                    EmitLine(builder, state, depth, $"# loop detected: {FormatNode(node)}");
+                    break;
+                }
+                entered.Add(key);
+                sourceNode = node;
+                sourcePinName = "exec_out";
+                state.Locals.Clear();
+                if (node.Disabled)
+                {
+                    EmitLine(builder, state, depth, $"# 已禁用：{node.Title}");
+                    continue;
+                }
+                switch (node.NodeKind)
+                {
+                    case NodeKind.Reroute:
+                        sourcePinName = "out";
+                        continue;
+                    case NodeKind.If:
+                        EmitIf(plan, scopeKey, node, builder, state, depth, stack);
+                        return;
+                    case NodeKind.LoopBreak:
+                    case NodeKind.LoopContinue:
+                        EmitLine(builder, state, depth, node.NodeKind == NodeKind.LoopBreak ? "break;" : "continue;");
+                        return;
+                    case NodeKind.ForRange:
+                    case NodeKind.ForEachLoop:
+                        EmitIndexedLoop(plan, scopeKey, node, builder, state, depth, stack);
+                        sourcePinName = "exec_completed";
+                        break;
+                    case NodeKind.ForLoop:
+                        EmitFor(plan, scopeKey, node, builder, state, depth, stack);
+                        sourcePinName = "exec_completed";
+                        break;
+                    case NodeKind.WhileLoop:
+                        EmitWhile(plan, scopeKey, node, builder, state, depth, stack);
+                        sourcePinName = "exec_completed";
+                        break;
+                    case NodeKind.ToDo:
+                        EmitToDo(plan, node, builder, state, depth);
+                        if (!node.ReturnAfterTarget) return;
+                        break;
+                    case NodeKind.MultiThread:
+                        EmitMultiThread(plan, scopeKey, node, builder, state, depth, stack);
+                        return;
+                    case NodeKind.FunctionCall:
+                        EmitFunctionCall(plan, node, builder, state, depth, stack);
+                        break;
+                    case NodeKind.CustomEventCall:
+                        EmitCustomEventCall(plan, scopeKey, node, builder, state, depth, stack);
+                        break;
+                    case NodeKind.Start:
+                    case NodeKind.CustomEvent:
+                        EmitLine(builder, state, depth, $"# {FormatNode(node)}");
+                        break;
+                    case NodeKind.FunctionEntry:
+                        continue;
+                    case NodeKind.FunctionReturn:
+                        string values = FormatParameterAssignments(plan, node, state);
+                        EmitLine(builder, state, depth, string.IsNullOrWhiteSpace(values) ? "return;" : $"return {values};");
+                        return;
+                    default:
+                        string prefix = state.Users(plan, node.Id) > 0 ? $"{OutputReference(node)} = " : "";
+                        EmitLine(builder, state, depth, prefix + DescribeNode(node, plan, state));
+                        break;
+                }
+                if (plan.Index.GetExecutionConnection(sourceNode.Id, sourcePinName) is not null)
+                    EmitBlankLine(builder, state);
+            }
         }
-
-        try { EmitNode(plan, scopeKey, node, builder, state, depth, stack); }
-        finally { stack.Remove(stackKey); }
-    }
-
-    private void EmitNode(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
-    {
-        switch (node.NodeKind)
-        {
-            case NodeKind.Reroute: EmitChain(plan, scopeKey, node, "out", builder, state, depth, stack); return;
-            case NodeKind.If: EmitIf(plan, scopeKey, node, builder, state, depth, stack); return;
-            case NodeKind.ForLoop: EmitFor(plan, scopeKey, node, builder, state, depth, stack); return;
-            case NodeKind.WhileLoop: EmitWhile(plan, scopeKey, node, builder, state, depth, stack); return;
-            case NodeKind.ToDo: EmitToDo(plan, node, builder, state, depth); return;
-            case NodeKind.MultiThread: EmitMultiThread(plan, scopeKey, node, builder, state, depth, stack); return;
-            case NodeKind.FunctionCall:
-                EmitFunctionCall(plan, node, builder, state, depth, stack);
-                EmitNextChain(plan, scopeKey, node, "exec_out", builder, state, depth, stack);
-                return;
-            case NodeKind.CustomEventCall:
-                EmitCustomEventCall(plan, scopeKey, node, builder, state, depth, stack);
-                EmitNextChain(plan, scopeKey, node, "exec_out", builder, state, depth, stack);
-                return;
-            case NodeKind.Start:
-            case NodeKind.CustomEvent:
-                EmitLine(builder, state, depth, $"# {FormatNode(node)}");
-                EmitNextChain(plan, scopeKey, node, "exec_out", builder, state, depth, stack);
-                return;
-            case NodeKind.FunctionEntry:
-                EmitChain(plan, scopeKey, node, "exec_out", builder, state, depth, stack);
-                return;
-            case NodeKind.FunctionReturn:
-                string returnValues = FormatParameterAssignments(plan, node, state);
-                EmitLine(builder, state, depth, string.IsNullOrWhiteSpace(returnValues) ? "return;" : $"return {returnValues};");
-                return;
-            default:
-                EmitLine(builder, state, depth, DescribeNode(node, plan, state));
-                EmitNextChain(plan, scopeKey, node, "exec_out", builder, state, depth, stack);
-                return;
-        }
+        finally { foreach (var key in entered) stack.Remove(key); }
     }
 
     private void EmitIf(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
@@ -91,22 +119,54 @@ internal sealed partial class FinalCodePreviewGenerator
         EmitLine(builder, state, depth, "}");
     }
 
+    private void EmitIndexedLoop(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node,
+        StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
+    {
+        string output = OutputReference(node);
+        string source;
+        if (node.NodeKind == NodeKind.ForEachLoop)
+        {
+            var items = ResolveValueExpression(plan, node, "items", node.ValueInputs?.GetValueOrDefault("items") ?? "[]", state);
+            source = $"({output}.index, {output}.item) in enumerate(snapshot({items}))";
+        }
+        else
+        {
+            var bounds = GraphCore.IterationCatalog.RangeInputs.Select(arg => ResolveValueExpression(plan, node,
+                arg.Name, NumericDefault(node, arg), state));
+            source = $"{output}.index in range_inclusive({string.Join(", ", bounds)})";
+        }
+        EmitLine(builder, state, depth, $"{output}.count = 0;");
+        EmitLine(builder, state, depth, $"for ({source}) {{");
+        state.Locals.Clear();
+        if (node.ConditionValue || plan.Index.HasInputConnection(node.Id, "end_condition"))
+        {
+            string stop = ResolveValueExpression(plan, node, "end_condition", node.ConditionValue ? "true" : "false", state);
+            EmitLine(builder, state, depth + 1, $"if ({stop}) break;");
+        }
+        EmitLine(builder, state, depth + 1, $"{output}.count++;");
+        EmitChain(plan, scopeKey, node, "exec_loop_body", builder, state, depth + 1, stack);
+        EmitLine(builder, state, depth, "}");
+    }
+
     private void EmitFor(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
     {
         string endCondition = ResolveValueExpression(plan, node, "end_condition", node.ConditionValue ? "true" : "false", state);
-        EmitLine(builder, state, depth, $"for (...; end_condition = {endCondition}; ...) {{");
+        state.Locals.Clear(); // Loop count is sampled at entry, condition on each iteration.
+        string count = ResolveValueExpression(plan, node, "loop_count", node.LoopCount.ToString(), state);
+        EmitLine(builder, state, depth, $"for ({OutputReference(node)}.index in range({count}); end_condition = {endCondition}) {{");
         EmitChain(plan, scopeKey, node, "exec_loop_body", builder, state, depth + 1, stack);
         EmitLine(builder, state, depth, "}");
-        EmitNextChain(plan, scopeKey, node, "exec_completed", builder, state, depth, stack);
     }
 
     private void EmitWhile(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
     {
         string condition = ResolveValueExpression(plan, node, "condition", node.ConditionValue ? "true" : "false", state);
-        EmitLine(builder, state, depth, $"while (!({condition})) {{");
+        state.Locals.Clear();
+        string limit = node.WhileLoopMode == WhileLoopMode.Infinite ? "infinite" :
+            ResolveValueExpression(plan, node, "max_iterations", (node.MaxIterations > 0 ? node.MaxIterations : 10000).ToString(), state);
+        EmitLine(builder, state, depth, $"while (!({condition}); max_iterations = {limit}) {{");
         EmitChain(plan, scopeKey, node, "exec_loop_body", builder, state, depth + 1, stack);
         EmitLine(builder, state, depth, "}");
-        EmitNextChain(plan, scopeKey, node, "exec_completed", builder, state, depth, stack);
     }
 
     private void EmitToDo(GraphExecutionPlan plan, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth)
@@ -118,7 +178,7 @@ internal sealed partial class FinalCodePreviewGenerator
 
     private void EmitMultiThread(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
     {
-        int threadCount = Math.Max(MultiThreadNodeViewModel.MinimumThreadOutputCount, node.ThreadOutputCount);
+        int threadCount = Math.Clamp(node.ThreadOutputCount, MultiThreadNodeViewModel.MinimumThreadOutputCount, MaxLines);
         EmitLine(builder, state, depth, $"result = parallel_wait_all {{ // {FormatNode(node)}");
         for (int i = 1; i <= threadCount; i++)
         {
@@ -140,7 +200,7 @@ internal sealed partial class FinalCodePreviewGenerator
     private void EmitFunctionCall(GraphExecutionPlan callerPlan, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
     {
         string functionId = node.FunctionId ?? string.Empty;
-        string functionName = state.FunctionNames.TryGetValue(functionId, out string? name) ? name : FormatCall(node);
+        string functionName = state.FunctionNames.TryGetValue(functionId, out string? name) ? name : FormatNode(node);
         string arguments = FormatParameterAssignments(callerPlan, node, state);
         if (string.IsNullOrWhiteSpace(functionId) || !state.FunctionPlans.TryGetValue(functionId, out var functionPlan))
         {
@@ -163,10 +223,9 @@ internal sealed partial class FinalCodePreviewGenerator
                 EmitLine(builder, state, depth, $"call {functionName}({arguments}); # invalid function graph");
                 return;
             }
-            EmitLine(builder, state, depth, $"function_call {functionName}({arguments}) {{");
-            state.PushParameterBindings(BuildParameterBindings(callerPlan, node, entry, state));
-            try { EmitChain(functionPlan, callStackKey, entry, "exec_out", builder, state, depth + 1, stack); }
-            finally { state.PopParameterBindings(); }
+            string receiver = node.OutputParameters.Count > 0 ? $"{OutputReference(node)} = " : "";
+            EmitLine(builder, state, depth, $"{receiver}function_call {functionName}({arguments}) {{");
+            EmitChain(functionPlan, callStackKey, entry, "exec_out", builder, state, depth + 1, stack);
             EmitLine(builder, state, depth, "}");
         }
         finally { state.CallStack.Remove(callStackKey); }
@@ -186,23 +245,21 @@ internal sealed partial class FinalCodePreviewGenerator
         entry ??= string.IsNullOrWhiteSpace(eventId) ? null : plan.Index.GetCustomEvent(eventId);
         if (entry is null)
         {
-            EmitLine(builder, state, depth, $"event_call {FormatCall(node)}({arguments}); # custom event not found");
+            EmitLine(builder, state, depth, $"event_call {FormatNode(node)}({arguments}); # custom event not found");
             return;
         }
 
         string callStackKey = $"{scopeKey}:custom_event:{eventId}";
         if (!state.CallStack.Add(callStackKey))
         {
-            EmitLine(builder, state, depth, $"event_call {FormatCall(node)}({arguments}); # recursive event omitted");
+            EmitLine(builder, state, depth, $"event_call {FormatNode(node)}({arguments}); # recursive event omitted");
             return;
         }
 
         try
         {
             EmitLine(builder, state, depth, $"event_call {FormatNode(entry)}({arguments}) {{");
-            state.PushParameterBindings(BuildParameterBindings(plan, node, entry, state));
-            try { EmitChain(eventPlan, $"custom_event:{eventId}", entry, "exec_out", builder, state, depth + 1, stack); }
-            finally { state.PopParameterBindings(); }
+            EmitChain(eventPlan, $"custom_event:{eventId}", entry, "exec_out", builder, state, depth + 1, stack);
             EmitLine(builder, state, depth, "}");
         }
         finally { state.CallStack.Remove(callStackKey); }

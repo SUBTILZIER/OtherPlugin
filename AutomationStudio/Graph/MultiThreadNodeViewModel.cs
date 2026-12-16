@@ -47,7 +47,7 @@ public sealed class MultiThreadNodeViewModel : NodeBaseViewModel
 
     public override void RefreshDescription()
     {
-        Description = $"并行线程 {ThreadOutputCount} 个，全部完成后继续。";
+        Description = $"并行 {ThreadOutputCount} 路\n等待全部完成";
     }
 
     public override bool AddDynamicPin()

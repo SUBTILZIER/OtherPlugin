@@ -14,14 +14,14 @@ public sealed class PrintLogNodeExecutor : INodeExecutor
         {
             if (hasConnection)
             {
-                Logger.Warn("打印log：消息输入已连接，但上游没有输出。继续执行。");
-                return NodeExecutionResult.Warn($"打印log未执行：{request.Node.Title} 上游消息缺失");
+                Logger.Warn("打印日志：消息输入已连接，但上游没有输出。继续执行。");
+                return NodeExecutionResult.Warn($"打印日志未执行：{request.Node.Title} 上游消息缺失");
             }
 
             message = request.Node.PrintLogMessage ?? string.Empty;
         }
 
-        Logger.Info($"打印log：{message}");
+        Logger.Print(message);
         return NodeExecutionResult.Ok($"已输出：{message}");
     }
 }

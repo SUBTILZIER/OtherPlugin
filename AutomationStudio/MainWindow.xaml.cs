@@ -130,7 +130,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow()
     {
         LoadAppSettings();
-        _graphImportDropController = new GraphImportDropController(this, ImportGraphFromPath);
+        _graphImportDropController = new GraphImportDropController(this, ImportWorkspaceFile);
         DataContext = this;
         _graphCompileService = new GraphCompileService(_callableGraphResolver);
         var wpfRuntimeUi = new WpfRuntimeUiAdapter(this);
@@ -138,6 +138,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _runtimeAdapters = new Adapters.RuntimeAdapters(_pythonEnvironmentService, wpfRuntimeUi);
         _runtimeExecutor = new Runtime.GraphRuntimeExecutor(_runtimeAdapters, _nodeRegistry) { Journal = _journal };
         InitializeComponent();
+        LogEntryDocumentRenderer.TrackDpi(this, LogRichTextBox);
         // Keep the whole title bar and drawer on screen at the current desktop DPI.
         Width = Math.Min(Width, Math.Max(MinWidth, SystemParameters.WorkArea.Width - 24));
         Height = Math.Min(Height, Math.Max(MinHeight, SystemParameters.WorkArea.Height - 24));
@@ -202,6 +203,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (IsExecuting) _journalTimer.Start();
             else _journalTimer.Stop();
             PumpJournal();
+            ClearTraceButton.IsEnabled = !IsExecuting && _steps.Length != 0;
             RefreshDebugControls();
             StopExecutionButton.Visibility = IsExecuting ? Visibility.Visible : Visibility.Collapsed;
             StopExecutionButton.ToolTip = isManualDebugRunning && isHotkeyRunActive
@@ -363,6 +365,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         bool script = _activeContentAsset?.Kind == ContentAssetKind.Script;
         CommandStrip.Visibility = _focusMode && !IsExecuting ? Visibility.Collapsed : Visibility.Visible;
         RestoreFocusButton.Visibility = _focusMode ? Visibility.Visible : Visibility.Collapsed;
+        RefreshToolDensity();
         GraphTools.Visibility = hasEditor ? Visibility.Visible : Visibility.Collapsed;
         EditorActionToolbarGroup.Visibility = hasEditor || IsExecuting ? Visibility.Visible : Visibility.Collapsed;
         RunOptionsButton.Visibility = RunGraphButton.Visibility = script && !IsExecuting ? Visibility.Visible : Visibility.Collapsed;
@@ -372,7 +375,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         AddNodeButton.IsEnabled = hasGraph && !IsExecuting;
         ArrangeButton.IsEnabled = hasGraph && !IsExecuting && _editorService.Nodes.Count >= 2;
         FitButton.IsEnabled = SearchGraphButton.IsEnabled = CodeButton.IsEnabled = hasGraph;
-        FileMenuButton.IsEnabled = SaveButton.IsEnabled = NewAssetButton.IsEnabled = !IsExecuting;
+        FileMenuButton.IsEnabled = SaveButton.IsEnabled = NewAssetButton.IsEnabled = RunEditBadge.IsEnabled = !IsExecuting;
         EditorWindowBar.IsEnabled = AssetsPanel.IsEnabled = EmptyEditorPanel.IsEnabled = !IsExecuting;
         MousePickButton.IsEnabled = !IsExecuting;
         FocusButton.IsEnabled = hasEditor;

@@ -7,6 +7,7 @@ public sealed record GraphExecutionPlan(
     IReadOnlyList<GraphRuntimeConnection> Connections)
 {
     internal string GraphId { get; init; } = string.Empty;
+    internal IReadOnlyList<VariableBinding> Variables { get; init; } = [];
     private GraphExecutionIndex? _index;
 
     internal GraphExecutionIndex Index => _index ??= new GraphExecutionIndex(Nodes, Connections);
@@ -170,6 +171,11 @@ public sealed record GraphRuntimeNode(
     string? ProcessName)
 {
     public VariableBinding? Variable { get; init; }
+    public PinKind? ArrayKind { get; init; }
+    public IReadOnlyDictionary<string, string>? ValueInputs { get; init; }
+    internal GraphCore.TextPattern? Pattern { get; init; }
+    public IReadOnlyDictionary<string, double>? NumericInputs { get; init; }
+    internal IReadOnlyDictionary<string, string>? PinLabels { get; init; }
     public bool Disabled { get; init; }
     public bool Breakpoint { get; init; }
 

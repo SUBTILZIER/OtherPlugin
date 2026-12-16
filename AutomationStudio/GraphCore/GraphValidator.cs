@@ -49,7 +49,7 @@ public sealed class GraphValidator
         ValidateNodeNumbers(plan, issues);
         ValidateConnectionEndpoints(plan, issues);
         ValidateConnectionTypes(plan, issues);
-        ValidateVariables(plan, issues);
+        ValidateDataFlow(plan, issues);
         ValidateConnectionMultiplicity(plan, issues);
         ValidateMultiThreadNodes(plan, issues);
         if (entryKind == GraphPlanEntryKind.MainEvent &&
@@ -60,7 +60,6 @@ public sealed class GraphValidator
         }
         ValidateToDoTargets(plan, issues);
         ValidateRequiredParameters(plan, issues);
-        ValidateHighRiskRuntimeInputs(plan, issues);
         return new GraphValidationResult(issues);
     }
 
@@ -128,9 +127,78 @@ public sealed class GraphValidator
         }
     }
 
+    internal static void ValidateDataFlow(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
+    {
+        ValidateVariables(plan, issues);
+        var analysis = new NumericInputAnalysis(plan);
+        IterationValidation.Check(plan, analysis, issues);
+        foreach (var node in plan.Nodes)
+        {
+            analysis.CheckConsumer(node, issues);
+            foreach (var parameter in node.Parameters.Concat(node.OutputParameters))
+            {
+                if (GraphParameterDefinition.PinFor(parameter.Type) is var type && ArrayKinds.IsArray(type))
+                {
+                    try { _ = RuntimeVariables.Parse(new(parameter.Name, Type: type, Literal: parameter.DefaultValue)); }
+                    catch (FormatException e) { issues.Add(Error($"参数「{parameter.Name}」：{e.Message}") with { NodeId = node.Id }); }
+                }
+                if (parameter.Type is GraphParameterType.Integer or GraphParameterType.Real &&
+                    !GraphParameterDefinition.TryNumber(parameter.Type, parameter.DefaultValue, out _))
+                    issues.Add(Error($"「{parameter.Name}」的默认{GraphParameterDefinition.Label(parameter.Type)}无效。") with { NodeId = node.Id });
+            }
+            if (ValueToolCatalog.Find(node.NodeKind, node.ArrayKind, node.ValueInputs?.Count ?? 0) is { } tool &&
+                ValueToolEvaluator.Validate(plan, node, tool) is { } problem)
+                issues.Add(Error($"{node.Title}：{problem}") with { NodeId = node.Id });
+            if (NumericCatalog.Find(node.NodeKind) is not { } spec) continue;
+            var error = spec.Check(key => analysis.Literal(node, key));
+            if (error is not null) issues.Add(Error($"{node.Title}：{error}") with { NodeId = node.Id });
+        }
+
+        // Only data dependencies that require immediate evaluation participate.
+        // Loop indices and action outputs are values, not recursive calls.
+        var computed = plan.Nodes.Where(n => NodeTraits.IsPure(n.NodeKind) ||
+            n.NodeKind == NodeKind.Reroute && n.RoutedKind != PinKind.Execution)
+            .Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        if (computed.Count == 0) return;
+        var targets = plan.Connections.Where(c => c.TargetPinKind != PinKind.Execution &&
+            computed.Contains(c.SourceNodeId) && computed.Contains(c.TargetNodeId))
+            .ToLookup(c => c.SourceNodeId, c => c.TargetNodeId, StringComparer.Ordinal);
+        var incoming = computed.ToDictionary(id => id, _ => 0, StringComparer.Ordinal);
+        foreach (var group in targets)
+            foreach (var target in group) incoming[target]++;
+        var ready = new Queue<string>(computed.Where(id => incoming[id] == 0));
+        while (ready.TryDequeue(out var id))
+        {
+            foreach (var target in targets[id])
+                if (--incoming[target] == 0) ready.Enqueue(target);
+        }
+        if (incoming.FirstOrDefault(p => p.Value > 0).Key is { } blocked)
+        {
+            // Walk back from a blocked consumer to an actual member of the cycle.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (seen.Add(blocked))
+                blocked = plan.Index.GetNonExecutionInputs(blocked)
+                    .First(c => incoming.GetValueOrDefault(c.SourceNodeId) > 0).SourceNodeId;
+            issues.Add(Error($"纯运算存在数据环路：{plan.Index.GetNode(blocked)?.Title}。请断开循环引用。")
+                with { NodeId = blocked });
+        }
+    }
+
     private static void ValidateVariables(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
     {
         var types = new Dictionary<string, PinKind>(StringComparer.OrdinalIgnoreCase);
+        foreach (var declaration in plan.Variables)
+        {
+            try
+            {
+                if (declaration is null) throw new FormatException("变量定义为空。");
+                RuntimeVariables.ValidateName(declaration);
+                if (!types.TryAdd($"{declaration.Scope}:{declaration.Name}", declaration.Type))
+                    throw new FormatException($"变量「{declaration.Name}」重复定义。");
+                _ = RuntimeVariables.Parse(declaration);
+            }
+            catch (FormatException ex) { issues.Add(Error(ex.Message)); }
+        }
         foreach (var node in plan.Nodes.Where(n => !n.Disabled && n.NodeKind is (NodeKind.GetVariable or NodeKind.SetVariable)))
         {
             try
@@ -152,11 +220,7 @@ public sealed class GraphValidator
     {
         foreach (var connection in plan.Connections)
         {
-            if (connection.SourcePinKind == connection.TargetPinKind)
-                continue;
-
-            // String input pins accept Boolean/Vector2D/String via RuntimeContext.FormatValue.
-            if (connection.TargetPinKind == PinKind.String && connection.SourcePinKind != PinKind.Execution)
+            if (PinCompatibility.Accepts(connection.SourcePinKind, connection.TargetPinKind))
                 continue;
 
             issues.Add(Error(
@@ -275,10 +339,6 @@ public sealed class GraphValidator
             switch (node.NodeKind)
             {
                 case NodeKind.FindImage:
-                    if (node.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage &&
-                        plan.Connections.Any(c => c.SourceNodeId == node.Id && c.SourcePinName == "center" &&
-                            plan.Index.GetNode(c.TargetNodeId)?.NodeKind is NodeKind.MouseClick or NodeKind.MouseMove))
-                        issues.Add(Warning("指定图片返回的是图内坐标，连接鼠标动作前请确认与屏幕坐标一致。") with { NodeId = node.Id });
                     if (!IsInputConnected(plan, node.Id, "image_path") && string.IsNullOrWhiteSpace(node.ImagePath))
                         issues.Add(Warning($"找图未设置图片路径：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     if (node.UseFindImageRegion && (node.FindImageRegionWidth <= 0 || node.FindImageRegionHeight <= 0))
@@ -289,9 +349,6 @@ public sealed class GraphValidator
                     break;
                 case NodeKind.MouseMove:
                     WarnIfMissingPoint(plan, issues, node, "position", node.HasManualPosition, "鼠标移动");
-                    break;
-                case NodeKind.Delay when node.DelayMs <= 0:
-                    issues.Add(Warning($"延迟时长无效：{node.Title}。运行时会使用默认时长。") with { NodeId = node.Id });
                     break;
                 case NodeKind.Keyboard when string.IsNullOrWhiteSpace(node.Key):
                     issues.Add(Warning($"键盘未设置按键：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
@@ -325,22 +382,8 @@ public sealed class GraphValidator
         }
     }
 
-    private static void ValidateHighRiskRuntimeInputs(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
-    {
-        foreach (var connection in plan.Connections)
-        {
-            if (connection.TargetPinKind != PinKind.Vector2D)
-                continue;
-
-            var sourceNode = plan.Nodes.FirstOrDefault(node => node.Id == connection.SourceNodeId);
-            if (sourceNode?.NodeKind is NodeKind.FindImage or NodeKind.WaitImage)
-            {
-                issues.Add(Warning(
-                    $"节点 {connection.TargetNodeId} 的坐标来自 {sourceNode.Title}。如果上游未命中，下游会跳过执行，不会回退本地默认坐标。"));
-            }
-        }
-    }
-
+    // A connected image result is a valid position input. A missing match is
+    // only knowable at execution time; both mouse executors skip in that case.
     private static void WarnIfMissingPoint(
         GraphExecutionPlan plan,
         List<GraphValidationIssue> issues,
@@ -349,8 +392,38 @@ public sealed class GraphValidator
         bool hasManualPosition,
         string nodeName)
     {
-        if (!IsInputConnected(plan, node.Id, pinName) && !hasManualPosition)
-            issues.Add(Warning($"{nodeName}节点没有有效坐标：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
+        var wire = plan.Index.GetInputConnection(node.Id, pinName);
+        if (wire is null)
+        {
+            if (!hasManualPosition)
+                issues.Add(Warning($"{nodeName}节点没有有效坐标：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
+            return;
+        }
+
+        // Local image coordinates, unlike screen coordinates, may need conversion.
+        // Follow pass-through pins, bounded even for malformed imported cycles.
+        for (int i = 0; i < plan.Nodes.Count && wire is not null; i++)
+        {
+            var source = plan.Index.GetNode(wire.SourceNodeId);
+            if (source is null || source.Disabled) return;
+            if (source.NodeKind == NodeKind.Reroute)
+            {
+                wire = plan.Index.GetInputConnection(source.Id, "in");
+                continue;
+            }
+
+            bool local = source.NodeKind switch
+            {
+                NodeKind.FindImage => source.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage,
+                NodeKind.WaitImage => Enum.TryParse(source.Text2, true, out ImageSearchSourceMode mode)
+                    && mode == ImageSearchSourceMode.ManualImage,
+                _ => false,
+            };
+            if (local && wire.SourcePinName == "center")
+                issues.Add(Warning($"「{source.Title}」返回的是图内坐标，请确认与「{node.Title}」使用的屏幕坐标一致。")
+                    with { NodeId = source.Id });
+            return;
+        }
     }
 
     private static void WarnIfMissingString(

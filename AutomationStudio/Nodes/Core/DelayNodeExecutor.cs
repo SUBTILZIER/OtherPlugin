@@ -10,12 +10,13 @@ public sealed class DelayNodeExecutor : INodeExecutor
 
     public NodeExecutionResult Execute(NodeExecutionRequest request)
     {
-        int delayMs = request.Node.DelayMs > 0 ? request.Node.DelayMs : 500;
-        if (request.Node.DelayMs <= 0)
-            Logger.Warn($"延迟：延迟时间无效 ({request.Node.DelayMs}ms)，将使用默认值 500ms。");
+        request.Context.Remove(request.Node.Id, "duration_ms");
+        int delayMs = NumericEvaluator.ReadWhole(request.Plan, request.Node, request.Context,
+            "delay_ms", request.Node.DelayMs, 0, round: true);
 
         Logger.Info($"延迟：{delayMs}ms");
         CancellationWait.WaitOrThrow(delayMs, request.CancellationToken);
+        request.Context.Set(request.Node.Id, "duration_ms", delayMs);
         Logger.Info($"延迟完成：{delayMs}ms");
         return NodeExecutionResult.Ok($"延迟完成：{delayMs}ms");
     }

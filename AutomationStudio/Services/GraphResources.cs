@@ -12,6 +12,18 @@ internal static class GraphResources
     // program paths, or files created by a running script.
     internal static IEnumerable<ImageReference> Images(GraphFileModel graph)
     {
+        if (graph.Variables is { } declarations)
+        {
+            for (int i = 0; i < declarations.Count; i++)
+            {
+                if (declarations[i] is not { Type: PinKind.Image, Literal.Length: > 0 } declaration) continue;
+                var owner = graph.Nodes.FirstOrDefault(n => n.Variable is { } b && VariableDefinitions.Same(b, declaration))
+                    ?? new NodeFileModel { Title = declaration.Name };
+                int index = i;
+                yield return new(owner, $"变量 {declaration.Name} 初始图片", declaration.Literal,
+                    path => declarations[index] = declaration with { Literal = path });
+            }
+        }
         var connected = graph.Connections.Select(w => (w.TargetNodeId, w.TargetPinName)).ToHashSet();
         foreach (var n in graph.Nodes)
         {

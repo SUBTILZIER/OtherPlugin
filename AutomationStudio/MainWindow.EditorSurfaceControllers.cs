@@ -189,6 +189,7 @@ public partial class MainWindow
             () => new WpfSize(surface.GraphViewport.ActualWidth, surface.GraphViewport.ActualHeight),
             SelectNode,
             node => _pinConnectionController.TryAutoConnectNewNode(node));
+        ConfigurePalette(_nodePaletteController, surface);
 
         _canvasPanZoomController = new CanvasPanZoomController(
             surface.GraphViewport,
@@ -336,7 +337,11 @@ public partial class MainWindow
             SelectNode,
             ClearNodeSelectionForConnection,
             _nodeDragSelectionController.SetCanvasFocusActive,
-            SetStatus);
+            SetStatus)
+        {
+            EditingAllowed = () => !IsExecuting && surface.IsVisible,
+            RevealInserted = _canvasPanZoomController.Reveal,
+        };
 
     }
 

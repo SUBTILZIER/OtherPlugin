@@ -135,7 +135,7 @@ public sealed partial class GraphRuntimeExecutor
                 return MultiThreadBranchResult.Failed(label, result);
             }
 
-            IReadOnlyDictionary<string, object> changes = branchContext.GetChangesSince(baseline);
+            IReadOnlyDictionary<string, object> changes = branchContext.GetChangesSince(baseline, plan);
             return MultiThreadBranchResult.Completed(label, result, changes);
         }
         catch (OperationCanceledException)

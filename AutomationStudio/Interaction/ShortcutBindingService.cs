@@ -84,7 +84,7 @@ public static class ShortcutBindingService
         new(EditorShortcutAction.AddNode, "添加节点", "Space"),
         new(EditorShortcutAction.ExtractFunction, "折叠为函数", "Ctrl+Shift+G"),
         new(EditorShortcutAction.DuplicateNodes, "原位复制所选", "Ctrl+D"),
-        new(EditorShortcutAction.CommentSelection, "用注释框包围所选", "C"),
+        new(EditorShortcutAction.CommentSelection, "框住所选或绘制注释框", "C"),
         new(EditorShortcutAction.ToggleDisabled, "启用或禁用所选", "D"),
         new(EditorShortcutAction.DeleteAndReconnect, "删除并接续执行线", "Shift+Delete"),
         new(EditorShortcutAction.ToggleBreakpoint, "添加或移除断点", "F9"),

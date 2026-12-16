@@ -9,8 +9,10 @@ public sealed class ForLoopNodeViewModel : NodeBaseViewModel
     {
         AddInput("exec_in", string.Empty, PinKind.Execution);
         AddInput("end_condition", "结束条件", PinKind.Boolean);
+        AddInput("loop_count", "次数", PinKind.Integer);
         AddOutput("exec_loop_body", "循环体", PinKind.Execution);
         AddOutput("exec_completed", "完成", PinKind.Execution);
+        AddOutput("index", "索引", PinKind.Integer);
         RefreshDescription();
     }
 
@@ -43,6 +45,7 @@ public sealed class ForLoopNodeViewModel : NodeBaseViewModel
         string endLabel = InputPins.FirstOrDefault(p => p.Name == "end_condition")?.HasConnection == true
             ? "前置输入"
             : (_endConditionValue ? "真" : "假");
-        Description = $"循环次数 {LoopCount}\n结束 {endLabel}";
+        string count = FindPin("loop_count")?.HasConnection == true ? "动态次数" : $"循环 {LoopCount} 次";
+        Description = $"{count}\n结束 {endLabel}";
     }
 }

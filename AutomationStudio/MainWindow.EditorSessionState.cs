@@ -182,7 +182,7 @@ public partial class MainWindow
     private bool SaveAllAssets()
     {
         CommitAllSessionsToAssets(applyInspectorForActive: true);
-        if (!TryCheckpointWorkspace(showPrompt: true, commit: true))
+        if (!PersistIncludingRunEdits())
             return false;
         _draftTimer.Stop();
         _savedStructure = WorkspaceKeys().ToArray();
@@ -340,8 +340,8 @@ public partial class MainWindow
 
     internal static bool SameGraphContent(GraphFileModel a, GraphFileModel b) =>
         a.AssetKind == b.AssetKind && a.EntryRole == b.EntryRole &&
-        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { a.Nodes, a.Connections }).AsSpan()
-            .SequenceEqual(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { b.Nodes, b.Connections }));
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { a.Nodes, a.Connections, a.Variables, a.Frames }).AsSpan()
+            .SequenceEqual(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { b.Nodes, b.Connections, b.Variables, b.Frames }));
 
     private static void SyncGraphItems(
         IEnumerable<GraphListItemViewModel> sessionItems,

@@ -28,6 +28,8 @@ public sealed partial class GraphRuntimeExecutor
                 return NodeExecutionResult.Fatal($"函数结构无效：{callNode.Title}");
 
             using var childContext = callerContext.CreateChild();
+            try { childContext.Variables.Initialize(functionPlan.Variables); }
+            catch (FormatException error) { return NodeExecutionResult.Fatal(error.Message); }
             CopyCallInputsToEntry(callerPlan, callNode, callerContext, entry, childContext);
             var result = ExecuteChain(functionPlan, entry.Id, "exec_out", childContext, baseDirectory, assets, state, ct, out _);
             if (!result.ContinueExecution)
@@ -73,6 +75,8 @@ public sealed partial class GraphRuntimeExecutor
         try
         {
             using var childContext = context.CreateChild();
+            try { childContext.Variables.Initialize(eventPlan.Variables); }
+            catch (FormatException error) { return NodeExecutionResult.Fatal(error.Message); }
             CopyCallInputsToEntry(plan, callNode, context, entry, childContext);
             var result = ExecuteChain(eventPlan, entry.Id, "exec_out", childContext, baseDirectory, assets, state, ct, out _);
             if (!result.ContinueExecution)
@@ -107,6 +111,18 @@ public sealed partial class GraphRuntimeExecutor
         ApplyParameterDefaults(entryNode, childContext, entryNode.Id, connectedPins);
     }
 
+    private static NodeExecutionResult ExecuteFunctionReturn(
+        GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
+    {
+        // Read while the return step owns the evaluation scope. The caller copies
+        // these results, not a second random sample, when the chain has ended.
+        foreach (var input in plan.Index.GetNonExecutionInputs(node.Id))
+            if (context.TryResolveConnectionRaw(plan, input, out object value))
+                context.Set(node.Id, "__return_" + input.TargetPinName, value);
+        context.Set(node.Id, "__returned", true);
+        return NodeExecutionResult.Ok(string.Empty, null);
+    }
+
     private static void CopyReturnInputsToCallOutputs(
         GraphExecutionPlan assetPlan,
         GraphRuntimeNode returnNode,
@@ -114,12 +130,18 @@ public sealed partial class GraphRuntimeExecutor
         GraphRuntimeNode callNode,
         RuntimeContext callerContext)
     {
+        // Legacy graphs may end without an execution wire to the return node.
+        if (!childContext.TryGetRaw(returnNode.Id, "__returned", out _))
+        {
+            childContext.BeginDataEvaluation();
+            ExecuteFunctionReturn(assetPlan, returnNode, childContext);
+        }
         var connectedPins = new HashSet<string>(StringComparer.Ordinal);
         foreach (var input in assetPlan.Index.GetNonExecutionInputs(returnNode.Id))
         {
             connectedPins.Add(input.TargetPinName);
             string callOutputPinName = MapParameterPin(input.TargetPinName, returnNode.Parameters, callNode.OutputParameters, null);
-            if (childContext.TryResolveConnectionRaw(assetPlan, input, out object value))
+            if (childContext.TryGetRaw(returnNode.Id, "__return_" + input.TargetPinName, out object value))
                 callerContext.Set(callNode.Id, callOutputPinName, value);
         }
 
@@ -225,10 +247,19 @@ public sealed partial class GraphRuntimeExecutor
     private static object ConvertParameterDefault(GraphRuntimeParameter parameter)
     {
         string value = parameter.DefaultValue ?? string.Empty;
+        var type = GraphParameterDefinition.PinFor(parameter.Type);
+        if (ArrayKinds.IsArray(type))
+        {
+            try { return RuntimeVariables.Parse(new(parameter.Name, Type: type, Literal: value)); }
+            catch (FormatException e) { throw new PureNodeEvaluationException(e.Message); }
+        }
         return parameter.Type switch
         {
             GraphParameterType.Boolean => bool.TryParse(value, out bool boolean) && boolean,
             GraphParameterType.Vector2D => TryParsePoint(value, out var point) ? point : new DrawingPoint(0, 0),
+            GraphParameterType.Integer or GraphParameterType.Real =>
+                GraphParameterDefinition.TryNumber(parameter.Type, value, out var number) ? number :
+                    throw new PureNodeEvaluationException($"参数「{parameter.Name}」的默认数值无效。"),
             _ => value,
         };
     }

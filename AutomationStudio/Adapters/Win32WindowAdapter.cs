@@ -78,7 +78,9 @@ public sealed class Win32WindowAdapter : IWindowAdapter
 
             long elapsedMs = Math.Max(0, Environment.TickCount64 - start);
             Logger.Info($"等待窗口检查 #{attempt}：未找到 {normalized}，已等待={elapsedMs}ms");
-            CancellationWait.WaitOrThrow(intervalMs, ct);
+            long sleep = timeoutMs == 0 ? intervalMs : Math.Min(intervalMs, timeoutMs - elapsedMs);
+            if (sleep <= 0) break;
+            CancellationWait.WaitOrThrow((int)sleep, ct);
         }
 
         return new WindowSelectionResult(false, normalized, $"等待窗口超时：{normalized}");

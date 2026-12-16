@@ -28,7 +28,7 @@ internal sealed class ContentBrowserIndex
             .Select(item =>
             {
                 string path = GetContentAssetPath(item, pathCache, new HashSet<string>(StringComparer.Ordinal));
-                string searchable = $"{item.Name} {item.DisplayName} {item.Kind} {path}";
+                string searchable = $"{item.KindLabel} {item.Kind} {path}";
                 return new ContentAssetSearchEntry(item, path, searchable);
             })
             .ToList();

@@ -137,10 +137,10 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
         }
 
         string? help = connected ? "前置输入" : null;
-        inspector.AddField(section, "position_x", "坐标 X", InspectorFieldKind.Number,
-            x.ToString("0.##"), isEnabled: !connected, helpText: help);
+        inspector.AddField(section, "position_x", connected ? "位置" : "坐标 X", InspectorFieldKind.Number,
+            x.ToString("G"), isEnabled: !connected, helpText: help);
         inspector.AddField(section, "position_y", "坐标 Y", InspectorFieldKind.Number,
-            y.ToString("0.##"), isEnabled: !connected, helpText: help);
+            y.ToString("G"), isEnabled: !connected, helpText: help);
     }
 
     private static void ApplyPositionFields(NodeBaseViewModel node, InspectorViewModel inspector)
@@ -148,8 +148,8 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
         if (node.InputPins.FirstOrDefault(pin => pin.Name == "position")?.HasConnection == true)
             return;
 
-        if (!double.TryParse(inspector.Find("position_x")?.Value, out double x) ||
-            !double.TryParse(inspector.Find("position_y")?.Value, out double y))
+        if (!Controls.NumericUpDown.TryParseFinite(inspector.Find("position_x")?.Value ?? "", out double x) ||
+            !Controls.NumericUpDown.TryParseFinite(inspector.Find("position_y")?.Value ?? "", out double y))
             return;
 
         switch (node)

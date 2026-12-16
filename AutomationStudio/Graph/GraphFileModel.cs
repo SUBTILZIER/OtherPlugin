@@ -12,6 +12,12 @@ public sealed class GraphFileModel
 
     public GraphEntryRole? EntryRole { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<VariableBinding>? Variables { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<GraphCommentFrame>? Frames { get; set; }
+
     public List<NodeFileModel> Nodes { get; set; } = [];
 
     public List<ConnectionFileModel> Connections { get; set; } = [];
@@ -30,6 +36,15 @@ public sealed class NodeFileModel
     public string NodeNumber { get; set; } = string.Empty;
 
     public VariableBinding? Variable { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PinKind? ArrayKind { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, double>? NumericInputs { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ValueInputs { get; set; }
     public GraphAnnotation? Annotation { get; set; }
     public bool Disabled { get; set; }
     public bool Breakpoint { get; set; }

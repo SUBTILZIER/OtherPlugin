@@ -62,6 +62,8 @@ public sealed class PinConnectionController
 
     public bool IsConnecting => _isConnecting;
     internal PinViewModel? PendingPalettePin => _pendingPalettePin;
+    internal Func<bool>? EditingAllowed { get; init; }
+    internal Action<NodeBaseViewModel>? RevealInserted { get; init; }
 
     public void HandlePinMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -162,17 +164,24 @@ public sealed class PinConnectionController
     public void Begin(PinViewModel startPin, Point currentPoint)
     {
         _pendingStartPin = startPin;
+        var blocked = _editorService.IncompatibleDataNodes(startPin);
         foreach (var node in _editorService.Nodes)
         {
             var candidates = startPin.IsOutput ? node.InputPins : node.OutputPins;
             foreach (var pin in candidates)
-                pin.CanLink = startPin.IsOutput ? _editorService.CanConnect(startPin, pin, out _)
-                    : _editorService.CanConnect(pin, startPin, out _);
+            {
+                var source = startPin.IsOutput ? startPin : pin;
+                var input = startPin.IsInput ? startPin : pin;
+                pin.OfferRounding = NumericSourceBuilder.OffersRounding(source, input, blocked, startPin.IsOutput);
+                pin.CanLink = pin.OfferRounding ||
+                    GraphEditorService.CanConnectFast(source, input, blocked, startPin.IsOutput, out _);
+            }
         }
         _pendingPalettePin = null;
         _isConnecting = true;
         _wireWasDragged = false;
         _captureElement.CaptureMouse();
+        _previewPath.SetCurrentValue(Shape.StrokeProperty, startPin.PinBrush);
         UpdatePreviewGeometry(startPin, currentPoint);
         _previewPath.Visibility = Visibility.Visible;
         bool replace = startPin.HasConnection && (startPin.IsExecution ? startPin.IsOutput : startPin.IsInput);
@@ -199,8 +208,17 @@ public sealed class PinConnectionController
             return true;
         }
 
-        if (!TryNormalizeConnection(_pendingStartPin, targetPin, out var sourcePin, out var inputPin, out var reason) ||
-            !_editorService.CanConnect(sourcePin, inputPin, out reason))
+        bool validDirection = TryNormalizeConnection(_pendingStartPin, targetPin,
+            out var sourcePin, out var inputPin, out var reason);
+        if (validDirection && sourcePin.Kind == PinKind.Float && inputPin.Kind == PinKind.Integer &&
+            NumericSourceBuilder.CanInsertRounding(_editorService, sourcePin, inputPin))
+        {
+            Cancel(null);
+            var menu = RoundingMenu(sourcePin, inputPin);
+            menu.IsOpen = true;
+            return true;
+        }
+        if (!validDirection || !_editorService.CanConnect(sourcePin, inputPin, out reason))
         {
             _setStatus(reason);
             Cancel(null);
@@ -211,6 +229,52 @@ public sealed class PinConnectionController
         _setStatus($"已连接：{sourcePin.Owner.Title}.{sourcePin.DisplayName} -> {inputPin.Owner.Title}.{inputPin.DisplayName}");
         Cancel(null);
         return true;
+    }
+
+    internal System.Windows.Controls.ContextMenu RoundingMenu(PinViewModel source, PinViewModel input)
+    {
+        var menu = new System.Windows.Controls.ContextMenu
+        {
+            PlacementTarget = _captureElement,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
+            MinWidth = 214,
+        };
+        menu.SetResourceReference(FrameworkElement.StyleProperty, "DarkContextMenuStyle");
+        menu.Items.Add(new System.Windows.Controls.MenuItem
+        {
+            Header = input.HasConnection ? "浮点转整数 · 替换原输入" : "浮点转整数 · 插入节点",
+            IsEnabled = false,
+        });
+        foreach (var (kind, label) in new[]
+        {
+            (NodeKind.MathRound, "四舍五入        2.5 → 3"),
+            (NodeKind.MathFloor, "向下取整        2.8 → 2"),
+            (NodeKind.MathCeiling, "向上取整        2.1 → 3"),
+            (NodeKind.MathTruncate, "向零取整      −2.8 → −2"),
+        })
+        {
+            var choice = new System.Windows.Controls.MenuItem { Header = label, Tag = kind };
+            choice.Click += (_, _) =>
+            {
+                if (EditingAllowed?.Invoke() == false || !NumericSourceBuilder.CanInsertRounding(_editorService, source, input))
+                {
+                    _setStatus("图表状态已改变，请重新连接。");
+                    return;
+                }
+                NumberNodeViewModel? inserted = null;
+                _commandService.Execute("插入取整节点", () =>
+                    inserted = NumericSourceBuilder.InsertRounding(_editorService, _nodeFactory, source, input, kind));
+                if (inserted is null) return;
+                _selectNode(inserted);
+                RevealInserted?.Invoke(inserted);
+                _setStatus($"已连接：{source.Owner.Title} → {inserted.Title} → {input.Owner.Title}。");
+            };
+            menu.Items.Add(choice);
+        }
+        var cancel = new System.Windows.Controls.MenuItem { Header = "取消" };
+        cancel.Click += (_, _) => _setStatus("已取消取整，原连线保持不变。");
+        menu.Items.Add(cancel);
+        return menu;
     }
 
     public void CompleteOrCancel(PinViewModel? targetPin)
@@ -397,8 +461,11 @@ public sealed class PinConnectionController
     {
         foreach (var node in _editorService.Nodes)
         {
-            foreach (var pin in node.InputPins) pin.CanLink = null;
-            foreach (var pin in node.OutputPins) pin.CanLink = null;
+            foreach (var pin in node.InputPins.Concat(node.OutputPins))
+            {
+                pin.CanLink = null;
+                pin.OfferRounding = false;
+            }
         }
         _previewPath.Visibility = Visibility.Collapsed;
         _previewPath.Data = null;
@@ -409,7 +476,8 @@ public sealed class PinConnectionController
     {
         var startAnchor = sourcePin.Owner.GetPinAnchor(sourcePin);
         var start = new Point(sourcePin.Owner.X + startAnchor.X, sourcePin.Owner.Y + startAnchor.Y);
-        _previewPath.Data = ConnectionSplinePlanner.BuildGeometry([start, currentPoint]);
+        _previewPath.Data = ConnectionSplinePlanner.BuildGeometry(
+            sourcePin.IsOutput ? [start, currentPoint] : [currentPoint, start]);
     }
 
     internal void OpenPaletteFromPin(PinViewModel pin, Point viewportPoint)

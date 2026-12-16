@@ -30,6 +30,15 @@ public static class NodeSerializer
 
         switch (node)
         {
+            case ValueToolNodeViewModel tool:
+                file.ValueInputs = tool.Snapshot();
+                file.ArrayKind = tool.ArrayKind;
+                if (tool.IsFormat) file.Text = tool.Pattern;
+                break;
+
+            case NumberNodeViewModel number:
+                file.NumericInputs = number.Snapshot();
+                break;
             case VariableNodeViewModel variable:
                 file.Variable = variable.Binding;
                 break;
@@ -108,6 +117,12 @@ public static class NodeSerializer
                 file.ReturnAfterTarget = toDoNode.ReturnAfterTarget;
                 break;
 
+            case IterationNodeViewModel iteration:
+                file.NumericInputs = iteration.Numbers();
+                file.ValueInputs = iteration.Values();
+                file.ArrayKind = iteration.ArrayKind;
+                file.ConditionValue = iteration.EndCondition;
+                break;
             case ForLoopNodeViewModel forNode:
                 file.LoopCount = forNode.LoopCount;
                 file.ConditionValue = forNode.EndConditionValue;
@@ -186,6 +201,14 @@ public static class NodeSerializer
             ? CreateLegacyDoubleClickFromFile(file)
             : serializedKind switch
         {
+            NodeKind kind when ValueToolCatalog.Find(kind, file.ArrayKind, file.ValueInputs?.Count ?? 0) is { } tool => new ValueToolNodeViewModel(file.Id, tool, file.Text, file.ValueInputs)
+            {
+                Title = string.IsNullOrWhiteSpace(file.Title) ? tool.Title : file.Title, X = file.X, Y = file.Y,
+            },
+            NodeKind kind when NumericCatalog.Find(kind) is { } math => new NumberNodeViewModel(file.Id, math, file.NumericInputs)
+            {
+                Title = string.IsNullOrWhiteSpace(file.Title) ? math.Title : file.Title, X = file.X, Y = file.Y,
+            },
             NodeKind.Start => new StartNodeViewModel(file.Id)
             {
                 Title = file.Title,
@@ -283,6 +306,12 @@ public static class NodeSerializer
                 ConditionValue = file.ConditionValue,
             },
 
+            NodeKind k when IterationCatalog.IsControl(k) => new IterationNodeViewModel(file.Id, k,
+                file.ArrayKind, file.NumericInputs, file.ValueInputs?.GetValueOrDefault("items"))
+            {
+                Title = string.IsNullOrWhiteSpace(file.Title) ? Interaction.NodePresentationCatalog.Get(k).DisplayName : file.Title,
+                X = file.X, Y = file.Y, EndCondition = file.ConditionValue,
+            },
             NodeKind.ForLoop => new ForLoopNodeViewModel(file.Id)
             {
                 Title = file.Title,
@@ -420,6 +449,11 @@ public static class NodeSerializer
         {
             StartNodeViewModel startNode => GraphRuntimeNode.ForStart(startNode.Id, startNode.Title),
 
+            ValueToolNodeViewModel tool => GraphRuntimeNode.ForCommon(
+                tool.Id, tool.Title, tool.NodeKind, tool.Pattern, "", "", 0, 0, 0, 0, false)
+                with { ValueInputs = tool.Snapshot(), Pattern = tool.Parsed, ArrayKind = tool.ArrayKind },
+            NumberNodeViewModel number => GraphRuntimeNode.ForCommon(
+                number.Id, number.Title, number.NodeKind, "", "", "", 0, 0, 0, 0, false) with { NumericInputs = number.Snapshot() },
             VariableNodeViewModel variable => GraphRuntimeNode.ForCommon(
                 variable.Id, variable.Title, variable.NodeKind, "", "", "", 0, 0, 0, 0, false) with { Variable = variable.Binding },
 
@@ -479,6 +513,12 @@ public static class NodeSerializer
 
             IfNodeViewModel ifNode => GraphRuntimeNode.ForIf(ifNode.Id, ifNode.Title, ifNode.ConditionValue),
 
+            IterationNodeViewModel loop => GraphRuntimeNode.ForCommon(
+                loop.Id, loop.Title, loop.NodeKind, "", "", "", 0, 0, 0, 0, false) with
+                {
+                    NumericInputs = loop.Numbers(), ValueInputs = loop.Values(),
+                    ArrayKind = loop.ArrayKind, ConditionValue = loop.EndCondition
+                },
             ForLoopNodeViewModel forNode => GraphRuntimeNode.ForForLoop(
                 forNode.Id, forNode.Title, forNode.LoopCount, forNode.EndConditionValue),
 
@@ -529,6 +569,9 @@ public static class NodeSerializer
 
         return runtime with
         {
+            PinLabels = node.InputPins.Concat(node.OutputPins).Where(p => p.IsData)
+                .GroupBy(p => p.Name, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().DisplayName, StringComparer.Ordinal),
             NodeNumber = NodeTraits.ShouldAssignNodeNumber(node.NodeKind) ? node.NodeNumber : string.Empty,
             Disabled = node.Disabled,
             Breakpoint = node.Breakpoint,
@@ -678,25 +721,6 @@ public static class NodeSerializer
             ? GraphParameterDefinition.DefaultValueForType(parameter.Type)
             : parameter.DefaultValue,
     };
-
-    private static List<GraphParameterFileModel> PinsToParameterFiles(IEnumerable<PinViewModel> pins) =>
-        pins.Select(pin => new GraphParameterFileModel
-        {
-            Id = pin.Name,
-            Name = pin.DisplayName,
-            Type = pin.Kind switch
-            {
-                PinKind.Boolean => GraphParameterType.Boolean,
-                PinKind.Vector2D => GraphParameterType.Vector2D,
-                _ => GraphParameterType.String,
-            },
-            DefaultValue = GraphParameterDefinition.DefaultValueForType(pin.Kind switch
-            {
-                PinKind.Boolean => GraphParameterType.Boolean,
-                PinKind.Vector2D => GraphParameterType.Vector2D,
-                _ => GraphParameterType.String,
-            }),
-        }).ToList();
 
     private static PressReleaseMode DeserializeOperationMode(string? mode)
     {

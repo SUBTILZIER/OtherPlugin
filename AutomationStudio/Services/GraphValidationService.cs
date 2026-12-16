@@ -159,7 +159,13 @@ internal sealed class GraphValidationService
                 continue;
 
             NodeFileModel fileNode = nodeSnapshot.ToMutableModel();
-            NodeBaseViewModel? node = NodeSerializer.FromFileModel(fileNode);
+            NodeBaseViewModel? node;
+            try { node = NodeSerializer.FromFileModel(fileNode); }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or System.IO.InvalidDataException)
+            {
+                issues.Add(Error(graphName, $"节点参数无效：{ex.Message}") with { NodeId = fileNode.Id });
+                continue;
+            }
             if (node is null)
             {
                 issues.Add(Error(graphName, $"未知节点类型：{fileNode.NodeTypeKey}。") with { NodeId = fileNode.Id });
@@ -175,7 +181,17 @@ internal sealed class GraphValidationService
             nodesById.Values,
             issues);
         ValidateNodeNumbers(graphName, nodesById.Values, issues);
-        ValidateConnections(graphName, item.Connections, nodesById, issues);
+        ValidateConnections(graphName, item.Connections, nodesById, item.Variables, issues);
+        var main = owner.EventGraphs.FirstOrDefault(g => g.EntryRole != GraphEntryRole.AuxiliaryEvent);
+        if (main != item && main is not null)
+        {
+            foreach (var reference in nodesById.Values.OfType<VariableNodeViewModel>()
+                .Where(n => n.Binding.Scope == VariableScope.Script))
+                if (main.Variables.FirstOrDefault(v => v is not null && VariableDefinitions.Same(v, reference.Binding)) is { } definition &&
+                    definition.Type != reference.Binding.Type)
+                    issues.Add(Error(graphName, $"脚本变量「{definition.Name}」应为{VariableBinding.TypeLabel(definition.Type)}。")
+                        with { NodeId = reference.Id });
+        }
         ValidateToDoTargets(graphName, item.Connections, nodesById.Values, issues);
         ValidateCallReferences(dependencyIndex, owner.Id, item.Nodes, graphName, issues);
         foreach (var image in nodesById.Values.OfType<FindImageNodeViewModel>())
@@ -233,6 +249,7 @@ internal sealed class GraphValidationService
         string graphName,
         IReadOnlyList<GraphConnectionSnapshot> connections,
         IReadOnlyDictionary<string, NodeBaseViewModel> nodesById,
+        IReadOnlyList<VariableBinding> variables,
         ICollection<GraphValidationIssue> issues)
     {
         var validConnections = new List<(GraphConnectionSnapshot File, PinKind SourceKind, PinKind TargetKind)>();
@@ -268,6 +285,19 @@ internal sealed class GraphValidationService
                     $"非法连线类型：{connection.SourceNodeId}.{connection.SourcePinName}({sourcePin.Kind}) -> {connection.TargetNodeId}.{connection.TargetPinName}({targetPin.Kind})。"));
             }
             validConnections.Add((connection, sourcePin.Kind, targetPin.Kind));
+        }
+
+        if (variables.Count > 0 || nodesById.Values.Any(node => NodeTraits.IsPure(node.NodeKind) || node.NodeKind is NodeKind.SetVariable or NodeKind.Reroute
+            or NodeKind.ForRange or NodeKind.ForEachLoop or NodeKind.LoopBreak or NodeKind.LoopContinue
+            or NodeKind.FunctionCall or NodeKind.FunctionEntry or NodeKind.FunctionReturn or NodeKind.CustomEvent or NodeKind.CustomEventCall))
+        {
+            var plan = new Runtime.GraphExecutionPlan(nodesById.Values.Select(NodeSerializer.ToRuntimeNode).ToArray(),
+                validConnections.Select(c => new Runtime.GraphRuntimeConnection(
+                    c.File.SourceNodeId, c.File.SourcePinName, c.SourceKind, c.File.TargetNodeId, c.File.TargetPinName, c.TargetKind)).ToArray()) { Variables = variables };
+            var dataIssues = new List<GraphValidationIssue>();
+            GraphValidator.ValidateDataFlow(plan, dataIssues);
+            foreach (var issue in dataIssues)
+                issues.Add(issue with { Message = $"{graphName}: {issue.Message}" });
         }
 
         foreach (var group in validConnections

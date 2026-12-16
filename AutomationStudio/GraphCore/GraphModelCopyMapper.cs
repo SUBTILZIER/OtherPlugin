@@ -9,6 +9,8 @@ internal static class GraphModelCopyMapper
         Name = source.Name,
         AssetKind = source.AssetKind,
         EntryRole = source.EntryRole,
+        Variables = source.Variables?.ToList(),
+        Frames = source.Frames?.ToList(),
         Nodes = source.Nodes.Select(Copy).ToList(),
         Connections = source.Connections.Select(Copy).ToList(),
     };
@@ -20,6 +22,9 @@ internal static class GraphModelCopyMapper
         Title = source.Title,
         NodeNumber = source.NodeNumber,
         Variable = source.Variable,
+        ArrayKind = source.ArrayKind,
+        ValueInputs = source.ValueInputs is null ? null : new(source.ValueInputs, StringComparer.Ordinal),
+        NumericInputs = source.NumericInputs is null ? null : new(source.NumericInputs, StringComparer.Ordinal),
         Annotation = source.Annotation,
         Disabled = source.Disabled,
         Breakpoint = source.Breakpoint,

@@ -34,65 +34,41 @@ internal sealed partial class FinalCodePreviewGenerator
 
     private string ResolveSourceExpression(GraphExecutionPlan plan, string sourceNodeId, string sourcePinName, PinKind sourcePinKind, GenerationState state, int depth, HashSet<string> pureStack)
     {
-        if (depth > MaxDepth)
-            return "# depth limit";
+        if (depth > MaxDepth || ++state.ExpressionSteps > MaxExpressionSteps)
+            return "# expression limit";
         GraphRuntimeNode? sourceNode = plan.Index.GetNode(sourceNodeId);
         if (sourceNode is null)
             return $"{sourceNodeId}.{sourcePinName}";
-        if (sourceNode.NodeKind is NodeKind.FunctionEntry or NodeKind.CustomEvent && state.TryGetParameterBinding(sourcePinName, out string? binding))
-            return binding;
-        if (NodeTraits.IsPure(sourceNode.NodeKind))
+        if (pureStack.Count >= MaxDepth) return "# depth limit";
+        if (sourceNode.NodeKind == NodeKind.Reroute && sourcePinKind != PinKind.Execution)
         {
-            if (!pureStack.Add(sourceNode.Id))
-                return "# pure cycle";
-            try { return ResolvePureNodeExpression(plan, sourceNode, state, depth + 1, pureStack); }
+            if (!pureStack.Add(sourceNode.Id)) return "# reroute cycle";
+            try { return ResolveValueExpression(plan, sourceNode, "in", "missing", state, pureStack); }
             finally { pureStack.Remove(sourceNode.Id); }
         }
-        if (TryResolveKnownOutputExpression(plan, sourceNode, sourcePinName, sourcePinKind, state, pureStack, out string? known))
-            return known!;
-        return sourcePinKind == PinKind.Execution ? FormatNode(sourceNode) : $"{FormatNode(sourceNode)}.{GetOutputLabel(sourceNode, sourcePinName)}";
-    }
-
-    private bool TryResolveKnownOutputExpression(GraphExecutionPlan plan, GraphRuntimeNode sourceNode, string sourcePinName, PinKind sourcePinKind, GenerationState state, HashSet<string> pureStack, out string? expression)
-    {
-        expression = null;
-        string stackKey = $"output:{sourceNode.Id}:{sourcePinName}";
-        if (!pureStack.Add(stackKey))
+        if (sourceNode.NodeKind is NodeKind.FunctionEntry or NodeKind.CustomEvent)
+            return $"arg.{GetOutputLabel(sourceNode, sourcePinName)}";
+        if (NodeTraits.IsPure(sourceNode.NodeKind))
         {
-            expression = $"{FormatNode(sourceNode)}.{sourcePinName}";
-            return true;
+            string member = GraphCore.ValueToolCatalog.Find(sourceNode.NodeKind)?.Outputs.Length > 1
+                ? "." + sourcePinName : "";
+            if (state.Locals.TryGetValue(sourceNode.Id, out var local)) return local + member;
+            if (!pureStack.Add(sourceNode.Id)) return "# pure cycle";
+            try
+            {
+                string expression = ResolvePureNodeExpression(plan, sourceNode, state, depth + 1, pureStack);
+                // Shared subexpressions are evaluated once per action. Inlining
+                // both legs of a diamond duplicates random reads and grows 2^N.
+                if (state.Users(plan, sourceNode.Id) < 2) return expression + member;
+                string name = $"v{state.Locals.Count + 1}";
+                state.Locals.Add(sourceNode.Id, name);
+                return $"({name} := {expression})" + member;
+            }
+            finally { pureStack.Remove(sourceNode.Id); }
         }
-        try
-        {
-            if (sourceNode.NodeKind == NodeKind.FunctionCall && sourcePinKind != PinKind.Execution)
-            {
-                expression = ResolveFunctionCallOutputExpression(plan, sourceNode, sourcePinName, sourcePinKind, state, pureStack);
-                return true;
-            }
-            if (sourceNode.NodeKind == NodeKind.GetMousePosition)
-            {
-                if (sourcePinName == "position" && sourcePinKind == PinKind.Vector2D) { expression = "get_mouse_position().position"; return true; }
-                if (sourcePinName == "result" && sourcePinKind == PinKind.Boolean) { expression = "get_mouse_position().result"; return true; }
-            }
-            if (sourceNode.NodeKind == NodeKind.MouseMove)
-            {
-                string position = ResolveVectorInputExpression(plan, sourceNode, "position", sourceNode.PositionX, sourceNode.PositionY, state, pureStack);
-                if (sourcePinName == "position" && sourcePinKind == PinKind.Vector2D) { expression = $"mouse_move({position}).position"; return true; }
-                if (sourcePinName == "result" && sourcePinKind == PinKind.Boolean) { expression = $"mouse_move({position}).result"; return true; }
-            }
-            if (sourcePinKind == PinKind.String && sourcePinName == "process_name")
-            {
-                if (sourceNode.NodeKind == NodeKind.SelectWindow) { expression = ResolveStringInputExpression(plan, sourceNode, "process_name", sourceNode.ProcessName ?? string.Empty, state, pureStack); return true; }
-                if (sourceNode.NodeKind is NodeKind.WaitWindow or NodeKind.CloseWindow or NodeKind.WindowExists) { expression = ResolveStringInputExpression(plan, sourceNode, "process_name", sourceNode.Text ?? string.Empty, state, pureStack); return true; }
-            }
-            if (sourcePinKind == PinKind.String && sourcePinName == "image_path")
-            {
-                if (sourceNode.NodeKind == NodeKind.WaitImage) { expression = ResolveStringInputExpression(plan, sourceNode, "image_path", sourceNode.ImagePath ?? string.Empty, state, pureStack); return true; }
-                if (sourceNode.NodeKind == NodeKind.SaveScreenshot) { expression = ResolveStringInputExpression(plan, sourceNode, "path", sourceNode.Text ?? string.Empty, state, pureStack); return true; }
-            }
-            return false;
-        }
-        finally { pureStack.Remove(stackKey); }
+        // A wire from an executable node carries the already produced result.
+        // Expanding that node here would depict a second call/mouse move/read.
+        return $"{OutputReference(sourceNode)}.{GetOutputLabel(sourceNode, sourcePinName)}";
     }
 
     private string ResolvePureNodeExpression(GraphExecutionPlan plan, GraphRuntimeNode node, GenerationState state, int depth, HashSet<string> pureStack)
@@ -105,15 +81,57 @@ internal sealed partial class FinalCodePreviewGenerator
             NodeKind.BooleanAnd => string.Join(" AND ", GetVariadicPinNames(node).Select(pin => ResolveValueExpression(plan, node, pin, GetVariadicBoolFallback(node, pin), state, pureStack))),
             NodeKind.BooleanOr => string.Join(" OR ", GetVariadicPinNames(node).Select(pin => ResolveValueExpression(plan, node, pin, GetVariadicBoolFallback(node, pin), state, pureStack))),
             NodeKind.BooleanNot => $"NOT {ResolveValueExpression(plan, node, "value", node.Flag ? "true" : "false", state, pureStack)}",
+            _ when GraphCore.ValueToolCatalog.Find(node.NodeKind, node.ArrayKind, node.ValueInputs?.Count ?? 0) is { } tool =>
+                ToolExpression(plan, node, tool, state, pureStack),
+            _ when GraphCore.NumericCatalog.Find(node.NodeKind) is { } math =>
+                $"{math.TypeKey}({string.Join(", ", math.Arguments.Select(input => ResolveValueExpression(plan, node,
+                    input.Name, NumericDefault(node, input), state, pureStack)))})",
             NodeKind.GetVariable when node.Variable is { } variable => $"{variable.Scope}.{variable.Name}",
             NodeKind.StringConcat => string.Join(" + ", GetVariadicPinNames(node).Select(pin => ResolveStringInputExpression(plan, node, pin, GetVariadicFallback(node, pin), state, pureStack))),
             _ => node.Title,
         };
     }
 
+    private string ToolExpression(GraphExecutionPlan plan, GraphRuntimeNode node, GraphCore.ValueTool tool,
+        GenerationState state, HashSet<string> stack)
+    {
+        string Default(string key, string initial) => node.ValueInputs?.GetValueOrDefault(key) ?? initial;
+        if (node.NodeKind == NodeKind.FormatText)
+        {
+            var arguments = new List<string> { Quote(node.Text ?? "") };
+            var pattern = node.Pattern ?? GraphCore.TextPattern.Parse(node.Text ?? "");
+            foreach (var name in pattern.Names)
+            {
+                string key = GraphCore.TextPattern.Pin(name);
+                arguments.Add($"{Quote(name)}: {ResolveValueExpression(plan, node, key, Quote(Default(key, "")), state, stack)}");
+            }
+            return $"format_text({string.Join(", ", arguments)})";
+        }
+        string Argument(GraphCore.ValueInput input)
+        {
+            string value = Default(input.Name, input.Initial);
+            string literal = input.Kind switch
+            {
+                PinKind.Integer or PinKind.Float => value,
+                _ when ArrayKinds.IsArray(input.Kind) => value,
+                PinKind.Boolean => value is "1" or "True" or "true" ? "true" : "false",
+                _ => Quote(value)
+            };
+            return ResolveValueExpression(plan, node, input.Name, literal, state, stack);
+        }
+        return $"{tool.TypeKey}({string.Join(", ", tool.Arguments.Select(Argument))})";
+    }
+
+    private static string NumericDefault(GraphRuntimeNode node, GraphCore.NumberInput input)
+    {
+        double value = node.NumericInputs?.GetValueOrDefault(input.Name, input.Initial) ?? input.Initial;
+        return input.Kind == PinKind.Boolean ? value == 1 ? "true" : "false" :
+            value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private static IEnumerable<string> GetVariadicPinNames(GraphRuntimeNode node)
     {
-        int count = Math.Max(2, node.VariadicInputCount);
+        int count = Math.Clamp(node.VariadicInputCount, 2, MaxLines);
         for (int i = 1; i <= count; i++)
             yield return CommonNodeViewModel.VariadicInputName(i);
     }
@@ -137,42 +155,6 @@ internal sealed partial class FinalCodePreviewGenerator
         return "<invalid_todo_target>";
     }
 
-    private IReadOnlyDictionary<string, string> BuildParameterBindings(GraphExecutionPlan callerPlan, GraphRuntimeNode callNode, GraphRuntimeNode entryNode, GenerationState state)
-    {
-        var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var entryParameter in entryNode.Parameters)
-        {
-            GraphRuntimeParameter callParameter = callNode.Parameters.FirstOrDefault(parameter => parameter.Id == entryParameter.Id) ?? entryParameter;
-            bindings[entryParameter.Id] = ResolveTypedInputExpression(callerPlan, callNode, entryParameter.Id, entryParameter.Type,
-                string.IsNullOrWhiteSpace(callParameter.DefaultValue) ? entryParameter.DefaultValue : callParameter.DefaultValue,
-                state, new HashSet<string>(StringComparer.Ordinal));
-        }
-        return bindings;
-    }
-
-    private string ResolveFunctionCallOutputExpression(GraphExecutionPlan callerPlan, GraphRuntimeNode callNode, string outputPinName, PinKind outputPinKind, GenerationState state, HashSet<string> pureStack)
-    {
-        string functionId = callNode.FunctionId ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(functionId) || !state.FunctionPlans.TryGetValue(functionId, out var functionPlan))
-            return $"{FormatCall(callNode)}.{GetOutputLabel(callNode, outputPinName)}";
-        string stackKey = $"function_output:{functionId}:{outputPinName}";
-        if (!state.CallStack.Add(stackKey))
-            return $"{FormatCall(callNode)}.{GetOutputLabel(callNode, outputPinName)}";
-        try
-        {
-            var entry = functionPlan.Index.FirstNode(NodeKind.FunctionEntry);
-            var returnNode = functionPlan.Index.FirstNode(NodeKind.FunctionReturn);
-            if (entry is null || returnNode is null)
-                return $"{FormatCall(callNode)}.{GetOutputLabel(callNode, outputPinName)}";
-            GraphRuntimeParameter parameter = returnNode.Parameters.FirstOrDefault(item => item.Id == outputPinName)
-                ?? new GraphRuntimeParameter(outputPinName, outputPinName, ToParameterType(outputPinKind), string.Empty);
-            state.PushParameterBindings(BuildParameterBindings(callerPlan, callNode, entry, state));
-            try { return ResolveTypedInputExpression(functionPlan, returnNode, outputPinName, parameter.Type, parameter.DefaultValue, state, pureStack); }
-            finally { state.PopParameterBindings(); }
-        }
-        finally { state.CallStack.Remove(stackKey); }
-    }
-
     private string FormatParameterAssignments(GraphExecutionPlan plan, GraphRuntimeNode node, GenerationState state)
     {
         return string.Join(", ", node.Parameters.Select(parameter =>
@@ -184,16 +166,15 @@ internal sealed partial class FinalCodePreviewGenerator
 
     private string ResolveTypedInputExpression(GraphExecutionPlan plan, GraphRuntimeNode node, string pinName, GraphParameterType type, string fallback, GenerationState state, HashSet<string> pureStack)
     {
-        PinKind pinKind = ToPinKind(type);
-        GraphRuntimeConnection? connection = type == GraphParameterType.String
-            ? plan.Index.GetInputConnection(node.Id, pinName)
-            : plan.Index.GetInputConnection(node.Id, pinName, pinKind);
+        GraphRuntimeConnection? connection = plan.Index.GetInputConnection(node.Id, pinName);
         if (connection is not null)
             return ResolveSourceExpression(plan, connection.SourceNodeId, connection.SourcePinName, connection.SourcePinKind, state, 0, pureStack);
         return type switch
         {
             GraphParameterType.Boolean => bool.TryParse(fallback, out bool value) && value ? "true" : "false",
             GraphParameterType.Vector2D => FormatVectorDefault(fallback),
+            GraphParameterType.Integer or GraphParameterType.Real => fallback,
+            _ when ArrayKinds.IsArray(GraphParameterDefinition.PinFor(type)) => fallback,
             _ => Quote(fallback),
         };
     }

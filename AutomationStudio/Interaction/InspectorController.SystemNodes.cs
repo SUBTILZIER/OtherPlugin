@@ -35,7 +35,16 @@ public sealed partial class InspectorController
 
         if (dialog.ShowDialog(_owner) == true)
         {
-            _findImageSourcePathTextBox.Text = dialog.FileName;
+            if (_displayedNode is CommonNodeViewModel { NodeKind: NodeKind.WaitImage or NodeKind.WaitImageDisappear })
+            {
+                if (!_commonText3Box.IsEnabled) return;
+                _commonText3Box.Text = dialog.FileName;
+            }
+            else
+            {
+                if (!_findImageSourcePathTextBox.IsEnabled) return;
+                _findImageSourcePathTextBox.Text = dialog.FileName;
+            }
             ApplyChanges();
         }
     }

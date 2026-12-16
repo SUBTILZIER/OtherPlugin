@@ -22,7 +22,12 @@ public partial class EditorSurfaceControl : WpfUserControl
             nameof(IsExecutionFrozen),
             typeof(bool),
             typeof(EditorSurfaceControl),
-            new PropertyMetadata(false, (d, _) => ((EditorSurfaceControl)d).UpdateExecutionPreview()));
+            new PropertyMetadata(false, (d, _) =>
+            {
+                var view = (EditorSurfaceControl)d;
+                if (view.IsExecutionFrozen) view.CancelFrameGesture();
+                view.UpdateExecutionPreview();
+            }));
 
     public static readonly DependencyProperty ExecutionFreezeMessageProperty =
         DependencyProperty.Register(
@@ -35,16 +40,27 @@ public partial class EditorSurfaceControl : WpfUserControl
     {
         InitializeComponent();
         GraphZoomTransform.Changed += ZoomLevelChanged;
+        GraphPanTransform.Changed += (_, _) => PositionFirstStep();
         InitializeImageTools();
         InitializeVariables();
-        NodePalette.IsVisibleChanged += (_, _) => UpdateFirstStep();
+        NodePalette.IsVisibleChanged += (_, _) =>
+        {
+            if (NodePalette.IsVisible && IsSearchOpen)
+            {
+                GraphSearchBar.Visibility = Visibility.Collapsed;
+                GraphSearchResults.ItemsSource = null;
+            }
+            UpdateFirstStep();
+        };
         Loaded += (_, _) => UpdateFirstStep();
+        Unloaded += (_, _) => CancelFrameGesture();
         SizeChanged += (_, _) => ApplyPanelVisibility();
         GraphViewport.SizeChanged += (_, e) =>
         {
             SurfaceContext?.CanvasPanZoomController?.ViewportResized(e);
             UpdateFirstStep();
-            GraphSearchBar.Width = Math.Clamp(e.NewSize.Width - 24, 180, 362);
+            GraphSearchBar.Width = Math.Clamp(e.NewSize.Width - 24, 180, 368);
+            if (IsSearchOpen && e.HeightChanged) Search(0);
             SurfaceContext?.NodePaletteController?.PositionPalette();
         };
     }
@@ -72,16 +88,19 @@ public partial class EditorSurfaceControl : WpfUserControl
         if (Session is not null) Session.EditorService.GraphChanged -= RefreshVariables;
         Session = session;
         Session.EditorService.GraphChanged += RefreshVariables;
-        AnnotationCanvas.Attach(session.Nodes);
+        AnnotationCanvas.Attach(session.Nodes, session.EditorService.Frames);
         SurfaceContext = context;
         DataContext = session;
     }
 
     internal void Detach()
     {
+        CancelFrameGesture();
         EditorSurfaceHostController.DetachFromCurrentParent(this);
         IsExecutionFrozen = false;
         if (Session is not null) Session.EditorService.GraphChanged -= RefreshVariables;
+        ShowNumberTools(null);
+        ShowValueTools(null);
         AnnotationCanvas.Attach(null);
         Session = null;
         SurfaceContext = null;
@@ -147,6 +166,12 @@ public partial class EditorSurfaceControl : WpfUserControl
     private void AddRerouteToConnectionPath_Click(object sender, RoutedEventArgs e) => Forward(EditorSurfaceEvent.AddRerouteToConnectionPathClick, sender, e);
     private void GridSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) =>
         AcceptSplitSizes();
+    private void PaletteFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsExecutionFrozen)
+            SurfaceContext?.NodePaletteController.ChangeCategory((sender as FrameworkElement)?.Tag as string);
+    }
+
     private void NodePaletteSearchBox_PreviewKeyDown(object sender, WpfKeyEventArgs e) => SurfaceContext?.HandleNodePaletteKeyDown(e);
 
     private void InspectorEditor_PreviewGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)

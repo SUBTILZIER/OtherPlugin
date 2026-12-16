@@ -14,7 +14,7 @@ namespace AutomationStudioWpf;
 public partial class MainWindow
 {
     private enum Drawer { None, Assets, Issues, Trace, Log, Split }
-    private Drawer _drawer = Drawer.Assets;
+    private Drawer _drawer = Drawer.None;
     private Drawer _beforeFocus;
     private bool _focusMode;
     private bool _hasOpenEditor;
@@ -38,6 +38,7 @@ public partial class MainWindow
                 ActivateEditorSessionForSurfaceInteraction(session);
         };
         RefreshCommandHints();
+        RefreshThemeSwitch();
         RefreshRecentItems();
         ApplyAssetView();
         WorkspaceBody.SizeChanged += (_, _) => SizeDrawer();
@@ -84,6 +85,54 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
+    private void GraphContext_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeEditorSession is not { } session || IsExecuting) return;
+        var menu = new System.Windows.Controls.ContextMenu
+        {
+            Style = (Style)FindResource("DarkContextMenuStyle"),
+            Placement = PlacementMode.Bottom, PlacementTarget = GraphContextButton,
+        };
+        foreach (var group in new[] { session.GraphListItems, session.FunctionListItems })
+        {
+            if (group.Count == 0) continue;
+            if (menu.Items.Count != 0) menu.Items.Add(new Separator());
+            foreach (var graph in group)
+            {
+                var item = new System.Windows.Controls.MenuItem
+                {
+                    Header = graph.Name, InputGestureText = graph.Kind == Graph.GraphAssetKind.Function ? "函数" : "事件图",
+                    IsChecked = _activeAssetController?.ActiveItem == graph,
+                    ToolTip = graph.Name,
+                };
+                item.Click += (_, _) =>
+                {
+                    if (IsExecuting || _activeEditorSession != session || !group.Contains(graph)) return;
+                    LoadGraphItem(GetControllerForKind(graph.Kind), graph, snapshotCurrent: true);
+                    UpdateGraphSectionVisibility();
+                    UpdateEditorSessionChrome();
+                    session.Surface?.GraphViewport.Focus();
+                };
+                menu.Items.Add(item);
+            }
+        }
+        if (menu.Items.Count > 0) menu.IsOpen = true;
+    }
+
+    private void RefreshToolDensity()
+    {
+        if (GraphContextButton is null) return;
+        bool editing = _activeEditorSession is not null;
+        bool quickSwitch = editing && ActualWidth >= 1240 && _activeAssetController?.ActiveItem is not null;
+        GraphContextButton.Visibility = GraphContextSeparator.Visibility = quickSwitch ? Visibility.Visible : Visibility.Collapsed;
+        GraphContextButton.IsEnabled = !IsExecuting;
+        GraphContextLabel.Text = _activeAssetController?.ActiveItem?.Name ?? "";
+        HistoryTools.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        MousePickButton.Visibility = PickSeparator.Visibility = !editing || ActualWidth >= 1000 ? Visibility.Visible : Visibility.Collapsed;
+        CodeButton.Visibility = editing && ActualWidth >= 1000 ? Visibility.Visible : Visibility.Collapsed;
+        FitButton.Visibility = ActualWidth < 900 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void ResetWorkspace_Click(object sender, RoutedEventArgs e)
     {
         if (_focusMode) ToggleFocusMode();
@@ -103,6 +152,58 @@ public partial class MainWindow
 
     private void QuickScript_Click(object sender, RoutedEventArgs e) => CreateAndOpenScript(sample: false);
     private void Sample_Click(object sender, RoutedEventArgs e) => CreateAndOpenScript(sample: true);
+
+    private void ValueStarter_Click(object sender, RoutedEventArgs e) =>
+        CreateValueExample("随机延迟", StarterGraph.CreateDataFlow, Graph.NodeKind.RandomInteger,
+            "试跑一次：随机等待 200～800 毫秒，并打印这一次使用的时长。");
+
+    private void FormatStarter_Click(object sender, RoutedEventArgs e) =>
+        CreateValueExample("格式化文本", StarterGraph.CreateFormat, Graph.NodeKind.FormatText,
+            "示例使用固定文本和坐标。按 F5 试跑，在日志查看两行结果。");
+
+    private void RangeStarter_Click(object sender, RoutedEventArgs e) =>
+        CreateValueExample("按范围取值", StarterGraph.CreateIndexedArray, Graph.NodeKind.ForRange,
+            "从索引 1 开始，步长为 2。按 F5 将打印第 1、3 项。双击左侧变量可修改数组。");
+
+    private void EachStarter_Click(object sender, RoutedEventArgs e) =>
+        CreateValueExample("遍历坐标数组", StarterGraph.CreatePointArray, Graph.NodeKind.ForEachLoop,
+            "遍历坐标数组，按索引和 X、Y 分量打印。示例不移动鼠标。");
+
+    private void SumStarter_Click(object sender, RoutedEventArgs e) =>
+        CreateValueExample("数组累计求和", StarterGraph.CreateAccumulator, Graph.NodeKind.IntegerAdd,
+            "每轮将元素加入总分，循环完成后打印总分。变量在下次运行时重新初始化。");
+
+    private void CastStarter_Click(object sender, RoutedEventArgs e) =>
+        CreateValueExample("整数和浮点转换", StarterGraph.CreateConversion, Graph.NodeKind.MathTruncate,
+            "浮点转整数默认向零取整。试跑可查看原值、整数和再转为浮点的值。");
+
+    private void CreateValueExample(string title, Func<string, Graph.GraphFileModel> create,
+        Graph.NodeKind selected, string message)
+    {
+        if (IsExecuting || _isClosing) return;
+        var asset = CreateContentAsset(ContentAssetKind.Script, CreateUniqueContentName(title, _currentContentFolderId));
+        asset.ParentFolderId = _currentContentFolderId;
+        var item = asset.EventGraphs[0];
+        item.Graph = create(item.Name);
+        item.IsCompileDirty = item.IsDirty = true;
+        ContentBrowserItems.Add(asset);
+        RefreshContentBrowserViews();
+        OpenContentAsset(asset);
+        if (_activeEditorSession is { SurfaceContext: { } context } session)
+        {
+            context.SelectNode(session.Nodes.FirstOrDefault(n => n.NodeKind == selected));
+            SetSideVisibility(context.Surface, item.Graph.Variables?.Count > 0, true);
+            context.FitGraphToView();
+        }
+        if (selected == Graph.NodeKind.FormatText || item.Graph.Variables?.Count > 0) OpenDrawer(Drawer.Log);
+        if (TryCheckpointWorkspace(showPrompt: true)) SetStatus(message);
+    }
+
+    private void HomeAssets_Click(object sender, RoutedEventArgs e)
+    {
+        OpenDrawer(Drawer.Assets);
+        ContentBrowserListBox.Focus();
+    }
 
     private void VisionStarter_Click(object sender, RoutedEventArgs e)
     {
@@ -167,24 +268,47 @@ public partial class MainWindow
     {
         RecentItems.Children.Clear();
         var items = _appSettings.RecentAssetIds.Select(id => ContentBrowserItems.FirstOrDefault(a => a.Id == id))
-            .OfType<ContentAssetViewModel>().Where(a => !a.IsFolder).Take(4);
+            .OfType<ContentAssetViewModel>().Where(a => !a.IsFolder).Take(6);
         foreach (var asset in items)
         {
+            var line = new DockPanel();
+            bool script = asset.Kind == ContentAssetKind.Script;
+            var mark = new System.Windows.Shapes.Path
+            {
+                Style = (Style)FindResource("OutlineGlyph"), Data = (System.Windows.Media.Geometry)FindResource(script ? "Glyph.Workflow" : "Glyph.Component"),
+                Margin = new Thickness(0, 0, 12, 0),
+            };
+            mark.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, script ? "NodeImageBrush" : "NodeLogicBrush");
+            line.Children.Add(mark);
+            var badge = new TextBlock
+            {
+                Text = asset.IsDirty ? "待保存" : asset.KindLabel, FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+            };
+            badge.SetResourceReference(TextBlock.ForegroundProperty, asset.IsDirty ? "NodeLogBrush" : "EditorMutedTextBrush");
+            DockPanel.SetDock(badge, Dock.Right);
+            line.Children.Add(badge);
+            string path = GetContentAssetPath(asset);
+            var title = new TextBlock
+            {
+                Text = path, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            line.Children.Add(title);
             var button = new WpfButton
             {
                 Style = (Style)FindResource("TopToolbarButtonStyle"),
-                HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
-                ToolTip = GetContentAssetPath(asset),
-                Content = new TextBlock
-                {
-                    Text = (asset.Kind == ContentAssetKind.Script ? "脚本    " : "函数库    ") + asset.Name,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                },
+                HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch, Margin = new Thickness(4, 3, 4, 3),
+                Padding = new Thickness(14, 11, 14, 11), ToolTip = path, Content = line,
             };
+            button.SetResourceReference(BackgroundProperty, "EditorPanelElevatedBrush");
+            button.SetResourceReference(BorderBrushProperty, "EditorPanelBorderBrush");
+            System.Windows.Automation.AutomationProperties.SetName(button, $"打开{asset.Name}");
             button.Click += (_, _) => { if (ContentBrowserItems.Contains(asset) && !IsExecuting) OpenContentAsset(asset); };
             RecentItems.Children.Add(button);
         }
-        RecentTitle.Text = RecentItems.Children.Count == 0 ? "第一次使用" : "最近打开";
+        RecentTitle.Text = RecentItems.Children.Count == 0 ? "打开已有项目" : "最近打开";
+        EmptyRecentButton.Visibility = RecentItems.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Drawer_Click(object sender, RoutedEventArgs e)
@@ -195,6 +319,14 @@ public partial class MainWindow
 
     private void ToggleDrawer(Drawer drawer) => OpenDrawer(_drawer == drawer ? Drawer.None : drawer);
     private void CloseDrawer_Click(object sender, RoutedEventArgs e) => OpenDrawer(Drawer.None);
+
+    private void ClosePane_Click(object sender, RoutedEventArgs e)
+    {
+        if (_drawer == Drawer.Split)
+            OpenDrawer(sender == CloseAssetsButton ? Drawer.Log : Drawer.Assets);
+        else
+            OpenDrawer(Drawer.None);
+    }
 
     private void OpenDrawer(Drawer drawer)
     {
@@ -219,15 +351,16 @@ public partial class MainWindow
         ContentLogSplitter.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsPanel.Visibility = diagnostics ? Visibility.Visible : Visibility.Collapsed;
         AssetsColumn.MinWidth = assets ? 370 : 0;
-        LogColumn.MinWidth = logs ? 370 : 0;
+        LogColumn.MinWidth = logs ? 410 : 0;
         AssetsColumn.Width = assets || diagnostics ? new GridLength(split ? _splitFraction : 1, GridUnitType.Star) : new GridLength(0);
         DrawerSplitColumn.Width = new GridLength(split ? 7 : 0);
         LogColumn.Width = logs ? new GridLength(split ? 1 - _splitFraction : 1, GridUnitType.Star) : new GridLength(0);
-        SetButtonActive(AssetsTab, assets);
-        SetButtonActive(LogTab, logs);
-        SetButtonActive(SplitTab, split);
-        SetButtonActive(TraceTab, _drawer == Drawer.Trace);
-        SetButtonActive(IssuesTab, _drawer == Drawer.Issues);
+        // The bottom bar selects a layout, not every pane visible in it.
+        Selector.SetIsSelected(AssetsTab, _drawer == Drawer.Assets);
+        Selector.SetIsSelected(LogTab, _drawer == Drawer.Log);
+        Selector.SetIsSelected(SplitTab, split);
+        Selector.SetIsSelected(TraceTab, _drawer == Drawer.Trace);
+        Selector.SetIsSelected(IssuesTab, _drawer == Drawer.Issues);
         SizeDrawer();
         if (diagnostics) RefreshDiagnostics();
     }
@@ -239,19 +372,16 @@ public partial class MainWindow
         LogRow.MinHeight = open ? 150 : 0;
         LogRow.MaxHeight = max;
         LogRow.Height = new GridLength(open ? Math.Clamp(_preferredDrawerHeight, 150, max) : 0);
+        DiagnosticDetailPanel.Width = Math.Clamp(ActualWidth * .287, 250, 460);
         PositionText.Visibility = ActualWidth < 1020 ? Visibility.Collapsed : Visibility.Visible;
         PositionText.MaxWidth = Math.Max(100, ActualWidth * 0.25);
         PositionText.TextTrimming = TextTrimming.CharacterEllipsis;
-        MousePickButton.Visibility = CodeButton.Visibility = ActualWidth < 1000 ? Visibility.Collapsed : Visibility.Visible;
-        FitButton.Visibility = ActualWidth < 900 ? Visibility.Collapsed : Visibility.Visible;
+        RefreshToolDensity();
     }
 
     private static void SetButtonActive(WpfButton button, bool active)
     {
-        if (active)
-            button.SetResourceReference(BackgroundProperty, "EditorSectionHeaderAccentBrush");
-        else
-            button.ClearValue(BackgroundProperty);
+        Selector.SetIsSelected(button, active);
     }
 
     private void ToggleFocusMode()

@@ -13,18 +13,72 @@ public static class ConnectionSplinePlanner
     private const double Epsilon = 0.001;
     private const double SegmentHandleScale = 0.35;
     private const double SegmentHandleMaxFraction = 0.49;
-    private const double MinimumHorizontalSeparation = 96.0;
+    // Even a short horizontal gap must clear the 14-DIP pin inset on
+    // each node. Otherwise steep data wires appear to enter the top edge.
+    private const double MinimumHorizontalSeparation = 32.0;
     private const double LinearFallbackScale = 1.0 / 3.0;
     private const double DuplicatePointDistance = 0.25;
     private const double IntersectionEpsilon = 0.001;
 
     public static Geometry BuildPinConnectionGeometry(PinViewModel sourcePin, PinViewModel targetPin)
     {
-        return BuildGeometry([GetAbsolutePinAnchor(sourcePin), GetAbsolutePinAnchor(targetPin)]);
+        Point start = GetAbsolutePinAnchor(sourcePin), end = GetAbsolutePinAnchor(targetPin);
+        var a = sourcePin.Owner;
+        var b = targetPin.Owner;
+        if (a is RerouteNodeViewModel || b is RerouteNodeViewModel)
+            return BuildGeometry([start, end]);
+
+        double right = a.X + a.Width, left = b.X;
+        double gap = left - right;
+        if (gap > 4 && Math.Abs(end.Y - start.Y) > gap * .8)
+        {
+            // For a steep link, decouple the pin's inset from the curve. The
+            // bend starts outside the card so the endpoints remain visible.
+            double padding = Math.Min(4, gap * .1);
+            var exit = new Point(right + padding, start.Y);
+            var entry = new Point(left - padding, end.Y);
+            double handle = (entry.X - exit.X) * .47;
+            var path = new PathFigure { StartPoint = start, IsFilled = false };
+            AddLine(path, start, exit);
+            path.Segments.Add(new BezierSegment(new Point(exit.X + handle, exit.Y),
+                new Point(entry.X - handle, entry.Y), entry, true));
+            AddLine(path, entry, end);
+            var geometry = new PathGeometry([path]);
+            geometry.Freeze();
+            return geometry;
+        }
+        if (gap <= 4)
+        {
+            // Backwards links leave the output to the right and enter the
+            // input from the left, rather than disappearing behind both cards.
+            double lane;
+            if (a.Y + a.Height + 12 <= b.Y)
+                lane = (a.Y + a.Height + b.Y) / 2;
+            else if (b.Y + b.Height + 12 <= a.Y)
+                lane = (b.Y + b.Height + a.Y) / 2;
+            else
+            {
+                double upper = Math.Min(a.Y, b.Y) - 36;
+                double lower = Math.Max(a.Y + a.Height, b.Y + b.Height) + 30;
+                lane = (start.Y + end.Y) / 2 >= (upper + lower) / 2 ? lower : upper;
+            }
+            const double clearance = 28;
+            return BuildGeometry([start, new(right + clearance, start.Y), new(right + clearance, lane),
+                new(left - clearance, lane), new(left - clearance, end.Y), end]);
+        }
+        return BuildGeometry([start, end]);
     }
 
-    public static PathGeometry BuildGeometry(IReadOnlyList<Point> rawPoints)
+    public static PathGeometry BuildGeometry(IReadOnlyList<Point> rawPoints) =>
+        BuildGeometry(rawPoints, null);
+
+    // One logical edge may have a straight leg and parts of two rounded
+    // corners. Keep their ownership separate from the renderer's segment index.
+    internal readonly record struct EdgeSpan(int First, int Last);
+
+    internal static PathGeometry BuildGeometry(IReadOnlyList<Point> rawPoints, List<EdgeSpan>? spans)
     {
+        spans?.Clear();
         var points = RemoveSelfCrossingWaypoints(Deduplicate(rawPoints));
         if (points.Count == 0)
         {
@@ -43,10 +97,23 @@ public static class ConnectionSplinePlanner
             if (points.Count == 2)
             {
                 AddConstrainedSegments(figure, points);
+                spans?.Add(new EdgeSpan(0, rawPoints.Count - 2));
             }
             else
             {
-                AddRoundedRoute(figure, points);
+                int[]? original = null;
+                if (spans is not null)
+                {
+                    original = new int[points.Count];
+                    int next = 0;
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        while (next < rawPoints.Count - 1 && rawPoints[next] != points[i]) ++next;
+                        original[i] = next++;
+                    }
+                    original[^1] = rawPoints.Count - 1;
+                }
+                AddRoundedRoute(figure, points, original, spans);
             }
         }
 
@@ -96,9 +163,12 @@ public static class ConnectionSplinePlanner
         AddRoundedRoute(figure, points);
     }
 
-    private static void AddRoundedRoute(PathFigure figure, IReadOnlyList<Point> points)
+    private static void AddRoundedRoute(PathFigure figure, IReadOnlyList<Point> points,
+        int[]? original = null, List<EdgeSpan>? spans = null)
     {
-        const double cornerRadius = 24.0;
+        // Manual reroutes expose a 5-DIP dot. A broad fillet would leave the
+        // handle floating several pixels outside the visible wire.
+        double cornerRadius = spans is null ? 24 : 7;
         const double cornerHandleScale = 0.55;
         Point current = points[0];
 
@@ -115,7 +185,8 @@ public static class ConnectionSplinePlanner
 
             Point entry = corner - incoming * radius;
             Point exit = corner + outgoing * radius;
-            AddLine(figure, current, entry);
+            if (AddLine(figure, current, entry) && original is not null)
+                spans!.Add(new EdgeSpan(original[index - 1], original[index] - 1));
             if (radius > Epsilon)
             {
                 double handle = radius * cornerHandleScale;
@@ -124,6 +195,8 @@ public static class ConnectionSplinePlanner
                     exit - outgoing * handle,
                     exit,
                     true));
+                if (original is not null)
+                    spans!.Add(new EdgeSpan(original[index - 1], original[index + 1] - 1));
             }
             else
             {
@@ -133,15 +206,15 @@ public static class ConnectionSplinePlanner
             current = exit;
         }
 
-        AddLine(figure, current, points[^1]);
+        if (AddLine(figure, current, points[^1]) && original is not null)
+            spans!.Add(new EdgeSpan(original[^2], original[^1] - 1));
     }
 
-    private static void AddLine(PathFigure figure, Point start, Point end)
+    private static bool AddLine(PathFigure figure, Point start, Point end)
     {
-        if ((end - start).Length > Epsilon)
-        {
-            figure.Segments.Add(new LineSegment(end, true));
-        }
+        if ((end - start).Length <= Epsilon) return false;
+        figure.Segments.Add(new LineSegment(end, true));
+        return true;
     }
 
     private static List<Point> RemoveSelfCrossingWaypoints(List<Point> points)

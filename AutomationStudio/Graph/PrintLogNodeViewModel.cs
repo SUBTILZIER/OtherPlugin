@@ -27,9 +27,9 @@ public sealed class PrintLogNodeViewModel : NodeBaseViewModel
 
     public override void RefreshDescription()
     {
-        string preview = InputPins.FirstOrDefault(p => p.Name == "message")?.HasConnection == true
-            ? "前置输入"
-            : (string.IsNullOrWhiteSpace(_message) ? "空" : _message.Length > 20 ? _message[..20] + "..." : _message);
-        Description = preview;
+        if (FindPin("message")?.HasConnection == true) { Description = "来自连线"; return; }
+        if (string.IsNullOrWhiteSpace(_message)) { Description = "未填写消息"; return; }
+        string preview = _message.ReplaceLineEndings("  ");
+        Description = preview.Length > 30 ? preview[..30] + "…" : preview;
     }
 }

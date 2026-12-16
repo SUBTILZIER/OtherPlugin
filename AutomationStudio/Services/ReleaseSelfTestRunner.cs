@@ -7,6 +7,9 @@ using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AutomationStudioWpf.Adapters;
+using AutomationStudioWpf.Graph;
+using AutomationStudioWpf.GraphCore;
+using AutomationStudioWpf.Runtime;
 
 namespace AutomationStudioWpf.Services;
 
@@ -61,6 +64,17 @@ internal static class ReleaseSelfTestRunner
             await RunCheckAsync(report, "path-isolation", () =>
             {
                 ValidatePathIsolation(testRoot);
+                return Task.CompletedTask;
+            });
+
+            await RunCheckAsync(report, "editor-palettes", () =>
+            {
+                ValidateEditorPalettes();
+                return Task.CompletedTask;
+            });
+            await RunCheckAsync(report, "numeric-data-flow", () =>
+            {
+                ValidateNumericDataFlow(testRoot, ct);
                 return Task.CompletedTask;
             });
 
@@ -131,6 +145,84 @@ internal static class ReleaseSelfTestRunner
         if (!reportWritten)
             return 79;
         return report.Passed ? 0 : 70;
+    }
+
+    private static void ValidateEditorPalettes()
+    {
+        if (!AppContext.TryGetSwitch("Switch.System.Windows.Controls.Text.UseAdornerForTextboxSelectionRendering", out bool adorner)
+            || adorner)
+            throw new InvalidOperationException("编辑器仍使用覆盖文字的选区绘制模式。");
+
+        foreach (var mode in Enum.GetValues<AppThemeMode>())
+        {
+            var palette = new StudioPaletteResources(new(mode, AppThemeService.DefaultAccent(mode),
+                .62, CanvasPattern.Dots, NodeTint.Balanced));
+            if (palette["EditorCanvasGridBackgroundBrush"] is not SolidColorBrush canvas ||
+                palette["EditorTextBrush"] is not SolidColorBrush text ||
+                palette["AccentBrush"] is not SolidColorBrush button ||
+                palette["AccentForegroundBrush"] is not SolidColorBrush caption ||
+                palette["EditorTextSelectionBrush"] is not SolidColorBrush selection ||
+                palette["EditorSelectionTextBrush"] is not SolidColorBrush selectedText ||
+                AppThemeService.Ratio(selectedText.Color, selection.Color) < 4.5 ||
+                AppThemeService.Ratio(text.Color, canvas.Color) < 4.5 ||
+                AppThemeService.Ratio(button.Color, caption.Color) < 4.5)
+                throw new InvalidOperationException($"{mode} 主题资源或文字对比度异常。");
+        }
+    }
+
+    private static void ValidateNumericDataFlow(string directory, CancellationToken token)
+    {
+        // Built-in in-memory fixtures only. Never import a user script here.
+        foreach (var spec in NumericCatalog.All)
+        {
+            var expression = new NumberNodeViewModel("spec", spec);
+            var compiled = NodeSerializer.ToRuntimeNode(expression);
+            _ = GraphRuntimeExecutor.PreviewNumbers(new([compiled], []), compiled.Id, 1, token);
+        }
+        var demo = new GraphEditorService();
+        demo.LoadFromModel(StarterGraph.CreateFormat("格式化自检"));
+        var format = demo.Nodes.OfType<ValueToolNodeViewModel>().Single(n => n.IsFormat);
+        var preview = GraphRuntimeExecutor.PreviewTool(demo.BuildExecutionPlan(), format.Id, token);
+        if (preview["value"] is not string output || output != "找图截图成功：\n找图坐标(320, 180)")
+            throw new InvalidDataException("命名参数或多行文本的求值异常。");
+        // Verify the shipped catalog and a real array → range → print flow.
+        // No actual user library, keyboard/mouse or live screenshot is involved.
+        if (NodeDescriptorCatalog.All.Any(d => string.IsNullOrWhiteSpace(Interaction.NodeGuide.Explain(d.Kind))))
+            throw new InvalidDataException("有节点缺少说明。");
+        var arrays = new GraphEditorService();
+        var indexed = StarterGraph.CreateIndexedArray("范围自检");
+        arrays.LoadFromModel(JsonSerializer.Deserialize<GraphFileModel>(JsonSerializer.SerializeToUtf8Bytes(indexed))!);
+        var history = new ExecutionJournal();
+        using (var capture = Logging.Logger.BeginCapture())
+        {
+            var check = new GraphRuntimeExecutor { Journal = history }.Execute(arrays.BuildExecutionPlan(),directory,token);
+            if (!check.Success || !capture.Entries.Select(line => line.Message).SequenceEqual(new[] { "[1] 200", "[3] 400" }) ||
+                !history.Snapshot().Select(row => row.Sequence).SequenceEqual([1L,2L,3L,4L]))
+                throw new InvalidDataException("数组索引、日志或执行顺序异常。");
+        }
+        var model = StarterGraph.CreateDataFlow("数值自检");
+        var random = model.Nodes.Single(n => n.NodeTypeKey == "random_integer_in_range");
+        random.NumericInputs!["min"] = 1;
+        random.NumericInputs["max"] = 3;
+        var copy = JsonSerializer.Deserialize<GraphFileModel>(JsonSerializer.SerializeToUtf8Bytes(model))!;
+        var editor = new GraphEditorService();
+        editor.LoadFromModel(copy);
+        var plan = editor.BuildExecutionPlan();
+        if (plan.Nodes.Count != 4 || plan.Connections.Count != 4 ||
+            plan.Nodes.Any(n => n.NodeKind is not (NodeKind.Start or NodeKind.Delay or NodeKind.RandomInteger or NodeKind.PrintLog)))
+            throw new InvalidDataException("数值自检图结构异常。");
+        var journal = new ExecutionJournal();
+        var runtime = new GraphRuntimeExecutor { Journal = journal };
+        var assets = new RuntimeAssetLibrary(new Dictionary<string, GraphExecutionPlan>(), new Dictionary<string, RuntimeCustomEventTarget>());
+        var result = runtime.Execute(plan, directory, assets, token, new ManualDebugSession(new DebugLaunch()));
+        var steps = journal.Snapshot();
+        var sample = steps.ElementAtOrDefault(1)?.Values?.MathValues?.GetValueOrDefault(random.Id);
+        if (!result.Success || steps.Length != 3 || !int.TryParse(sample, out int ms) || ms is < 1 or > 3 ||
+            sample != steps[1].Values?.Inputs.GetValueOrDefault("delay_ms") ||
+            sample != steps[1].Values?.Outputs.GetValueOrDefault("duration_ms") ||
+            sample != steps[2].Values?.Inputs.GetValueOrDefault("message"))
+            throw new InvalidDataException("随机值、延迟和日志之间的数值传递不一致。");
+        editor.ClearGraph();
     }
 
     private static async Task<bool> RunCheckAsync(

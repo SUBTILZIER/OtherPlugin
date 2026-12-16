@@ -7,7 +7,7 @@ using Point = System.Windows.Point;
 
 namespace AutomationStudioWpf.Controls;
 
-public sealed class ImageMatchPreview : FrameworkElement
+public sealed class ImageMatchPreview : PaletteDrawingElement
 {
     private ImageRecognitionReport? _report;
     private ImageSource? _image;

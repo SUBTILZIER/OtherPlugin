@@ -44,6 +44,8 @@ public sealed class NodeDragSelectionController
     private ConnectionPathViewModel? _dropTarget;
     private static readonly System.Windows.Media.Pen WireHit = new(System.Windows.Media.Brushes.Black, 24);
     private Point _selectionStart;
+    private Rect? _lastMarquee;
+    internal Action? DrawFrameRequested { get; set; }
 
     public NodeDragSelectionController(
         GraphEditorService editorService,
@@ -98,6 +100,8 @@ public sealed class NodeDragSelectionController
 
     public void ClearSelection()
     {
+        _lastMarquee = null;
+        _editorService.SelectedFrameId = null;
         foreach (var node in _editorService.Nodes)
             node.IsSelected = false;
     }
@@ -122,6 +126,8 @@ public sealed class NodeDragSelectionController
 
         IsCanvasFocusActive = true;
         _graphViewport.Focus();
+        _lastMarquee = null;
+        _editorService.SelectedFrameId = null;
         var modifiers = Keyboard.Modifiers;
         _collapseSelectionOnClick = node.IsSelected && (modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0;
         if ((modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
@@ -319,6 +325,14 @@ public sealed class NodeDragSelectionController
         switch (action)
         {
             case EditorShortcutAction.DeleteNodes:
+                if (_editorService.SelectedFrameId is { } frame)
+                {
+                    _commandService.Execute("移除注释框", () => GraphFrames.Remove(_editorService,frame));
+                    _markDirty();
+                    SelectNode(null);
+                    _setStatus("已移除注释框，框内节点和内层注释均已保留。");
+                    return true;
+                }
                 if (!_editorService.Nodes.Any(n => n.IsSelected && n.CanDelete)) return false;
                 _commandService.Execute("删除节点", _editorService.RemoveSelectedNodes);
                 SelectNode(null);
@@ -340,6 +354,8 @@ public sealed class NodeDragSelectionController
             case EditorShortcutAction.AlignHorizontal: AlignSelectedNodesHorizontal(); break;
             case EditorShortcutAction.AlignVertical: AlignSelectedNodesVertical(); break;
             case EditorShortcutAction.SelectAllNodes:
+                _lastMarquee = null;
+                _editorService.SelectedFrameId = null;
                 _clearConnectionSelection();
                 foreach (var node in _editorService.Nodes) node.IsSelected = true;
                 _loadInspector(_editorService.Nodes.FirstOrDefault());
@@ -349,8 +365,10 @@ public sealed class NodeDragSelectionController
         return true;
     }
 
-    private void ApplySelection(Rect selectionBounds)
+    internal void ApplySelection(Rect selectionBounds)
     {
+        _lastMarquee = selectionBounds.Width >= 20 && selectionBounds.Height >= 20 ? selectionBounds : null;
+        _editorService.SelectedFrameId = null;
         var selectedNodes = new List<NodeBaseViewModel>();
         foreach (var node in _editorService.Nodes)
         {
@@ -390,37 +408,40 @@ public sealed class NodeDragSelectionController
 
     private void AnnotateSelection()
     {
-        var nodes = _editorService.Nodes.Where(n => n.IsSelected).ToList();
-        if (nodes.Count == 0) { _setStatus("先选中要添加注释的节点。"); return; }
-        var annotation = new GraphAnnotation(Guid.NewGuid().ToString("N"), "注释");
-        _commandService.Execute("添加注释框", () =>
+        var nodes = _editorService.Nodes.Where(n => n.IsSelected).ToArray();
+        if (nodes.Length == 0 && _editorService.SelectedFrameId is null && _lastMarquee is null &&
+            DrawFrameRequested is { } request)
         {
-            foreach (var n in nodes) n.Annotation = annotation;
-        });
+            request();
+            return;
+        }
+        var frame = GraphFrames.Wrap(_editorService,nodes,_lastMarquee,LastMousePosition);
+        _lastMarquee = null;
+        _commandService.Execute("添加注释框", () => GraphFrames.Put(_editorService,frame));
+        _editorService.SelectedFrameId = frame.Id;
         _markDirty();
-        _loadInspector(nodes[0]);
-        _setStatus("已添加注释框 · 在右侧属性中编辑标题或选择整组。");
+        _loadInspector(nodes.FirstOrDefault());
+        _setStatus("已添加独立注释框 · 双击标题改名，拖边缘或角点调整大小。");
     }
 
     private void DuplicateNodes()
     {
-        var originals = _editorService.Nodes.Where(n => n.IsSelected && n.CanDelete).ToList();
-        if (originals.Count == 0) { _setStatus("没有可复制的选中节点。"); return; }
         var scratch = new NodeClipboardService();
-        scratch.CopySelectedNodes(_editorService.Nodes, _editorService.Connections);
-        var position = new Point(originals.Average(n => n.X) + 40, originals.Average(n => n.Y) + 60);
+        scratch.CopySelectedNodes(_editorService.Nodes, _editorService.Connections, _editorService.Frames, _editorService.SelectedFrameId);
+        if (!scratch.HasClipboardContent) { _setStatus("没有可复制的节点或注释框。"); return; }
+        var position = scratch.Center + new Vector(40,60);
         ClearSelection();
         Paste(scratch, position, "原位复制");
     }
 
     private void CopySelectedNodes()
     {
-        if (!_editorService.Nodes.Any(n => n.IsSelected && n.CanDelete))
+        if (_editorService.SelectedFrameId is null && !_editorService.Nodes.Any(n => n.IsSelected && n.CanDelete))
         {
             _setStatus("没有选中可复制的节点。");
             return;
         }
-        _clipboardService.CopySelectedNodes(_editorService.Nodes, _editorService.Connections);
+        _clipboardService.CopySelectedNodes(_editorService.Nodes, _editorService.Connections, _editorService.Frames, _editorService.SelectedFrameId);
         _setStatus($"已复制 {_clipboardService.ClipboardNodeCount} 个节点。");
     }
 
@@ -448,6 +469,11 @@ public sealed class NodeDragSelectionController
         {
             foreach (var node in pastedNodes)
                 _editorService.AddNode(node);
+            foreach (var frame in clipboard.FramesAt(position))
+            {
+                _editorService.Frames.Add(frame);
+                if (pastedNodes.Count == 0) _editorService.SelectedFrameId ??= frame.Id;
+            }
 
             foreach (var jump in pastedNodes.OfType<ToDoNodeViewModel>())
             {
@@ -470,6 +496,7 @@ public sealed class NodeDragSelectionController
         }));
 
         _ensureCanvasLargeEnough();
+        if (pastedNodes.Count == 0) _markDirty();
         _loadInspector(pastedNodes.FirstOrDefault());
         _setStatus($"{label} · {pastedNodes.Count} 个节点。");
     }

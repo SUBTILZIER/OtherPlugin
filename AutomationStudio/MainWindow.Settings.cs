@@ -81,6 +81,24 @@ public partial class MainWindow
         NotifyLayoutChanged(_activeEditorSession?.SurfaceContext?.Surface);
     }
 
+    internal void ConfigurePalette(NodePaletteController palette, Controls.EditorSurfaceControl surface) =>
+        palette.BindPresentation(surface, () => _appSettings, QueueLayoutSave);
+
+    private void ThemeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var next = _appSettings.Clone();
+        next.ThemeMode = next.ThemeMode == AppThemeMode.Dark ? AppThemeMode.Light : AppThemeMode.Dark;
+        if (ApplyAndSaveAppSettings(next))
+            SetStatus(next.ThemeMode == AppThemeMode.Light ? "已切换到瓷白 · 亮色" : "已切换到夜幕 · 暗色");
+    }
+
+    private void RefreshThemeSwitch()
+    {
+        bool light = _appSettings.ThemeMode == AppThemeMode.Light;
+        ThemeToggleButton.CommandParameter = FindResource(light ? "Glyph.Moon" : "Glyph.Sun");
+        ThemeToggleButton.ToolTip = light ? "切换到暗色主题" : "切换到亮色主题";
+    }
+
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new SettingsWindow(this, _appSettings, ApplyAndSaveAppSettings);
@@ -99,11 +117,13 @@ public partial class MainWindow
                 if (session.SurfaceContext is { IsConfigured: true } context)
                     context.NodeDragSelectionController.Router = _editorCommandRouter;
             RefreshCommandHints();
+            RefreshThemeSwitch();
             SetStatus("设置已保存。");
             return true;
         }
         catch (Exception ex)
         {
+            AppThemeService.Apply(_appSettings);
             ThemedDialog.Show(this, $"保存设置失败：{ex.Message}", "设置", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
@@ -116,7 +136,8 @@ public partial class MainWindow
 
         Dispatcher.InvokeAsync(() =>
         {
-            ApplyContextMenuResourceReferences();
+            // Menus already use dynamic resource references. Traversing the
+            // entire canvas to set the same references stalls large documents.
             if (_drawer is Drawer.Trace or Drawer.Issues) RefreshDiagnostics();
             _logPanelController?.Refresh();
             _finalCodePreviewWindow?.RefreshTheme();

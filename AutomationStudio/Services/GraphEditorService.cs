@@ -35,6 +35,10 @@ public sealed class GraphEditorService
         Connections.CollectionChanged += ConnectionsCollectionChanged;
     }
 
+    internal List<VariableBinding> Variables { get; } = [];
+    internal ObservableCollection<GraphCommentFrame> Frames { get; } = [];
+    internal string? SelectedFrameId { get; set; }
+
     public string? CurrentGraphPath { get; private set; }
 
     public GraphAssetKind CurrentAssetKind { get; private set; } = GraphAssetKind.EventGraph;
@@ -151,6 +155,8 @@ public sealed class GraphEditorService
             Name = name,
             AssetKind = kind,
             EntryRole = entryRole,
+            Variables = Variables.Count == 0 ? null : [.. Variables],
+            Frames = Frames.Count == 0 ? null : [.. Frames],
             Nodes = Nodes.Select(NodeSerializer.ToFileModel).ToList(),
             Connections = Connections.Select(c => new ConnectionFileModel
             {
@@ -188,6 +194,18 @@ public sealed class GraphEditorService
         CurrentAssetKind = file.AssetKind;
         CurrentEntryRole = file.AssetKind == GraphAssetKind.EventGraph ? file.EntryRole ?? GraphEntryRole.MainEvent : null;
         ClearNodesAndConnections();
+
+        if (file.Frames is { } frames)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var frame in frames)
+                if (frame is { Valid:true } && seen.Add(frame.Id))
+                    Frames.Add(frame with { Text = frame.Text ?? "注释", Tone = Math.Clamp(frame.Tone,0,GraphFrames.Brushes.Length-1) });
+        }
+        if (file.Variables is { } definitions)
+            Variables.AddRange(definitions.Select(v => v is null
+                ? throw new System.IO.InvalidDataException("变量定义为空。")
+                : v with { Name = v.Name?.Trim() ?? "", Literal = v.Literal ?? "" }));
 
         var nodesById = new Dictionary<string, NodeBaseViewModel>();
 
@@ -424,7 +442,7 @@ public sealed class GraphEditorService
                 c.TargetPin.Kind))
             .ToList();
 
-        return new GraphExecutionPlan(runtimeNodes, runtimeConnections);
+        return new GraphExecutionPlan(runtimeNodes, runtimeConnections) { Variables = Variables.ToArray() };
     }
 
     public void AddNode(NodeBaseViewModel node)
@@ -543,6 +561,7 @@ public sealed class GraphEditorService
     {
         RunBatchedEdit(() =>
         {
+            ArrayPinInference.InferForConnection(sourcePin, targetPin);
             // 执行引脚：输出端最多一条连线
             if (sourcePin.Kind == PinKind.Execution)
             {
@@ -568,6 +587,9 @@ public sealed class GraphEditorService
             }
 
             Connections.Add(CreateConnectionViewModel(sourcePin, targetPin));
+            // Batched additions do not publish GraphChanged until the end.
+            // Freeze these pin types before a second wire can be inferred.
+            sourcePin.HasConnection = targetPin.HasConnection = true;
             RaiseGraphChanged();
         });
     }
@@ -694,6 +716,9 @@ public sealed class GraphEditorService
 
     private void ClearNodesAndConnections()
     {
+        SelectedFrameId = null;
+        Frames.Clear();
+        Variables.Clear();
         ClearConnectionPaths();
         foreach (var connection in Connections)
         {
@@ -925,9 +950,31 @@ public sealed class GraphEditorService
     }
 
     internal static bool CompatibleKinds(PinKind output, PinKind input) =>
-        output == input || (input == PinKind.String && output != PinKind.Execution);
+        GraphCore.PinCompatibility.Accepts(output, input);
 
-    public bool CanConnect(PinViewModel sourcePin, PinViewModel targetPin, out string reason)
+    // Only pure evaluations and data reroutes are recursive. An execution
+    // node (e.g. a loop index) is a value boundary, not a dependency edge.
+    internal IReadOnlySet<NodeBaseViewModel>? IncompatibleDataNodes(PinViewModel start)
+    {
+        static bool Pure(NodeBaseViewModel n) => NodeTraits.IsPure(n.NodeKind) || n is RerouteNodeViewModel;
+        if (start.IsExecution || !Pure(start.Owner)) return null;
+        var links = Connections.Where(c => c.SourcePin.IsData && Pure(c.SourcePin.Owner) && Pure(c.TargetPin.Owner))
+            .ToLookup(c => start.IsOutput ? c.TargetPin.Owner : c.SourcePin.Owner,
+                      c => start.IsOutput ? c.SourcePin.Owner : c.TargetPin.Owner);
+        var seen = new HashSet<NodeBaseViewModel> { start.Owner };
+        var queue = new Queue<NodeBaseViewModel>();
+        queue.Enqueue(start.Owner);
+        while (queue.TryDequeue(out var node))
+            foreach (var target in links[node])
+                if (seen.Add(target)) queue.Enqueue(target);
+        return seen;
+    }
+
+    public bool CanConnect(PinViewModel sourcePin, PinViewModel targetPin, out string reason) =>
+        CanConnectFast(sourcePin, targetPin, IncompatibleDataNodes(sourcePin), true, out reason);
+
+    internal static bool CanConnectFast(PinViewModel sourcePin, PinViewModel targetPin,
+        IReadOnlySet<NodeBaseViewModel>? blocked, bool startingAtSource, out string reason)
     {
         if (sourcePin.Owner == targetPin.Owner)
         {
@@ -941,13 +988,18 @@ public sealed class GraphEditorService
             return false;
         }
 
-        // String input pins accept any type (Boolean, Vector2D, String) via ToString()
-        if (!CompatibleKinds(sourcePin.Kind, targetPin.Kind))
+        // Shared with compiler and runtime preflight, including widening int → float.
+        if (!CompatibleKinds(sourcePin.Kind, targetPin.Kind) && !ArrayPinInference.CanInfer(sourcePin, targetPin))
         {
             reason = $"引脚类型不匹配：{sourcePin.KindLabel} 不能连接到 {targetPin.KindLabel}。";
             return false;
         }
 
+        if (blocked?.Contains(startingAtSource ? targetPin.Owner : sourcePin.Owner) == true)
+        {
+            reason = "这条连线会形成循环引用，无法计算数值。";
+            return false;
+        }
         reason = string.Empty;
         return true;
     }
@@ -979,6 +1031,9 @@ public sealed class GraphEditorService
         }
 
         _connectionPathsDirty = false;
+        // Also project connections after a headless import, history restore or
+        // removal. Dynamic edits cannot rely on MainWindow being subscribed.
+        UpdatePinConnectionStates();
         RebuildConnectionPaths();
     }
 

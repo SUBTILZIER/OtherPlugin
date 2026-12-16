@@ -103,8 +103,14 @@ public partial class MainWindow
             }
         }
 
-        if (!IsGraphBlankSource(e.OriginalSource as DependencyObject))
+        bool blank = IsGraphBlankSource(e.OriginalSource as DependencyObject);
+        if (surface.BeginFrame(_canvasPanZoomController.ViewportToGraph(e.GetPosition(surface.GraphViewport)),
+            blank, Keyboard.Modifiers.HasFlag(ModifierKeys.Alt), e.ClickCount == 2))
+        {
+            e.Handled = true;
             return;
+        }
+        if (!blank) return;
 
         if (_pinConnectionController.IsConnecting)
         {
@@ -123,6 +129,16 @@ public partial class MainWindow
 
         var viewportPos = e.GetPosition(surface.GraphViewport);
         _nodeDragSelectionController.UpdateMousePosition(e);
+
+        if (surface.HasFrameGesture)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed) surface.CancelFrameGesture();
+            else surface.UpdateFrame(_nodeDragSelectionController.LastMousePosition);
+            e.Handled = true;
+            return;
+        }
+        if (surface.AnnotationCanvas.HasFrames && !_pinConnectionController.IsConnecting)
+            surface.HoverFrame(_nodeDragSelectionController.LastMousePosition,IsGraphBlankSource(e.OriginalSource as DependencyObject));
 
         if (_nodeDragSelectionController.IsDragging || _pinConnectionController.IsConnecting)
             _canvasPanZoomController.EdgePan(viewportPos);
@@ -151,6 +167,12 @@ public partial class MainWindow
 
     private void GraphViewport_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (TryGetActiveEditorSurface() is { HasFrameGesture:true } surface &&
+            surface.EndFrame(_canvasPanZoomController.ViewportToGraph(e.GetPosition(surface.GraphViewport))))
+        {
+            e.Handled = true;
+            return;
+        }
         if (_pinConnectionController.HandleViewportMouseLeftButtonUp(e))
             return;
 
@@ -159,6 +181,7 @@ public partial class MainWindow
 
     private void GraphViewport_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (TryGetActiveEditorSurface()?.CancelFrameGesture() == true) { e.Handled = true; return; }
         if (!IsGraphBlankSource(e.OriginalSource as DependencyObject))
             return;
 
@@ -211,7 +234,7 @@ public partial class MainWindow
             }
         }
 
-        _canvasPanZoomController.Zoom(e);
+        if (!surface.HasFrameGesture) _canvasPanZoomController.Zoom(e);
         e.Handled = true;
     }
 

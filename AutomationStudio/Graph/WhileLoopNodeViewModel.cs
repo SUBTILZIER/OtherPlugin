@@ -10,8 +10,10 @@ public sealed class WhileLoopNodeViewModel : NodeBaseViewModel
     {
         AddInput("exec_in", string.Empty, PinKind.Execution);
         AddInput("condition", "结束条件", PinKind.Boolean);
+        AddInput("max_iterations", "上限", PinKind.Integer);
         AddOutput("exec_loop_body", "循环体", PinKind.Execution);
         AddOutput("exec_completed", "完成", PinKind.Execution);
+        AddOutput("index", "索引", PinKind.Integer);
         RefreshDescription();
     }
 
@@ -54,7 +56,8 @@ public sealed class WhileLoopNodeViewModel : NodeBaseViewModel
         string condLabel = InputPins.FirstOrDefault(p => p.Name == "condition")?.HasConnection == true
             ? "前置输入"
             : (_conditionValue ? "真" : "假");
-        string modeLabel = _loopMode == WhileLoopMode.Infinite ? "∞" : $"≤{_maxIterations}";
+        string modeLabel = _loopMode == WhileLoopMode.Infinite ? "∞" :
+            FindPin("max_iterations")?.HasConnection == true ? "动态上限" : $"≤{_maxIterations}";
         Description = $"{condLabel} · {modeLabel}";
     }
 }

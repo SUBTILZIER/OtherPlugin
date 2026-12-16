@@ -41,18 +41,45 @@ public sealed class InspectorFieldViewModel : ObservableObject
 
     public bool IsEnum => Kind == InspectorFieldKind.Enum;
 
-    public bool IntegerOnly => Kind == InspectorFieldKind.Number && Key is not ("position_x" or "position_y");
-    public double Minimum => !IntegerOnly ? int.MinValue :
-        Key is "loop_count" or "max_iterations" or "scroll_interval" or "trigger_interval" ? 1 : 0;
-    public double Maximum => int.MaxValue;
-    public double Step { get; init; } = 1d;
+    public GraphCore.NumberInput? Number { get; init; }
+    public bool IntegerOnly => Number?.Integer ??
+        (Kind == InspectorFieldKind.Number && Key is not ("position_x" or "position_y"));
+    public double Minimum => Number?.Min ?? (!IntegerOnly ? int.MinValue :
+        Key is "loop_count" or "max_iterations" or "scroll_interval" or "trigger_interval" ? 1 : 0);
+    public double Maximum => Number?.Max ?? int.MaxValue;
+    public double Step => Number is { Integer: false } ? .1 : 1d;
     public string Unit { get; init; } = string.Empty;
 
     public ObservableCollection<InspectorOption> Options { get; } = [];
 
     public bool IsMultiline { get; init; }
 
-    public string? HelpText { get; init; }
+    private string? _helpText;
+    public string? HelpText { get => _helpText; init => _helpText = value; }
+
+    public string? SourceCaption { get; private set; }
+    public string? SourceKey { get; private set; }
+    public bool Linked => SourceKey is not null;
+
+    internal void SetSource(string inputName, PinViewModel output)
+    {
+        SourceKey = inputName;
+        if (inputName == "position" && output.Name == "center" &&
+            output.Owner.NodeKind is NodeKind.FindImage or NodeKind.WaitImage)
+            SetProperty(ref _helpText, "未找到图片时跳过本次鼠标操作，不使用手填坐标。", nameof(HelpText));
+        string value = output.Owner switch
+        {
+            NumberNodeViewModel { IsLiteral: true } n => n.DefaultText("literal"),
+            NumberNodeViewModel { Spec.Randomized: true } n => n.Description,
+            VariableNodeViewModel v => v.Binding.Name,
+            _ => output.DisplayName,
+        };
+        string name = string.IsNullOrWhiteSpace(output.Owner.Title) ? "路由点" : output.Owner.Title;
+        SourceCaption = string.IsNullOrWhiteSpace(value) ? name : $"{name}  /  {value}";
+        OnPropertyChanged(nameof(SourceCaption));
+        OnPropertyChanged(nameof(SourceKey));
+        OnPropertyChanged(nameof(Linked));
+    }
 
     public bool IsEnabled
     {
@@ -76,7 +103,9 @@ public sealed class InspectorFieldViewModel : ObservableObject
         {
             if (SetProperty(ref _value, value))
             {
-                IsValid = Kind != InspectorFieldKind.Number || (double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out var number) && double.IsFinite(number));
+                IsValid = Kind != InspectorFieldKind.Number ||
+                    (double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out var number) &&
+                     double.IsFinite(number) && Number?.Check(number) is null);
                 OnPropertyChanged(nameof(NumericValue));
                 OnPropertyChanged(nameof(ValidationMessage));
                 Changed?.Invoke(this);
@@ -141,7 +170,7 @@ public sealed class InspectorFieldViewModel : ObservableObject
     }
 }
 
-public sealed class InspectorSectionViewModel
+public sealed class InspectorSectionViewModel : ObservableObject
 {
     private readonly Action<string, bool>? _saveState;
     private bool _isExpanded;
@@ -158,26 +187,32 @@ public sealed class InspectorSectionViewModel
 
     public string Title { get; }
     public string SchemaKey { get; }
-    public bool IsExpanded { get => _isExpanded; set { if (_isExpanded == value) return; _isExpanded = value; _saveState?.Invoke(SchemaKey, value); OnPropertyChanged(); } }
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set { if (SetProperty(ref _isExpanded, value)) _saveState?.Invoke(SchemaKey, value); }
+    }
     public string DisplayTitle => Title;
-
-    private void OnPropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string? name = null) { PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name)); }
-    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
     public ObservableCollection<InspectorFieldViewModel> Fields { get; } = [];
 }
 
-public sealed class InspectorViewModel
+// WPF falls back to PropertyDescriptor.AddValueChanged for plain CLR
+// sources. The descriptor then retains the section callbacks and closed
+// editor surface. Implement INotifyPropertyChanged even for get-only lists.
+public sealed class InspectorViewModel : ObservableObject
 {
     public ObservableCollection<InspectorSectionViewModel> Sections { get; } = [];
 
-    public NodeBaseViewModel? Node { get; private set; }
+    private NodeBaseViewModel? _node;
+    private bool _structured;
+    public NodeBaseViewModel? Node { get => _node; private set => SetProperty(ref _node, value); }
     private string _schemaKey = "default";
     private Func<string, bool?>? _loadSectionState;
     private Action<string, bool>? _saveSectionState;
     private Func<NodeBaseViewModel, string>? _schemaKeyResolver;
 
-    public bool IsStructured { get; private set; }
+    public bool IsStructured { get => _structured; private set => SetProperty(ref _structured, value); }
 
     internal void ConfigureSectionStateStore(Func<string, bool?>? loadState, Action<string, bool>? saveState)
     {
@@ -220,12 +255,16 @@ public sealed class InspectorViewModel
         bool booleanValue = false,
         bool isEnabled = true,
         bool multiline = false,
-        string? helpText = null)
+        string? helpText = null,
+        GraphCore.NumberInput? number = null,
+        string unit = "")
     {
         var field = new InspectorFieldViewModel(key, label, kind)
         {
             IsEnabled = isEnabled,
             IsMultiline = multiline,
+            Number = number,
+            Unit = unit,
             HelpText = helpText,
         };
         field.SetText(value);

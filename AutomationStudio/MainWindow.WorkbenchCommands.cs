@@ -30,6 +30,7 @@ public partial class MainWindow
 
         if (key == Key.Escape)
         {
+            if (surface?.CancelFrameGesture() == true) { e.Handled = true; return; }
             if (_executionController.Cancel(ExecutionStopReason.EscapeDebug)) { e.Handled = true; return; }
             if (_nodePaletteController.IsOpen) CloseNodePalette();
             else if (_pinConnectionController.IsConnecting) _pinConnectionController.Cancel("已取消连线。");
@@ -46,6 +47,7 @@ public partial class MainWindow
             return;
         }
 
+        if (surface?.HasFrameGesture == true) { e.Handled = true; return; }
         if (_nodePaletteController.IsOpen || _nodeDragSelectionController.HasPointerGesture || _pinConnectionController.IsConnecting)
             return;
         bool browser = ContentBrowserListBox.IsKeyboardFocusWithin || ContentFolderListBox.IsKeyboardFocusWithin;
@@ -149,8 +151,8 @@ public partial class MainWindow
             case ActionId.FocusContentBrowser: OpenDrawer(Drawer.Assets); ContentBrowserListBox.Focus(); return true;
             case ActionId.SearchContent:
                 OpenDrawer(Drawer.Assets);
-                _contentBrowserSearchBox?.Focus();
-                _contentBrowserSearchBox?.SelectAll();
+                ContentSearchInput.Focus();
+                ContentSearchInput.SelectAll();
                 return true;
             case ActionId.LocateContent:
                 var asset = ContentBrowserListBox.IsKeyboardFocusWithin

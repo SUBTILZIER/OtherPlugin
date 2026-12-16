@@ -1,39 +1,74 @@
 <Window x:Class="AutomationStudioWpf.Controls.RunnerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="528" Height="388" MinWidth="440" MinHeight="338"
+        Width="560" Height="446" MinWidth="440" MinHeight="365"
         WindowStartupLocation="CenterScreen" Title="AutomationStudio · 运行器"
         Background="{DynamicResource EditorRootBackgroundBrush}" Foreground="{DynamicResource EditorTextBrush}"
-        FontFamily="Microsoft YaHei UI" PreviewKeyDown="OnKey" Closing="OnClosing">
-    <Border Background="{DynamicResource EditorRootBackgroundBrush}" Padding="22,18">
+        FontFamily="Microsoft YaHei UI" UseLayoutRounding="True" PreviewKeyDown="OnKey" Closing="OnClosing">
+    <Border Padding="22,18,22,16" Background="{DynamicResource EditorRootBackgroundBrush}">
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-            <RowDefinition/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <DockPanel Margin="0,0,0,6">
-            <TextBlock Text="AutomationStudio" Foreground="{DynamicResource AccentBrush}" FontSize="14" FontWeight="SemiBold"
-                       DockPanel.Dock="Right" VerticalAlignment="Center"/>
-            <TextBlock Text="运行脚本" FontSize="21" FontWeight="SemiBold"/>
+        <DockPanel>
+            <TextBlock x:Name="ScriptCount" DockPanel.Dock="Right" Foreground="{DynamicResource EditorMutedTextBrush}"
+                       FontSize="12" VerticalAlignment="Center"/>
+            <Border Width="32" Height="32" CornerRadius="9" Margin="0,0,10,0"
+                    Background="{DynamicResource EditorSectionHeaderAccentBrush}">
+                <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Workflow}"
+                      Stroke="{DynamicResource EditorSelectedAccentBrush}"/>
+            </Border>
+            <TextBlock Text="脚本运行器" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"
+                       Foreground="{DynamicResource EditorTextBrightBrush}"/>
         </DockPanel>
-        <TextBlock Grid.Row="1" Text="仅显示已保存且已启用的脚本。单次运行，不注册全局热键。" FontSize="12"
-                   TextWrapping="Wrap" Foreground="{DynamicResource EditorMutedTextBrush}" Margin="0,0,0,14"/>
-        <ComboBox Grid.Row="2" x:Name="Scripts" DisplayMemberPath="Name" MinHeight="32" SelectionChanged="SelectionChanged"
-                  AutomationProperties.Name="已保存脚本"/>
-        <Border Grid.Row="3" Padding="12,9" Margin="0,14" CornerRadius="6" Background="{DynamicResource EditorPanelElevatedBrush}">
+        <TextBlock Grid.Row="1" Text="仅运行已保存且启用的脚本。不启用循环或全局热键。" FontSize="12"
+                   TextWrapping="Wrap" Foreground="{DynamicResource EditorMutedTextBrush}" Margin="0,10,0,14"/>
+        <DockPanel Grid.Row="2">
+            <Button x:Name="RefreshButton" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,0" Click="Reload_Click"
+                    ToolTip="重新读取已保存的脚本，不加载草稿" AutomationProperties.Name="刷新脚本列表">
+                <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Compile}"/>
+            </Button>
+            <ComboBox x:Name="Scripts" DisplayMemberPath="Path" MinHeight="36" SelectionChanged="SelectionChanged"
+                      AutomationProperties.Name="已保存脚本" ToolTip="{Binding SelectedItem.Path, RelativeSource={RelativeSource Self}}"/>
+        </DockPanel>
+        <Border Grid.Row="3" Margin="0,14" CornerRadius="9" BorderThickness="1"
+                BorderBrush="{DynamicResource EditorPanelBorderBrush}" Background="{DynamicResource EditorPanelElevatedBrush}">
             <DockPanel>
-                <TextBlock x:Name="Status" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <TextBlock x:Name="Details" TextWrapping="Wrap" LineHeight="21" Foreground="{DynamicResource EditorMutedTextBrush}"/>
-                </ScrollViewer>
+                <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" Padding="14,10"
+                        BorderBrush="{DynamicResource EditorPanelBorderBrush}">
+                    <DockPanel>
+                        <TextBlock x:Name="Elapsed" DockPanel.Dock="Right" Foreground="{DynamicResource EditorMutedTextBrush}"
+                                   FontFamily="Consolas" VerticalAlignment="Center" FontSize="13" Margin="10,0,0,0"/>
+                        <Ellipse x:Name="StateMark" Width="7" Height="7" Margin="0,0,8,0"
+                                 Fill="{DynamicResource AccentBrush}"/>
+                        <TextBlock x:Name="Status" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource EditorTextBrightBrush}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    </DockPanel>
+                </Border>
+                <TextBox x:Name="Details" TextWrapping="Wrap" TextBlock.LineHeight="22" Padding="13,8,9,8" IsReadOnly="True"
+                         VerticalScrollBarVisibility="Auto" AcceptsReturn="True" IsUndoEnabled="False"
+                         Background="Transparent" BorderThickness="0" Foreground="{DynamicResource EditorTextBrush}"
+                         AutomationProperties.Name="运行详情"/>
             </DockPanel>
         </Border>
         <DockPanel Grid.Row="4">
-            <Button x:Name="RunOnce" DockPanel.Dock="Right" Content="运行一次" Padding="20,6"
-                    FontWeight="SemiBold" Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentForegroundBrush}" Click="Run_Click"/>
-            <Button x:Name="Stop" DockPanel.Dock="Right" Content="停止" Padding="18,6" Foreground="{DynamicResource NodeNoticeBrush}"
-                    Visibility="Collapsed" Click="Stop_Click"/>
-            <TextBlock VerticalAlignment="Center" Text="Esc 停止运行" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+            <Button x:Name="RunOnce" DockPanel.Dock="Right" Padding="19,6" Margin="0" AutomationProperties.Name="运行一次"
+                    Style="{StaticResource PrimaryAction}" ContentTemplate="{x:Null}" Click="Run_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource ToolGlyph}" Data="{StaticResource Glyph.Run}" Width="13" Height="14"/>
+                    <TextBlock Text="运行一次" Margin="8,0,0,0" VerticalAlignment="Center"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="Stop" DockPanel.Dock="Right" Content="停止运行" Padding="19,6" Margin="0"
+                    ContentTemplate="{StaticResource ActionCaption}" Background="{DynamicResource StudioNegativeFillBrush}"
+                    Foreground="{DynamicResource LogErrorBrush}" Visibility="Collapsed" Click="Stop_Click"/>
+            <TextBlock x:Name="Footer" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"
+                       Text="Esc 停止运行" Foreground="{DynamicResource EditorMutedTextBrush}" FontSize="12"/>
         </DockPanel>
     </Grid>
     </Border>

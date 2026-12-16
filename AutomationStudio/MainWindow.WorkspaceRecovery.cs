@@ -32,7 +32,7 @@ public partial class MainWindow
         var recovery = _workspacePersistenceService.Recovery;
         _savedStructure = WorkspaceKeys().ToArray();
         _draftTimer.Tick += WriteDraftOnIdle;
-        ContentBrowserItems.CollectionChanged += (_, _) => ScheduleDraft();
+        ContentBrowserItems.CollectionChanged += (_, _) => { RefreshRunEditBadge(); ScheduleDraft(); };
         try
         {
             recovery.SetBaseline();
@@ -183,7 +183,7 @@ public partial class MainWindow
             var state = JsonSerializer.Deserialize<GraphLibraryState>(File.ReadAllBytes(file))
                 ?? throw new InvalidDataException("历史版本为空。");
             CommitInspectorAndSnapshotAllSessions();
-            bool dirty = HasUnsavedAssets();
+            bool dirty = HasUnsavedAssets() || PendingRunAssets().Any();
             if (ThemedDialog.ShowCustom(this,
                 (dirty ? "将先保存当前修改，再" : "将") + "关闭编辑页，并把所选版本作为未保存草稿打开。\n" +
                 $"版本时间：{File.GetLastWriteTime(file):yyyy-MM-dd HH:mm:ss} · {state.ContentAssets.Count} 个资产",

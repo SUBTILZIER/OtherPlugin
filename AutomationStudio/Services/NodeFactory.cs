@@ -26,6 +26,8 @@ public sealed class NodeFactory
 
         NodeBaseViewModel node = kind switch
         {
+            _ when ValueToolCatalog.Find(kind) is { } tool => new ValueToolNodeViewModel(CreateNodeId(), tool),
+            _ when NumericCatalog.Find(kind) is { } math => new NumberNodeViewModel(CreateNodeId(), math),
             NodeKind.FindImage => CreateFindImageNode(),
             NodeKind.MouseClick => CreateMouseClickNode(),
             NodeKind.MouseMove => CreateMouseMoveNode(),
@@ -37,6 +39,8 @@ public sealed class NodeFactory
             NodeKind.Delay => CreateDelayNode(),
             NodeKind.If => CreateIfNode(),
             NodeKind.ForLoop => CreateForLoopNode(),
+            NodeKind.ForRange or NodeKind.ForEachLoop or NodeKind.LoopBreak or NodeKind.LoopContinue
+                => new IterationNodeViewModel(CreateNodeId(), kind),
             NodeKind.WhileLoop => CreateWhileLoopNode(),
             NodeKind.ToDo => CreateToDoNode(),
             NodeKind.MultiThread => CreateMultiThreadNode(),
@@ -145,8 +149,15 @@ public sealed class NodeFactory
     {
         NodeDescriptor descriptor = NodeDescriptorCatalog.Get(kind);
         var node = new CommonNodeViewModel(CreateNodeId(), kind, descriptor.TypeKey, DisplayName(kind)) { X = 500, Y = 400 };
+        if (WaitInputs.IsWait(kind))
+        {
+            // Only new nodes get a finite timeout. Existing files keep 0 = unlimited.
+            node.Number = 5000;
+            node.Number2 = 200;
+        }
         if (kind is NodeKind.WaitImage or NodeKind.WaitImageDisappear)
         {
+            node.Number3 = 80;
             node.Text2 = ImageSearchSourceMode.RealtimeScreenshot.ToString();
         }
         else if (kind == NodeKind.SaveScreenshot)

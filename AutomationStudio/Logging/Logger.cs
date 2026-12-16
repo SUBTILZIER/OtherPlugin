@@ -20,6 +20,32 @@ public static class Logger
     private static readonly object _uiLock = new();
     private static readonly List<LogEntry> _pendingUiEntries = [];
     private static readonly AsyncLocal<LogCaptureScope?> _activeCapture = new();
+    private static readonly AsyncLocal<NodeLogScope?> _nodeScope = new();
+
+    // User output has its own channel. Do not search log strings for words
+    // like "执行节点": a user's Print Log may legitimately contain them.
+    internal static void Print(string message) => Write(LogLevel.Info, message, userOutput: true);
+
+    internal sealed class NodeLogScope : IDisposable
+    {
+        private readonly NodeLogScope? _parent;
+        private int _reported;
+        internal NodeLogScope()
+        {
+            _parent = _nodeScope.Value;
+            _nodeScope.Value = this;
+        }
+        internal bool Reported(bool failure) => (Volatile.Read(ref _reported) & (failure ? 2 : 3)) != 0;
+        internal void Mark(LogLevel level)
+        {
+            for (NodeLogScope? current = this; current is not null; current = current._parent)
+                Interlocked.Or(ref current._reported, level == LogLevel.Error ? 2 : 1);
+        }
+        public void Dispose()
+        {
+            if (ReferenceEquals(_nodeScope.Value,this)) _nodeScope.Value = _parent;
+        }
+    }
     private static readonly Channel<FileLogEntry> _fileQueue = Channel.CreateBounded<FileLogEntry>(
         new BoundedChannelOptions(8192)
         {
@@ -56,14 +82,18 @@ public static class Logger
         _ => "INFO",
     };
 
-    private static void Write(LogLevel level, string message, bool bypassCapture = false)
+    private static void Write(LogLevel level, string message, bool bypassCapture = false, bool userOutput = false)
     {
+        if (_nodeScope.Value is { } scope)
+        {
+            if (level == LogLevel.Info && !userOutput && !bypassCapture) return;
+            if (level != LogLevel.Info) scope.Mark(level);
+        }
         string timestamp = DateTime.Now.ToString("HH:mm:ss");
         LogEntry entry = new(timestamp, level, message);
         QueueFileEntry(level, entry);
 
-        // Captured node-internal entries feed the structured node block only.
-        // They still reach the log file above, but must not duplicate in the UI.
+        // Explicit captures can still defer UI delivery without duplicating the file entry.
         if (!bypassCapture && _activeCapture.Value is { } capture)
         {
             capture.Add(entry);

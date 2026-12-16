@@ -1,0 +1,197 @@
+using System.Drawing;
+using System.Globalization;
+using System.Text.Json;
+using AutomationStudioWpf.Graph;
+
+namespace AutomationStudioWpf.Runtime;
+
+/// <summary>Immutable, homogeneous value shared by reads, function parameters and
+/// loop snapshots. Editing nodes return a new value, never change a variable in place.</summary>
+internal sealed class ArrayValue
+{
+    internal const int MaxCount = 4096;
+    internal const int MaxLength = 65536;
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+    private readonly object[] _values;
+    private readonly string _json;
+    public PinKind Kind { get; }
+    public int Count => _values.Length;
+    public object this[int i] => _values[i];
+    public bool IsValid(int i) => (uint)i < (uint)Count;
+    public int IndexOf(object value) => Array.IndexOf(_values, value);
+    public override string ToString() => _json;
+
+    private ArrayValue(PinKind kind, object[] values)
+    {
+        if (values.Length > MaxCount) throw new FormatException($"数组最多 {MaxCount} 项。");
+        Kind = kind;
+        _values = values;
+        _json = JsonSerializer.Serialize(values.Select(ForJson), JsonOptions);
+        if (_json.Length > MaxLength) throw new FormatException($"数组序列化后超过 {MaxLength} 个字符。");
+    }
+
+    private static object ForJson(object value) => value switch
+    {
+        Point p => new[] { p.X, p.Y },
+        Color c => RuntimeContext.FormatValue(c),
+        _ => value
+    };
+
+    internal static PinKind Guess(string literal)
+    {
+        if (literal.Length > MaxLength) return PinKind.Array;
+        try
+        {
+            using var doc = JsonDocument.Parse(literal, new JsonDocumentOptions { MaxDepth = 16 });
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+                return PinKind.Array;
+            PinKind result = PinKind.Array;
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                var current = item.ValueKind switch
+                {
+                    JsonValueKind.True or JsonValueKind.False => PinKind.BooleanArray,
+                    JsonValueKind.String => PinKind.StringArray,
+                    JsonValueKind.Number when item.TryGetInt32(out _) => PinKind.IntegerArray,
+                    JsonValueKind.Number => PinKind.FloatArray,
+                    JsonValueKind.Array when item.GetArrayLength() == 2 &&
+                        item[0].ValueKind == JsonValueKind.Number && item[0].TryGetInt32(out _) &&
+                        item[1].ValueKind == JsonValueKind.Number && item[1].TryGetInt32(out _) => PinKind.PointArray,
+                    _ => PinKind.Array
+                };
+                if (current == PinKind.Array) return PinKind.Array;
+                if (result is PinKind.FloatArray or PinKind.IntegerArray &&
+                    current is PinKind.FloatArray or PinKind.IntegerArray && result != current)
+                    result = PinKind.FloatArray;
+                else if (result == PinKind.Array || result == current) result = current;
+                else return PinKind.Array;
+            }
+            return result;
+        }
+        catch (JsonException) { return PinKind.Array; }
+    }
+
+    internal static ArrayValue Parse(PinKind kind, string text)
+    {
+        if (text.Length > MaxLength) throw new FormatException($"数组文本超过 {MaxLength} 个字符。");
+        try
+        {
+            using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 16 });
+            return Require(kind, doc.RootElement);
+        }
+        catch (JsonException) { throw new FormatException($"数组格式错误，例如 {ArrayKinds.Sample(kind)}。"); }
+    }
+
+    internal static ArrayValue Require(PinKind kind, object input)
+    {
+        if (!ArrayKinds.IsTyped(kind)) throw new FormatException("需要选择数组元素类型。");
+        if (input is ArrayValue array && array.Kind == kind) return array;
+        if (input is Point[] points && kind == PinKind.PointArray)
+        {
+            if (points.Length > MaxCount) throw new FormatException($"坐标集超过 {MaxCount} 项。");
+            return new(kind, points.Cast<object>().ToArray());
+        }
+        if (input is not JsonElement { ValueKind: JsonValueKind.Array } json)
+            throw new FormatException($"需要{VariableBinding.TypeLabel(kind)}，例如 {ArrayKinds.Sample(kind)}。");
+        int length = json.GetArrayLength();
+        if (length > MaxCount) throw new FormatException($"数组最多 {MaxCount} 项。");
+        var result = new object[length];
+        int i = 0;
+        foreach (var item in json.EnumerateArray())
+        {
+            result[i] = FromJson(kind, item, i);
+            i++;
+        }
+        return new(kind, result);
+    }
+
+    private static object FromJson(PinKind kind, JsonElement item, int index)
+    {
+        switch (kind)
+        {
+            case PinKind.StringArray when item.ValueKind == JsonValueKind.String:
+                return item.GetString()!;
+            case PinKind.IntegerArray when item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out int n):
+                return n;
+            case PinKind.FloatArray when item.ValueKind == JsonValueKind.Number &&
+                                         item.TryGetDouble(out double d) && double.IsFinite(d):
+                return d;
+            case PinKind.BooleanArray when item.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                return item.GetBoolean();
+            case PinKind.PointArray when item.ValueKind == JsonValueKind.Array && item.GetArrayLength() == 2 &&
+                                         item[0].ValueKind == JsonValueKind.Number && item[0].TryGetInt32(out int x) &&
+                                         item[1].ValueKind == JsonValueKind.Number && item[1].TryGetInt32(out int y):
+                return new Point(x, y);
+            case PinKind.ColorArray when item.ValueKind == JsonValueKind.String:
+                return ReadLiteral(kind, item.GetString()!, index);
+            default:
+                throw BadItem(kind, index);
+        }
+    }
+
+    internal static string RowText(object value) => value switch
+    {
+        Point p => FormattableString.Invariant($"{p.X}, {p.Y}"),
+        int n => n.ToString(CultureInfo.InvariantCulture),
+        _ => RuntimeContext.FormatValue(value)
+    };
+
+    internal static object ReadLiteral(PinKind kind, string text, int index)
+    {
+        try
+        {
+            var raw = RuntimeVariables.Parse(new("元素", Type: ArrayKinds.Element(kind), Literal: text));
+            return CoerceItem(kind, raw);
+        }
+        catch (FormatException) { throw BadItem(kind, index); }
+    }
+
+    private static FormatException BadItem(PinKind kind, int index) =>
+        new($"索引 {index} 不是有效的{VariableBinding.TypeLabel(ArrayKinds.Element(kind))}。示例：{ArrayKinds.Sample(kind)}");
+
+    internal static object CoerceItem(PinKind kind, object raw) => (kind, raw) switch
+    {
+        (PinKind.IntegerArray, long n) when n >= int.MinValue && n <= int.MaxValue => (int)n,
+        (PinKind.FloatArray, double d) when double.IsFinite(d) => d,
+        (PinKind.IntegerArray, int) or (PinKind.PointArray, Point)
+            or (PinKind.BooleanArray, bool) or (PinKind.ColorArray, Color) => raw,
+        (PinKind.StringArray, _) => RuntimeContext.FormatValue(raw),
+        _ => throw new FormatException($"无效的{VariableBinding.TypeLabel(kind)}元素。")
+    };
+
+    internal static ArrayValue FromRows(PinKind kind, IEnumerable<string> rows)
+    {
+        var items = new List<object>();
+        long length = 0;
+        foreach (var value in rows)
+        {
+            if (items.Count >= MaxCount) throw new FormatException($"数组最多 {MaxCount} 项。");
+            if ((length += value.Length) > MaxLength) throw new FormatException($"数组文本超过 {MaxLength} 个字符。");
+            items.Add(ReadLiteral(kind, value, items.Count));
+        }
+        return new(kind, items.ToArray());
+    }
+
+    internal static ArrayValue Create(PinKind kind, IEnumerable<object> values) =>
+        new(kind, values.Select(v => CoerceItem(kind, v)).ToArray());
+
+    internal ArrayValue Edit(Action<List<object>> change)
+    {
+        var copy = new List<object>(_values);
+        change(copy);
+        return new(Kind, copy.ToArray());
+    }
+
+    internal ArrayValue Append(ArrayValue suffix)
+    {
+        if (suffix.Kind != Kind) throw new FormatException("合并的数组必须是同一类型。");
+        if (Count + suffix.Count > MaxCount) throw new FormatException($"合并后超过 {MaxCount} 项。");
+        return new(Kind, [.. _values, .. suffix._values]);
+    }
+
+    internal ArrayValue Slice(int first, int count) =>
+        first >= Count ? new(Kind, []) : new(Kind, _values.AsSpan(first, Math.Min(count, Count - first)).ToArray());
+}

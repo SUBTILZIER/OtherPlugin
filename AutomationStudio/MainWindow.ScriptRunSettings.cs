@@ -11,6 +11,8 @@ public partial class MainWindow
     private void RunOptions_Opened(object sender, RoutedEventArgs e)
     {
         var asset = _activeContentAsset;
+        StepStartItem.InputGestureText = ShortcutText(EditorShortcutAction.StepDebug);
+        RunSelectedItem.InputGestureText = ShortcutText(EditorShortcutAction.RunFromSelection);
         RunSelectedItem.IsEnabled = !IsExecuting && _activeAssetController?.ActiveItem is { Kind: GraphAssetKind.EventGraph, EntryRole: GraphEntryRole.MainEvent } &&
             _editorService.Nodes.Count(n => n.IsSelected && n.CanBreak && !n.Disabled) == 1;
         RunConfiguredItem.IsEnabled = !IsExecuting && asset is { Kind: ContentAssetKind.Script, IsScriptEnabled: true };
@@ -48,11 +50,9 @@ public partial class MainWindow
             return false;
 
         asset.RunSettings.Normalize();
-        var dialog = new ScriptPropertiesWindow(this, asset.Name, asset.RunSettings, _hotkeyCaptureCoordinator);
-        if (dialog.ShowDialog() != true)
-            return false;
-
-        return ApplyScriptRunSettings(asset, dialog.Result);
+        var dialog = new ScriptPropertiesWindow(this, asset.Name, asset.RunSettings, _hotkeyCaptureCoordinator,
+            RunEditFor(asset), proposed => ApplyScriptRunSettings(asset, proposed));
+        return dialog.ShowDialog() == true;
     }
 
     private bool ApplyScriptRunSettings(ContentAssetViewModel asset, ScriptRunSettings newSettings)
@@ -87,6 +87,7 @@ public partial class MainWindow
             return false;
         }
         UpdateEditorSessionChrome();
+        RememberRunEdit(asset, null);
         RefreshScriptPropertiesSummaries(asset);
         SetStatus($"已应用脚本属性：{asset.Name} · 保存全部后写入正式库");
         return true;

@@ -68,14 +68,36 @@ public sealed class CanvasPanZoomController
         _setStatus($"缩放 {next:P0}");
     }
 
-    public void Reveal(NodeBaseViewModel node)
+    public void Reveal(NodeBaseViewModel node) => Reveal(node, Rect.Empty);
+
+    public void Reveal(NodeBaseViewModel node, Rect occlusion)
     {
+        // Keep the nearest useful part of the viewport. A search popup must
+        // not cover its own result, especially at 840×540 or in split mode.
+        var view = new Rect(0, 0, _viewport.ActualWidth, _viewport.ActualHeight);
+        var box = new Rect(node.X * _zoomLevel + _panTransform.X, node.Y * _zoomLevel + _panTransform.Y,
+            node.Width * _zoomLevel, node.Height * _zoomLevel);
+        if (_zoomLevel >= .7 && view.Contains(box) && !view.IsEmpty && !box.IntersectsWith(occlusion)) return;
+        if (!occlusion.IsEmpty)
+        {
+            var left = new Rect(0, 0, Math.Max(0, occlusion.Left), view.Height);
+            var bottom = new Rect(0, occlusion.Bottom, view.Width, Math.Max(0, view.Height - occlusion.Bottom));
+            double Fits(Rect region) => Math.Min(region.Width / (node.Width + 64), region.Height / (node.Height + 64));
+            double required = Math.Clamp(_zoomLevel, .7, 1);
+            view = Fits(left) >= required && Fits(bottom) >= required
+                ? (box.Left < left.Width - box.Width / 2 ? left : bottom)
+                : Fits(left) >= Fits(bottom) ? left : bottom;
+        }
         _fitMode = false;
-        double zoom = Math.Min(1, Math.Min(_viewport.ActualWidth / (node.Width + 64),
-            _viewport.ActualHeight / (node.Height + 64)));
-        zoom = Math.Max(0.1, zoom);
-        SetView(zoom, _viewport.ActualWidth / 2 - (node.X + node.Width / 2) * zoom,
-            _viewport.ActualHeight / 2 - (node.Y + node.Height / 2) * zoom);
+        if (_zoomLevel >= .7 && view.Width >= box.Width + 64 && view.Height >= box.Height + 80)
+        {
+            _panTransform.X += Math.Clamp(box.Left, view.Left + 32, view.Right - box.Width - 32) - box.Left;
+            _panTransform.Y += Math.Clamp(box.Top, view.Top + 48, view.Bottom - box.Height - 32) - box.Top;
+            return;
+        }
+        double zoom = Math.Clamp(Math.Min(view.Width / (node.Width + 64), view.Height / (node.Height + 64)), .1, 1);
+        SetView(zoom, view.Left + view.Width / 2 - (node.X + node.Width / 2) * zoom,
+            view.Top + view.Height / 2 - (node.Y + node.Height / 2) * zoom);
     }
 
     public void EdgePan(Point viewportPosition)
@@ -182,14 +204,17 @@ public sealed class CanvasPanZoomController
 
     private void FitGraph(bool report)
     {
-        if (_editorService.Nodes.Count == 0 || _viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0)
-            return;
-
+        if (_viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0) return;
+        Rect area = Rect.Empty;
+        foreach (var node in _editorService.Nodes)
+        {
+            double extra = node.Disabled || node.Breakpoint ? 32 : 0;
+            area.Union(new Rect(node.X, node.Y-extra, node.Width, node.Height + extra));
+        }
+        foreach (var frame in GraphFrames.All(_editorService)) area.Union(frame.Bounds);
+        if (area.IsEmpty) return;
         _fitMode = true;
-        double left = _editorService.Nodes.Min(n => n.X);
-        double top = _editorService.Nodes.Min(n => n.Y);
-        double right = _editorService.Nodes.Max(n => n.X + n.Width);
-        double bottom = _editorService.Nodes.Max(n => n.Y + n.Height);
+        double left = area.Left, top = area.Top, right = area.Right, bottom = area.Bottom;
 
         double width = Math.Max(1, right - left);
         double height = Math.Max(1, bottom - top);
@@ -199,7 +224,7 @@ public sealed class CanvasPanZoomController
 
         double zoom = Math.Clamp(Math.Min(viewWidth / width, viewHeight / height), 0.1, 1.0);
         // Leave room to grow to the right on a fresh graph instead of zooming one node to 250%.
-        double startX = _editorService.Nodes.Count == 1 && _viewport.ActualWidth > width * 2
+        double startX = _editorService.Frames.Count == 0 && _editorService.Nodes.Count == 1 && _viewport.ActualWidth > width * 2
             ? _viewport.ActualWidth * 0.16 : (_viewport.ActualWidth - width * zoom) / 2;
         SetView(zoom, startX - left * zoom, (_viewport.ActualHeight - height * zoom) / 2 - top * zoom);
         if (report) _setStatus("已缩放到节点全览。");

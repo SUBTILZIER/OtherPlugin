@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using AutomationStudioWpf.Services;
 
 namespace AutomationStudio.CoreTests;
 
@@ -34,15 +35,22 @@ public sealed class ConnectionLayeringTests
         Assert.DoesNotContain("IsHitTestVisible=\"False\"", hitBlock.Groups["body"].Value);
     }
 
-    [TestMethod]
+    [STATestMethod]
     public void NodeBackgroundUsesAlphaWithoutFadingNodeContent()
     {
         string appXaml = File.ReadAllText(FindProjectFile("App.xaml"));
-        StringAssert.Contains(appXaml, "x:Key=\"EditorNodeBackgroundBrush\" Color=\"#E624272B\"");
-
-        string themeService = File.ReadAllText(FindProjectFile("Services/AppThemeService.cs"));
-        StringAssert.Contains(themeService, "[\"EditorNodeBackgroundBrush\"] = \"#E624272B\"");
-        StringAssert.Contains(themeService, "[\"EditorNodeBackgroundBrush\"] = \"#E6F1F3F1\"");
+        var dark = AppThemeService.PaletteFor(AppThemeMode.Dark, null, .62)["EditorNodeBackgroundBrush"];
+        var light = AppThemeService.PaletteFor(AppThemeMode.Light, null, .62)["EditorNodeBackgroundBrush"];
+        // Both themes retain a translucent fill. Never reduce opacity on
+        // the containing card and make labels and pin targets translucent.
+        Assert.IsTrue(dark.A is >= 215 and < 255);
+        Assert.IsTrue(light.A is >= 215 and < 255);
+        Assert.AreNotEqual(dark, light);
+        StringAssert.Contains(appXaml, "<services:StudioPaletteResources/>");
+        var startup = new StudioPaletteResources();
+        var brush = (System.Windows.Media.SolidColorBrush)startup["EditorNodeBackgroundBrush"];
+        Assert.AreEqual(dark, brush.Color);
+        Assert.IsTrue(brush.IsFrozen);
 
         string surfaceXaml = File.ReadAllText(FindProjectFile("Controls/EditorSurfaceControl.xaml"));
         StringAssert.Contains(surfaceXaml, "x:Name=\"NodeCard\"");

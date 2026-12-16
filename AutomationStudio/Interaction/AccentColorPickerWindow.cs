@@ -153,6 +153,7 @@ internal sealed class AccentColorPickerWindow : Window
             Margin = new Thickness(12, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        _hueSlider.SetResourceReference(StyleProperty, "WorkbenchSlider");
         _hueSlider.ValueChanged += (_, _) =>
         {
             if (_updating)

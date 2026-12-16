@@ -10,259 +10,249 @@ public static class AppThemeService
 {
     public static event EventHandler? ThemeChanged;
 
-    private static readonly Dictionary<string, string> DarkPalette = new()
+    // Paired roles feed both App.xaml startup resources and live theme switches.
+    private static readonly Dictionary<string, (WpfColor Dark, WpfColor Light)> Roles = new(StringComparer.Ordinal)
     {
-        ["NodeEntryBrush"] = "#68DDC4",
-        ["NodeImageBrush"] = "#85B9FF",
-        ["NodeLogicBrush"] = "#C19AF9",
-        ["NodeLogBrush"] = "#F5BF74",
-        ["NodeActionBrush"] = "#83C7DC",
-        ["NodeNoticeBrush"] = "#FF858B",
-        ["AppBackgroundBrush"] = "#1B1D1F",
-        ["PanelBackgroundBrush"] = "#222426",
-        ["PanelAltBackgroundBrush"] = "#292C30",
-        ["BorderBrushDark"] = "#3A4048",
-        ["ForegroundPrimaryBrush"] = "#D8DCE3",
-        ["ForegroundSecondaryBrush"] = "#9CA3AD",
-        ["AccentForegroundBrush"] = "#FFFFFF",
-        ["EditorSelectionTextBrush"] = "#F2F5F8",
-        ["InputBackgroundBrush"] = "#272B30",
-        ["InputBorderBrush"] = "#454C55",
-        ["DisabledInputBackgroundBrush"] = "#202328",
-        ["DisabledInputBorderBrush"] = "#353A41",
-        ["DisabledForegroundBrush"] = "#686F79",
-        ["DropdownBackgroundBrush"] = "#272B30",
-        ["DropdownHoverBrush"] = "#32383F",
-        ["DropdownSelectedBrush"] = "#294A5B",
-        ["DropdownBorderBrush"] = "#454C55",
-        ["DropdownTextBrush"] = "#D8DCE3",
-        ["DropdownMutedTextBrush"] = "#9CA3AD",
-        ["ToolbarButtonBackgroundBrush"] = "#222426",
-        ["ToolbarButtonBorderBrush"] = "#3A4048",
-        ["CompileDirtyBackgroundBrush"] = "#4A3216",
-        ["CompileDirtyBorderBrush"] = "#F1B564",
-        ["StatusMutedBrush"] = "#ACB8C8",
-        ["LogErrorBrush"] = "#E06C75",
-        ["ValidationErrorBrush"] = "#E06C75",
-        ["EditorRootBackgroundBrush"] = "#1B1D1F",
-        ["EditorWindowBorderBrush"] = "#3A4048",
-        ["EditorPanelBackgroundBrush"] = "#20252D",
-        ["EditorPanelBorderBrush"] = "#373F4C",
-        ["EditorPanelStrongBorderBrush"] = "#465363",
-        ["EditorCanvasBackgroundBrush"] = "#151920",
-        ["EditorCanvasGridBackgroundBrush"] = "#151920",
-        ["EditorCanvasGridLineBrush"] = "#354150",
-        ["EditorNodeBackgroundBrush"] = "#E624272B",
-        ["EditorExecutionOverlayBrush"] = "#B0181D2A",
-        ["EditorExecutionPinBrush"] = "#CFD9E6",
-        ["EditorCompletionPinBrush"] = "#FFB848",
-        ["EditorFailurePinBrush"] = "#FF5A64",
-        ["EditorBooleanPinBrush"] = "#ED737E",
-        ["EditorVectorPinBrush"] = "#77D69D",
-        ["EditorStringPinBrush"] = "#E484D5",
-        ["EditorDefaultPinBrush"] = "#B8BEC7",
-        ["EditorConnectionOutlineBrush"] = "#CC101214",
-        ["EditorConnectionHitBrush"] = "#2F9FD0",
-        ["EditorPreviewConnectionBrush"] = "#E1E7EA",
-        ["EditorSectionHeaderBrush"] = "#292C30",
-        ["EditorListSelectedBrush"] = "#294A5B",
-        ["EditorListHoverBrush"] = "#32383F",
-        ["EditorDirtyBackgroundBrush"] = "#3F2A13",
-        ["EditorTextBrush"] = "#DBE2EC",
-        ["EditorTextBrightBrush"] = "#EAF0F7",
-        ["EditorMutedTextBrush"] = "#ABB6C7",
-        ["EditorPanelCardBrush"] = "#292F39",
-        ["EditorPanelCardHoverBrush"] = "#32383F",
-        ["EditorPanelElevatedBrush"] = "#222831",
-        ["EditorChromeBrush"] = "#191F27",
-        ["EditorChromeHighlightBrush"] = "#32383F",
-        ["EditorToolbarGroupBrush"] = "#222426",
-        ["EditorToolbarSeparatorBrush"] = "#3B4550",
-        ["EditorSectionHeaderAccentBrush"] = "#263C45",
-        ["EditorSelectedBorderBrush"] = "#54C9B8",
-        ["EditorFieldCardBrush"] = "#1A2028",
-        ["EditorDisabledChipBrush"] = "#202328",
-        ["EditorDisabledChipBorderBrush"] = "#353A41",
-        ["EditorToolTipBackgroundBrush"] = "#14171A",
-        ["EditorToolTipTextBrush"] = "#F2F4F7",
-        ["EditorSelectionGlowBrush"] = "#54C9B8",
-        ["EditorSelectionRingBrush"] = "#101214",
-        ["EditorSelectionBorderBrush"] = "#54C9B8",
-        ["EditorSelectionFillBrush"] = "#335C97A8",
-        ["EditorNodeNumberBackgroundBrush"] = "#66000000",
+        ["NodeEntryBrush"] = (Hex("56DDB9"), Hex("00664F")),
+        ["NodeImageBrush"] = (Hex("88BDFF"), Hex("1B63C6")),
+        ["NodeLogicBrush"] = (Hex("BFABFF"), Hex("7043C1")),
+        ["NodeLogBrush"] = (Hex("F6C37D"), Hex("9F5208")),
+        ["NodeActionBrush"] = (Hex("72D5E9"), Hex("076F88")),
+        ["NodeNoticeBrush"] = (Hex("FF8A99"), Hex("B52843")),
+        ["NodeMathBrush"] = (Hex("FFAE83"), Hex("B7471D")),
+        ["NodeVariableBrush"] = (Hex("80D5A1"), Hex("15743E")),
+        ["AppBackgroundBrush"] = (Hex("10121A"), Hex("EFF2F7")),
+        ["PanelBackgroundBrush"] = (Hex("1B1E29"), Hex("FFFFFF")),
+        ["PanelAltBackgroundBrush"] = (Hex("282D3C"), Hex("F0F3F8")),
+        ["BorderBrushDark"] = (Hex("3A4155"), Hex("D5DCE7")),
+        ["ForegroundPrimaryBrush"] = (Hex("E2E7F2"), Hex("202B42")),
+        ["ForegroundSecondaryBrush"] = (Hex("A5AEC3"), Hex("59677F")),
+        ["AccentBrush"] = (Hex("8DA8FF"), Hex("385AD6")),
+        ["AccentHoverBrush"] = (Hex("A1B7FF"), Hex("2D49B2")),
+        ["AccentPressedBrush"] = (Hex("7A97FA"), Hex("304BC2")),
+        ["AccentForegroundBrush"] = (Hex("101A30"), Hex("FFFFFF")),
+        ["EditorSelectionTextBrush"] = (Hex("F6F8FF"), Hex("142956")),
+        ["InputBackgroundBrush"] = (Hex("141824"), Hex("FAFBFE")),
+        ["InputBorderBrush"] = (Hex("3B4359"), Hex("CDD5E4")),
+        ["DisabledInputBackgroundBrush"] = (Hex("202430"), Hex("F1F4F9")),
+        ["DisabledInputBorderBrush"] = (Hex("2D3445"), Hex("DFE5ED")),
+        ["DisabledForegroundBrush"] = (Hex("9CAAC2"), Hex("586882")),
+        ["DropdownBackgroundBrush"] = (Hex("171B28"), Hex("FFFFFF")),
+        ["DropdownHoverBrush"] = (Hex("30374B"), Hex("EEF2FD")),
+        ["DropdownSelectedBrush"] = (Hex("2F3B5D"), Hex("E4EBFF")),
+        ["DropdownBorderBrush"] = (Hex("3B4359"), Hex("CDD5E4")),
+        ["DropdownTextBrush"] = (Hex("E3E9F5"), Hex("202B41")),
+        ["DropdownMutedTextBrush"] = (Hex("AAB6CC"), Hex("59677F")),
+        ["ToolbarButtonBackgroundBrush"] = (Hex("242A3A"), Hex("F5F7FC")),
+        ["ToolbarButtonBorderBrush"] = (Hex("393F53"), Hex("D6DDEB")),
+        ["CompileDirtyBackgroundBrush"] = (Hex("3B3024"), Hex("FFF4DF")),
+        ["CompileDirtyBorderBrush"] = (Hex("F0BE72"), Hex("824600")),
+        ["StatusMutedBrush"] = (Hex("99A7BE"), Hex("53627C")),
+        ["LogErrorBrush"] = (Hex("FF8597"), Hex("A61C34")),
+        ["ValidationErrorBrush"] = (Hex("FF96A2"), Hex("B1203B")),
+        ["EditorRootBackgroundBrush"] = (Hex("141721"), Hex("EFF2F8")),
+        ["EditorWindowBorderBrush"] = (Hex("343B4E"), Hex("C3CCDC")),
+        ["EditorPanelBackgroundBrush"] = (Hex("191D29"), Hex("F8F9FC")),
+        ["EditorPanelBorderBrush"] = (Hex("2E3547"), Hex("DAE0EC")),
+        ["EditorPanelStrongBorderBrush"] = (Hex("46516B"), Hex("B7C2D5")),
+        ["EditorCanvasBackgroundBrush"] = (Hex("10131D"), Hex("EFF2F8")),
+        ["EditorCanvasGridBackgroundBrush"] = (Hex("10131D"), Hex("EFF2F8")),
+        ["EditorCanvasGridLineBrush"] = (Hex("30384B"), Hex("CBD3E4")),
+        ["EditorNodeBackgroundBrush"] = (Hex("F3232939"), Hex("F7FFFFFF")),
+        ["EditorExecutionOverlayBrush"] = (Hex("B0141A29"), Hex("B0ECF0F9")),
+        ["EditorExecutionPinBrush"] = (Hex("C3CDE3"), Hex("485977")),
+        ["EditorCompletionPinBrush"] = (Hex("F7C975"), Hex("976005")),
+        ["EditorFailurePinBrush"] = (Hex("FF7E91"), Hex("B42137")),
+        ["EditorBooleanPinBrush"] = (Hex("FF859B"), Hex("C6294D")),
+        ["EditorVectorPinBrush"] = (Hex("69CEED"), Hex("087598")),
+        ["EditorStringPinBrush"] = (Hex("E599F7"), Hex("963FA7")),
+        ["EditorIntegerPinBrush"] = (Hex("FFAD70"), Hex("B44D13")),
+        ["EditorFloatPinBrush"] = (Hex("62DEAB"), Hex("047A58")),
+        ["EditorArrayPinBrush"] = (Hex("B5A4FF"), Hex("6953BA")),
+        ["EditorDefaultPinBrush"] = (Hex("ACB8D1"), Hex("586C8F")),
+        ["EditorConnectionOutlineBrush"] = (Hex("D610131D"), Hex("E6FFFFFF")),
+        ["EditorConnectionHitBrush"] = (Hex("849DFF"), Hex("3356CE")),
+        ["EditorPreviewConnectionBrush"] = (Hex("EDF1FF"), Hex("425778")),
+        ["EditorSectionHeaderBrush"] = (Hex("202636"), Hex("F3F6FB")),
+        ["EditorListSelectedBrush"] = (Hex("2D3959"), Hex("E5EBFD")),
+        ["EditorListHoverBrush"] = (Hex("262D40"), Hex("EDF1F9")),
+        ["EditorDirtyBackgroundBrush"] = (Hex("362F27"), Hex("FFF5E7")),
+        ["EditorTextBrush"] = (Hex("D8DFEF"), Hex("22314B")),
+        ["EditorTextBrightBrush"] = (Hex("F4F6FF"), Hex("14213B")),
+        ["EditorMutedTextBrush"] = (Hex("B6C1D6"), Hex("4C5A72")),
+        ["EditorPanelCardBrush"] = (Hex("222837"), Hex("FFFFFF")),
+        ["EditorPanelCardHoverBrush"] = (Hex("2E374B"), Hex("EDF2FC")),
+        ["EditorPanelElevatedBrush"] = (Hex("1B202E"), Hex("FFFFFF")),
+        ["EditorChromeBrush"] = (Hex("151925"), Hex("E8EDF6")),
+        ["EditorChromeHighlightBrush"] = (Hex("30394F"), Hex("DFE8FA")),
+        ["EditorToolbarGroupBrush"] = (Hex("1D2230"), Hex("FFFFFF")),
+        ["EditorToolbarSeparatorBrush"] = (Hex("353D50"), Hex("D7DDEA")),
+        ["EditorSectionHeaderAccentBrush"] = (Hex("28334E"), Hex("EAF0FF")),
+        ["EditorSelectedAccentBrush"] = (Hex("9DB4FF"), Hex("294BB5")),
+        ["EditorSelectedBorderBrush"] = (Hex("7696FC"), Hex("4262DE")),
+        ["EditorFieldCardBrush"] = (Hex("171C29"), Hex("F5F7FB")),
+        ["ControlOutlineBrush"] = (Hex("8493AD"), Hex("71809A")),
+        ["EditorTextSelectionBrush"] = (Hex("394C79"), Hex("C4D5FF")),
+        ["EditorDisabledChipBrush"] = (Hex("212738"), Hex("EDF1F7")),
+        ["EditorDisabledChipBorderBrush"] = (Hex("383F51"), Hex("D8E0EE")),
+        ["EditorToolTipBackgroundBrush"] = (Hex("242A38"), Hex("FFFFFF")),
+        ["EditorToolTipBorderBrush"] = (Hex("95B1FF"), Hex("385AD6")),
+        ["EditorToolTipTextBrush"] = (Hex("F3F7FF"), Hex("1A2946")),
+        ["EditorSelectionGlowBrush"] = (Hex("448DA8FF"), Hex("35385AD6")),
+        ["EditorSelectionRingBrush"] = (Hex("10131D"), Hex("FFFFFF")),
+        ["EditorSelectionBorderBrush"] = (Hex("8DA8FF"), Hex("385AD6")),
+        ["EditorSelectionFillBrush"] = (Hex("338DA8FF"), Hex("26385AD6")),
+        ["EditorNodeNumberBackgroundBrush"] = (Hex("46101523"), Hex("0D14213B")),
+        ["StudioBrandBrush"] = (Hex("5C79F0"), Hex("385AD6")),
+        ["StudioChromeActiveBrush"] = (Hex("242B3C"), Hex("FFFFFF")),
+        ["StudioCanvasBorderBrush"] = (Hex("363C4E"), Hex("D2DBEB")),
+        ["StudioNodeHeaderBrush"] = (Hex("2A3143"), Hex("F8FAFF")),
+        ["StudioNodeStrokeBrush"] = (Hex("434E67"), Hex("BAC6DA")),
+        ["StudioNodeDividerBrush"] = (Hex("363F55"), Hex("DCE4F0")),
+        ["StudioNodeTextBrush"] = (Hex("E3E9F7"), Hex("203251")),
+        ["StudioNodeMetaBrush"] = (Hex("B2BDD5"), Hex("546781")),
+        ["StudioFieldHoverBrush"] = (Hex("202638"), Hex("F1F5FC")),
+        ["StudioSubtleBrush"] = (Hex("202637"), Hex("F4F6FC")),
+        ["StudioEmphasisBrush"] = (Hex("B3C7FF"), Hex("294BBC")),
+        ["StudioPositiveBrush"] = (Hex("61D9AE"), Hex("087553")),
+        ["StudioPositiveFillBrush"] = (Hex("173831"), Hex("E4F6EF")),
+        ["StudioNegativeFillBrush"] = (Hex("422735"), Hex("FFE9ED")),
+        ["StudioScrimBrush"] = (Hex("86101728"), Hex("38B4C3E2")),
+        ["StudioCanvasMinorBrush"] = (Hex("212738"), Hex("DDE3EF")),
+        ["StudioCardRaisedBrush"] = (Hex("212738"), Hex("FFFFFF")),
+        ["StudioHeroBrush"] = (Hex("1A2137"), Hex("E8EEFD")),
+        ["StudioMenuBrush"] = (Hex("1E2330"), Hex("FFFFFF")),
+        ["StudioPopupShadowBrush"] = (Hex("71060B16"), Hex("29142754")),
+        ["StudioTransparentBrush"] = (Hex("00161B26"), Hex("00FFFFFF")),
     };
 
-    private static readonly Dictionary<string, string> LightPalette = new()
+    internal static string DefaultAccent(AppThemeMode mode) => ToHex(
+        mode == AppThemeMode.Light ? Roles["AccentBrush"].Light : Roles["AccentBrush"].Dark);
+
+    internal static Dictionary<string, WpfColor> PaletteFor(AppThemeMode mode, string? custom, double strength)
     {
-        ["NodeEntryBrush"] = "#007A67",
-        ["NodeImageBrush"] = "#275DA6",
-        ["NodeLogicBrush"] = "#7435AE",
-        ["NodeLogBrush"] = "#A05408",
-        ["NodeActionBrush"] = "#0D6579",
-        ["NodeNoticeBrush"] = "#AF2636",
-        ["AppBackgroundBrush"] = "#F2F3F1",
-        ["PanelBackgroundBrush"] = "#F7F8F6",
-        ["PanelAltBackgroundBrush"] = "#E9ECEA",
-        ["BorderBrushDark"] = "#C7CDCA",
-        ["ForegroundPrimaryBrush"] = "#303330",
-        ["ForegroundSecondaryBrush"] = "#666B67",
-        ["AccentForegroundBrush"] = "#FFFFFF",
-        ["EditorSelectionTextBrush"] = "#303330",
-        ["InputBackgroundBrush"] = "#FAFBFA",
-        ["InputBorderBrush"] = "#BFC7C3",
-        ["DisabledInputBackgroundBrush"] = "#E9ECEA",
-        ["DisabledInputBorderBrush"] = "#C7CDCA",
-        ["DisabledForegroundBrush"] = "#8A908C",
-        ["DropdownBackgroundBrush"] = "#F7F8F6",
-        ["DropdownHoverBrush"] = "#EEF1EF",
-        ["DropdownSelectedBrush"] = "#DCE9F7",
-        ["DropdownBorderBrush"] = "#C7CDCA",
-        ["DropdownTextBrush"] = "#303330",
-        ["DropdownMutedTextBrush"] = "#707671",
-        ["ToolbarButtonBackgroundBrush"] = "#E6EAE8",
-        ["ToolbarButtonBorderBrush"] = "#C7CDCA",
-        ["CompileDirtyBackgroundBrush"] = "#FFF4DC",
-        ["CompileDirtyBorderBrush"] = "#B66A00",
-        ["StatusMutedBrush"] = "#536176",
-        ["LogErrorBrush"] = "#B4232C",
-        ["ValidationErrorBrush"] = "#B4232C",
-        ["EditorRootBackgroundBrush"] = "#EBEEEC",
-        ["EditorWindowBorderBrush"] = "#8B9590",
-        ["EditorPanelBackgroundBrush"] = "#F5F7FA",
-        ["EditorPanelBorderBrush"] = "#CBD3DF",
-        ["EditorPanelStrongBorderBrush"] = "#B1BDCB",
-        ["EditorCanvasBackgroundBrush"] = "#EBEFF4",
-        ["EditorCanvasGridBackgroundBrush"] = "#EBEFF4",
-        ["EditorCanvasGridLineBrush"] = "#C8D3DE",
-        ["EditorNodeBackgroundBrush"] = "#E6F1F3F1",
-        ["EditorExecutionOverlayBrush"] = "#A8DDE2E1",
-        ["EditorExecutionPinBrush"] = "#34465A",
-        ["EditorCompletionPinBrush"] = "#A85A00",
-        ["EditorFailurePinBrush"] = "#B4232C",
-        ["EditorBooleanPinBrush"] = "#B4232C",
-        ["EditorVectorPinBrush"] = "#167647",
-        ["EditorStringPinBrush"] = "#A61E76",
-        ["EditorDefaultPinBrush"] = "#4B5563",
-        ["EditorConnectionOutlineBrush"] = "#CCF4F6F5",
-        ["EditorConnectionHitBrush"] = "#276BD1",
-        ["EditorPreviewConnectionBrush"] = "#34465A",
-        ["EditorSectionHeaderBrush"] = "#E5E9E7",
-        ["EditorListSelectedBrush"] = "#DCE9F7",
-        ["EditorListHoverBrush"] = "#EEF1EF",
-        ["EditorDirtyBackgroundBrush"] = "#FFF4DC",
-        ["EditorTextBrush"] = "#3A3D3A",
-        ["EditorTextBrightBrush"] = "#19283C",
-        ["EditorMutedTextBrush"] = "#586779",
-        ["EditorPanelCardBrush"] = "#F7F8F6",
-        ["EditorPanelCardHoverBrush"] = "#EEF1EF",
-        ["EditorPanelElevatedBrush"] = "#F7F9FC",
-        ["EditorChromeBrush"] = "#E6EBF0",
-        ["EditorChromeHighlightBrush"] = "#F1F3F1",
-        ["EditorToolbarGroupBrush"] = "#E6EAE8",
-        ["EditorToolbarSeparatorBrush"] = "#C7CDCA",
-        ["EditorSectionHeaderAccentBrush"] = "#E3E8E5",
-        ["EditorSelectedBorderBrush"] = "#8FB2DF",
-        ["EditorFieldCardBrush"] = "#FAFBFA",
-        ["EditorDisabledChipBrush"] = "#E9ECEA",
-        ["EditorDisabledChipBorderBrush"] = "#C7CDCA",
-        ["EditorToolTipBackgroundBrush"] = "#141820",
-        ["EditorToolTipTextBrush"] = "#F8FAFC",
-        ["EditorSelectionGlowBrush"] = "#2F6FEB",
-        ["EditorSelectionRingBrush"] = "#4B5563",
-        ["EditorSelectionBorderBrush"] = "#8FB2DF",
-        ["EditorSelectionFillBrush"] = "#335E8FC7",
-        ["EditorNodeNumberBackgroundBrush"] = "#66000000",
+        bool light = mode == AppThemeMode.Light;
+        var colors = Roles.ToDictionary(p => p.Key, p => light ? p.Value.Light : p.Value.Dark, StringComparer.Ordinal);
+        var accent = TryParseColor(custom, out var candidate)
+            ? WpfColor.FromRgb(candidate.R, candidate.G, candidate.B) : colors["AccentBrush"];
+        strength = double.IsFinite(strength) ? Math.Clamp(strength, 0.18, 1) : .62;
+        var surface = colors["EditorPanelElevatedBrush"];
+        var ink = light ? Hex("0D1C39") : Hex("F8FAFF");
+        var action = Readable(accent, surface, ink, 3.1);
+        var darkInk = Hex("0D1427");
+        var label = Ratio(action, darkInk) >= Ratio(action, Colors.White) ? darkInk : Colors.White;
+        if (Ratio(label, action) < 4.5) label = Colors.Black;
+        // Reserve the strong accent for the primary action and the selected
+        // node. Neutral chrome, idle fields, and semantic pin hues stay stable.
+        var selection = Blend(surface, action, light ? .07 + .10 * strength : .10 + .16 * strength);
+        var tint = Blend(surface, action, light ? .045 + .06 * strength : .055 + .115 * strength);
+        // Text, icons and focus rings sit on different surfaces from a filled
+        // action. A readable button fill is not necessarily a readable label.
+        var active = Readable(action, selection, ink, 4.6);
+        active = Readable(active, colors["EditorPanelCardHoverBrush"], ink, 4.6);
+        var chrome = Blend(colors["EditorChromeHighlightBrush"], action, .04);
+        active = Readable(active, chrome, ink, 4.6);
+        colors["EditorTextSelectionBrush"] = Blend(surface, action, light ? .30 : .34);
+        colors["AccentBrush"] = action;
+        colors["AccentForegroundBrush"] = label;
+        colors["AccentHoverBrush"] = Blend(action, label != Colors.White ? Colors.White : Hex("001044"), .14);
+        colors["AccentPressedBrush"] = Blend(action, label != Colors.White ? Colors.White : Hex("001044"), .26);
+        colors["EditorSelectedAccentBrush"] = active;
+        colors["EditorSectionHeaderAccentBrush"] = tint;
+        colors["EditorChromeHighlightBrush"] = chrome;
+        colors["EditorListSelectedBrush"] = selection;
+        colors["DropdownSelectedBrush"] = selection;
+        colors["StudioEmphasisBrush"] = active;
+        colors["EditorSelectedBorderBrush"] = Readable(action, surface, ink, 3.5);
+        colors["EditorSelectionGlowBrush"] = WpfColor.FromArgb((byte)(38 + strength * 52), action.R, action.G, action.B);
+        colors["EditorSelectionBorderBrush"] = action;
+        colors["EditorSelectionFillBrush"] = WpfColor.FromArgb((byte)(18 + strength * 38), action.R, action.G, action.B);
+        colors["EditorToolTipBorderBrush"] = Readable(action, colors["EditorToolTipBackgroundBrush"], ink, 4.55);
+        return colors;
+    }
+
+    internal static double HeaderStrength(AppThemeMode mode, NodeTint tint) => (mode, tint) switch
+    {
+        (_, NodeTint.Subtle) => .045,
+        (AppThemeMode.Light, NodeTint.Vivid) => .22,
+        (_, NodeTint.Vivid) => .23,
+        (AppThemeMode.Light, _) => .115,
+        _ => .14,
     };
+
+    private static Geometry PatternGeometry(CanvasPattern pattern)
+    {
+        Geometry shape = pattern switch
+        {
+            CanvasPattern.Grid => Geometry.Parse("M0,0 H20 V1 H1 V20 H0 Z"),
+            CanvasPattern.Plain => Geometry.Empty,
+            _ => new EllipseGeometry(new System.Windows.Point(1, 1), 1, 1),
+        };
+        if (shape.CanFreeze && !shape.IsFrozen) shape.Freeze();
+        return shape;
+    }
+
+    internal static void Fill(ResourceDictionary resources, StudioPaletteResources.Appearance appearance)
+    {
+        var colors = PaletteFor(appearance.Mode, appearance.Accent, appearance.Strength);
+        if (appearance.Pattern == CanvasPattern.Grid)
+            colors["EditorCanvasGridLineBrush"] = Blend(colors["EditorCanvasGridBackgroundBrush"],
+                colors["EditorCanvasGridLineBrush"], .43);
+        foreach (var (key, color) in colors)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            resources.Add(key, brush);
+        }
+        resources.Add("StudioGridPattern", PatternGeometry(appearance.Pattern));
+        resources.Add("StudioPatternMode", appearance.Pattern);
+        resources.Add("StudioNodeTintOpacity", HeaderStrength(appearance.Mode, appearance.Tint));
+        resources.Add("EditorSelectionGlowColor", colors["AccentBrush"]);
+    }
 
     public static void Apply(AppSettings settings)
     {
         settings.Normalize();
-        var palette = settings.ThemeMode == AppThemeMode.Light ? LightPalette : DarkPalette;
-        foreach (var (key, value) in palette)
-        {
-            if (TryParseColor(value, out var color))
-                SetBrushColor(key, color);
-        }
-
-        var defaultAccent = settings.ThemeMode == AppThemeMode.Light ? "#2F6FEB" : "#54C9B8";
-        if (!TryParseColor(settings.AccentColor, out var accent))
-            TryParseColor(defaultAccent, out accent);
-
-        var opacity = Math.Clamp(settings.AccentOpacity, 0.18, 1.0);
-        var chromeBase = settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xEB, 0xEE, 0xEC)
-            : WpfColor.FromRgb(0x1B, 0x1E, 0x22);
-        var cardBase = settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xF7, 0xF8, 0xF6)
-            : WpfColor.FromRgb(0x29, 0x2C, 0x30);
-        var fieldBase = settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xFA, 0xFB, 0xFA)
-            : WpfColor.FromRgb(0x27, 0x2B, 0x30);
-        var panelBase = settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xF4, 0xF6, 0xF4)
-            : WpfColor.FromRgb(0x22, 0x24, 0x26);
-        var selection = CreateSelectionColor(accent, settings.ThemeMode, opacity, panelBase);
-        var accentChrome = Blend(
-            chromeBase,
-            accent,
-            settings.ThemeMode == AppThemeMode.Light ? 0.04 + (0.04 * opacity) : 0.28 * opacity);
-
-        SetBrushColor("AccentBrush", accent);
-        SetBrushColor("AccentHoverBrush", Lighten(accent, 18));
-        SetBrushColor("AccentPressedBrush", Darken(accent, 22));
-        SetBrushColor("AccentForegroundBrush", Luminance(accent) > 135
-            ? WpfColor.FromRgb(0x1F, 0x29, 0x37)
-            : WpfColor.FromRgb(0xFF, 0xFF, 0xFF));
-        SetBrushColor("EditorSelectionTextBrush", settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0x30, 0x31, 0x2F)
-            : WpfColor.FromRgb(0xF3, 0xF7, 0xFF));
-        SetBrushColor("EditorSelectedAccentBrush", settings.ThemeMode == AppThemeMode.Light
-            ? Blend(accent, panelBase, 0.08)
-            : Blend(panelBase, accent, 0.72));
-        SetBrushColor("EditorSelectionGlowBrush", settings.ThemeMode == AppThemeMode.Light
-            ? accent
-            : accent);
-        SetBrushColor("EditorToolTipBorderBrush", accent);
-        SetBrushColor("EditorSelectedBorderBrush", settings.ThemeMode == AppThemeMode.Light
-            ? Blend(WpfColor.FromRgb(0xD1, 0xD4, 0xD2), accent, 0.54)
-            : Darken(selection, 12));
-        SetBrushColor("EditorListSelectedBrush", selection);
-        SetBrushColor("DropdownSelectedBrush", selection);
-        SetBrushColor("InputBorderBrush", settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xBF, 0xC7, 0xC3)
-            : Blend(fieldBase, accent, 0.38));
-        SetBrushColor("DropdownBorderBrush", settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xC7, 0xCD, 0xCA)
-            : Blend(fieldBase, accent, 0.28));
-        SetBrushColor("EditorPanelCardHoverBrush", Blend(
-            cardBase,
-            accent,
-            settings.ThemeMode == AppThemeMode.Light ? 0.025 + (0.035 * opacity) : 0.14 * opacity));
-        SetBrushColor("EditorListHoverBrush", Blend(
-            chromeBase,
-            accent,
-            settings.ThemeMode == AppThemeMode.Light ? 0.035 + (0.04 * opacity) : 0.20 * opacity));
-        SetBrushColor("DropdownHoverBrush", Blend(
-            cardBase,
-            accent,
-            settings.ThemeMode == AppThemeMode.Light ? 0.035 + (0.04 * opacity) : 0.20 * opacity));
-        SetBrushColor("EditorChromeHighlightBrush", accentChrome);
-        SetBrushColor("EditorSectionHeaderAccentBrush", accentChrome);
-        SetBrushColor("EditorToolbarGroupBrush", settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xF0, 0xF2, 0xF1)
-            : Blend(chromeBase, accent, 0.08 * opacity));
-        SetBrushColor("ToolbarButtonBorderBrush", settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xC7, 0xCD, 0xCA)
-            : Blend(chromeBase, accent, 0.20 * opacity));
-        SetBrushColor("CompileDirtyBackgroundBrush", settings.ThemeMode == AppThemeMode.Light ? Blend(panelBase, WpfColor.FromRgb(0xF5, 0x9E, 0x0B), 0.08) : WpfColor.FromRgb(0x4A, 0x32, 0x16));
-        SetBrushColor("EditorDirtyBackgroundBrush", settings.ThemeMode == AppThemeMode.Light ? Blend(panelBase, WpfColor.FromRgb(0xF5, 0x9E, 0x0B), 0.06) : WpfColor.FromRgb(0x3F, 0x2A, 0x13));
-        SetBrushColor("PanelAltBackgroundBrush", settings.ThemeMode == AppThemeMode.Light
-            ? WpfColor.FromRgb(0xE6, 0xE8, 0xE7)
-            : WpfColor.FromRgb(0x29, 0x2C, 0x30));
-        SetColorResource("EditorSelectionGlowColor", settings.ThemeMode == AppThemeMode.Light
-            ? accent
-            : accent);
+        if (WpfApplication.Current?.Resources.MergedDictionaries is not { } dictionaries) return;
+        var key = new StudioPaletteResources.Appearance(settings.ThemeMode, settings.AccentColor,
+            settings.AccentOpacity, settings.CanvasPattern, settings.NodeTint);
+        var previous = dictionaries.OfType<StudioPaletteResources>().FirstOrDefault();
+        if (previous?.Key == key) return;
+        var next = new StudioPaletteResources(key);
+        if (previous is null) dictionaries.Add(next);
+        else dictionaries[dictionaries.IndexOf(previous)] = next;
         NotifyThemeChanged();
+    }
+
+    private static WpfColor Hex(string value) => TryParseColor(value, out var color)
+        ? color : throw new InvalidOperationException($"无效的主题颜色：{value}");
+
+    internal static double Ratio(WpfColor a, WpfColor b)
+    {
+        static double Channel(byte c) => c <= 10 ? c / 3294.6 : Math.Pow((c / 255d + .055) / 1.055, 2.4);
+        static double Y(WpfColor c) => .2126 * Channel(c.R) + .7152 * Channel(c.G) + .0722 * Channel(c.B);
+        double x = Y(a), y = Y(b);
+        return (Math.Max(x, y) + .05) / (Math.Min(x, y) + .05);
+    }
+
+    // Keep the chosen hue whenever possible, including near-white/black user colors.
+    private static WpfColor Readable(WpfColor color, WpfColor background, WpfColor ink, double minimum)
+    {
+        if (Ratio(color, background) >= minimum) return color;
+        double lo = 0, hi = 1;
+        for (int i = 0; i < 10; ++i)
+        {
+            double mid = (lo + hi) * .5;
+            if (Ratio(Blend(color, ink, mid), background) < minimum) lo = mid;
+            else hi = mid;
+        }
+        return Blend(color, ink, hi);
+    }
+
+    private static WpfColor Blend(WpfColor a, WpfColor b, double t)
+    {
+        byte Mix(byte l, byte r) => (byte)Math.Round(l + (r - l) * t);
+        return WpfColor.FromRgb(Mix(a.R, b.R), Mix(a.G, b.G), Mix(a.B, b.B));
     }
 
     public static bool TryParseColor(string? value, out WpfColor color)
@@ -304,28 +294,6 @@ public static class AppThemeService
 
     public static string ToHex(WpfColor color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
-    private static void SetBrushColor(string key, WpfColor color)
-    {
-        var resources = WpfApplication.Current?.Resources;
-        if (resources is null)
-            return;
-
-        if (resources[key] is SolidColorBrush brush && !brush.IsFrozen)
-        {
-            brush.Color = color;
-            return;
-        }
-
-        resources[key] = new SolidColorBrush(color);
-    }
-
-    private static void SetColorResource(string key, WpfColor color)
-    {
-        var resources = WpfApplication.Current?.Resources;
-        if (resources is not null)
-            resources[key] = color;
-    }
-
     private static void NotifyThemeChanged()
     {
         foreach (EventHandler handler in ThemeChanged?.GetInvocationList().OfType<EventHandler>()
@@ -341,42 +309,4 @@ public static class AppThemeService
             }
         }
     }
-
-    private static WpfColor Lighten(WpfColor color, byte amount) =>
-        WpfColor.FromRgb(Add(color.R, amount), Add(color.G, amount), Add(color.B, amount));
-
-    private static WpfColor Darken(WpfColor color, byte amount) =>
-        WpfColor.FromRgb(Subtract(color.R, amount), Subtract(color.G, amount), Subtract(color.B, amount));
-
-    private static WpfColor Blend(WpfColor baseColor, WpfColor tint, double ratio)
-    {
-        ratio = Math.Clamp(ratio, 0, 1);
-        return WpfColor.FromRgb(
-            BlendChannel(baseColor.R, tint.R, ratio),
-            BlendChannel(baseColor.G, tint.G, ratio),
-            BlendChannel(baseColor.B, tint.B, ratio));
-    }
-
-    private static WpfColor CreateSelectionColor(WpfColor accent, AppThemeMode themeMode, double opacity, WpfColor baseColor)
-    {
-        if (themeMode == AppThemeMode.Dark)
-        {
-            var darkSelection = Blend(baseColor, accent, 0.13 + (0.24 * opacity));
-            while (Luminance(darkSelection) > 170)
-                darkSelection = Darken(darkSelection, 14);
-            return darkSelection;
-        }
-
-        return Blend(baseColor, accent, 0.07 + (0.10 * opacity));
-    }
-
-    private static double Luminance(WpfColor color) =>
-        (0.299 * color.R) + (0.587 * color.G) + (0.114 * color.B);
-
-    private static byte BlendChannel(byte baseValue, byte tintValue, double ratio) =>
-        (byte)Math.Round((baseValue * (1 - ratio)) + (tintValue * ratio));
-
-    private static byte Add(byte value, byte amount) => (byte)Math.Min(255, value + amount);
-
-    private static byte Subtract(byte value, byte amount) => (byte)Math.Max(0, value - amount);
 }

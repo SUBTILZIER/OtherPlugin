@@ -7,7 +7,9 @@ public sealed class DelayNodeViewModel : NodeBaseViewModel
     public DelayNodeViewModel(string id) : base(id, "延迟")
     {
         AddInput("exec_in", "执行输入", PinKind.Execution);
+        AddInput("delay_ms", "时长", PinKind.Float);
         AddOutput("exec_out", "执行输出", PinKind.Execution);
+        AddOutput("duration_ms", "毫秒", PinKind.Integer);
         RefreshDescription();
     }
 
@@ -27,6 +29,6 @@ public sealed class DelayNodeViewModel : NodeBaseViewModel
 
     public override void RefreshDescription()
     {
-        Description = $"{DelayMs} ms";
+        Description = FindPin("delay_ms")?.HasConnection == true ? "动态时长" : $"{DelayMs} ms";
     }
 }

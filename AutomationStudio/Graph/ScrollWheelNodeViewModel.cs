@@ -81,7 +81,7 @@ public sealed class ScrollWheelNodeViewModel : NodeBaseViewModel
         };
 
         Description = IsScrolling
-            ? $"{actionLabel}\n速度 {ScrollSpeed} / 间隔 {ScrollInterval}ms / 持续 {ScrollDuration}ms"
+            ? $"{actionLabel} · 速度 {ScrollSpeed}\n每 {ScrollInterval} ms  ·  {(ScrollDuration == 0 ? "持续" : ScrollDuration + " ms")}"
             : actionLabel;
     }
 }

@@ -14,6 +14,12 @@ internal sealed record ExecutionStep(
     string? NextPin,
     TimeSpan Duration)
 {
+    // Stable even when a loop visits the same node repeatedly or parallel
+    // branches complete out of order. An updated step retains its sequence.
+    internal long Sequence { get; init; }
+    // Display position within this run. Unlike Sequence, this starts at 1
+    // for every run and is independent of filtering and journal eviction.
+    internal long RunStep { get; init; }
     internal DebugValues? Values { get; init; }
     internal TimeSpan Offset { get; init; }
 }
@@ -28,6 +34,7 @@ internal sealed class ExecutionJournal
     private readonly LinkedList<ExecutionStep> _steps = new();
     private readonly object _gate = new();
     private long _runId;
+    private long _sequence;
     private long _version;
 
     internal long Version => Interlocked.Read(ref _version);
@@ -38,8 +45,18 @@ internal sealed class ExecutionJournal
         lock (_gate) return _steps.ToArray();
     }
 
+    internal void Clear()
+    {
+        lock (_gate)
+        {
+            _steps.Clear();
+            Interlocked.Increment(ref _version);
+        }
+    }
+
     internal sealed class Run(ExecutionJournal owner, long runId, string rootGraphId)
     {
+        private long _step;
         private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
 
         internal void Update(LinkedListNode<ExecutionStep>? row, StepState state, DebugValues? values = null)
@@ -60,7 +77,7 @@ internal sealed class ExecutionJournal
             lock (owner._gate)
             {
                 if (owner._steps.Count >= Capacity) owner._steps.RemoveFirst();
-                var handle = owner._steps.AddLast(step);
+                var handle = owner._steps.AddLast(step with { Sequence = ++owner._sequence, RunStep = ++_step });
                 Interlocked.Increment(ref owner._version);
                 return handle;
             }

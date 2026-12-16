@@ -21,6 +21,7 @@ public sealed class LogPanelController
     private readonly WpfTextBlock? _unreadText;
     private readonly WpfButton? _jumpButton;
     private int _unread;
+    private bool _followWhenReopened = true;
 
     public LogPanelController(
         WpfRichTextBox logTextBox,
@@ -38,6 +39,18 @@ public sealed class LogPanelController
         _filterErrorRadio = filterErrorRadio;
         _unreadText = unreadText; _jumpButton = jumpButton;
         if (_jumpButton is not null) _jumpButton.Click += (_, _) => JumpToEnd();
+        _logTextBox.IsVisibleChanged += (_, args) =>
+        {
+            if (!(bool)args.NewValue) _followWhenReopened = IsNearBottom();
+            else if (_followWhenReopened)
+            {
+                // Collapsed RichTextBox has no valid scroll range until layout.
+                _logTextBox.Dispatcher.InvokeAsync(() =>
+                {
+                    if (_logTextBox.IsVisible && _followWhenReopened) JumpToEnd();
+                }, System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+        };
         BindTextCommands();
     }
 
@@ -94,6 +107,7 @@ public sealed class LogPanelController
 
     public void Clear()
     {
+        _followWhenReopened = true;
         Logger.ClearUiEntries();
         _logTextBox.Document.Blocks.Clear();
         _unread = 0; UpdateUnread();
@@ -106,7 +120,17 @@ public sealed class LogPanelController
     }
 
     public void JumpToEnd() { _logTextBox.ScrollToEnd(); _unread = 0; UpdateUnread(); }
-    private void UpdateUnread() { if (_unreadText is not null) _unreadText.Text = _unread > 0 ? $"有 {_unread} 条新日志" : string.Empty; if (_jumpButton is not null) _jumpButton.Visibility = _unread > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed; }
+    private void UpdateUnread()
+    {
+        if (_unreadText is not null)
+            _unreadText.Text = _unread > 999 ? "999+" : _unread > 0 ? _unread.ToString() : string.Empty;
+        if (_jumpButton is not null)
+        {
+            _jumpButton.Visibility = _unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _jumpButton.ToolTip = _unread > 0 ? $"有 {_unread} 条新日志，跳到底部" : "跳到日志底部";
+        }
+    }
+
     private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject { for (int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){ var c=VisualTreeHelper.GetChild(root,i); if(c is T t)return t; var r=FindVisualChild<T>(c); if(r is not null)return r;} return null; }
 
     private void BindTextCommands()

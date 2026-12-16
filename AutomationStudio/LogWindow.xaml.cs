@@ -12,6 +12,7 @@ public partial class LogWindow : Window
     public LogWindow()
     {
         InitializeComponent();
+        LogEntryDocumentRenderer.TrackDpi(this, LogRichTextBox);
         LogDirText.Text = $"日志目录：{Logger.GetLogDirectory()}";
         RefreshLogList();
         Logger.Entries.CollectionChanged += OnEntriesChanged;

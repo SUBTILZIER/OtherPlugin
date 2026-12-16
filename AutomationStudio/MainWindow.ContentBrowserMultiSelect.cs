@@ -8,7 +8,6 @@ using WpfAdorner = System.Windows.Documents.Adorner;
 using WpfAdornerLayer = System.Windows.Documents.AdornerLayer;
 using WpfBorder = System.Windows.Controls.Border;
 using WpfBrush = System.Windows.Media.Brush;
-using WpfColor = System.Windows.Media.Color;
 using WpfDataObject = System.Windows.DataObject;
 using WpfDependencyObject = System.Windows.DependencyObject;
 using WpfDragDrop = System.Windows.DragDrop;
@@ -38,7 +37,6 @@ using WpfPopup = System.Windows.Controls.Primitives.Popup;
 using WpfRect = System.Windows.Rect;
 using WpfRoutedEventArgs = System.Windows.RoutedEventArgs;
 using WpfSelectionMode = System.Windows.Controls.SelectionMode;
-using WpfSolidColorBrush = System.Windows.Media.SolidColorBrush;
 using WpfStackPanel = System.Windows.Controls.StackPanel;
 using WpfSystemParameters = System.Windows.SystemParameters;
 using WpfTextBlock = System.Windows.Controls.TextBlock;
@@ -806,11 +804,11 @@ public partial class MainWindow
             Width = 40,
             Height = 32,
             CornerRadius = new System.Windows.CornerRadius(5),
-            Background = new WpfSolidColorBrush(WpfColor.FromRgb(79, 163, 255)),
+            Background = ThemeResourceHelper.Brush("AccentBrush"),
             Child = new WpfTextBlock
             {
                 Text = glyph,
-                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(17, 21, 26)),
+                Foreground = ThemeResourceHelper.Brush("AccentForegroundBrush"),
                 FontWeight = WpfFontWeights.Bold,
                 FontSize = 10,
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
@@ -883,8 +881,8 @@ public partial class MainWindow
     private sealed class ContentSelectionAdorner(WpfUIElement adornedElement) : WpfAdorner(adornedElement)
     {
         private WpfRect _selectionRect = WpfRect.Empty;
-        private readonly WpfBrush _fill = new WpfSolidColorBrush(WpfColor.FromArgb(48, 79, 163, 255));
-        private readonly WpfPen _stroke = new(new WpfSolidColorBrush(WpfColor.FromArgb(210, 139, 199, 255)), 1.0);
+        private readonly WpfBrush _fill = ThemeResourceHelper.Brush("EditorSelectionFillBrush");
+        private readonly WpfPen _stroke = new(ThemeResourceHelper.Brush("EditorSelectedAccentBrush"), 1.0);
 
         public void Update(WpfRect selectionRect)
         {

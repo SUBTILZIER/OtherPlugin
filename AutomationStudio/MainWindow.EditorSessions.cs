@@ -343,7 +343,7 @@ public partial class MainWindow
             stack.Children[1] is TextBlock hint)
         {
             hint.Text = willDetach ? "释放后成为独立窗口" : "留在标签栏内切换窗口";
-            ThemeResourceHelper.SetResource(hint, TextBlock.ForegroundProperty, willDetach ? "AccentBrush" : "EditorMutedTextBrush");
+            ThemeResourceHelper.SetResource(hint, TextBlock.ForegroundProperty, willDetach ? "EditorSelectedAccentBrush" : "EditorMutedTextBrush");
         }
     }
 

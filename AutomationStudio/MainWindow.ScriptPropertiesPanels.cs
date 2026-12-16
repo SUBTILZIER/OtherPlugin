@@ -23,7 +23,9 @@ public partial class MainWindow
             enabled => SetScriptAssetEnabled(asset, enabled),
             overview ? () => OpenOrActivateAsset(asset) : null,
             overview ? () => CompileActiveAsset(showPrompt: false) : null,
-            overview ? () => _ = RunActiveScriptFromToolbarAsync() : null);
+            overview ? () => _ = RunActiveScriptFromToolbarAsync() : null,
+            RunEditFor(asset),
+            edit => RememberRunEdit(asset, edit));
 
     private void ShowContentAssetPreviewIfIdle(ContentAssetViewModel? asset)
     {
@@ -90,6 +92,12 @@ public partial class MainWindow
             return false;
         }
 
+        if (surface.HasFrameSelection)
+        {
+            surface.ScriptPropertiesSummaryHost.Visibility = Visibility.Collapsed;
+            surface.NodeBasicsSection.Visibility = Visibility.Collapsed;
+            return true;
+        }
         surface.InspectorHintTextBlock.Text = $"当前脚本：{asset.Name}";
         surface.NodeBasicsSection.Visibility = Visibility.Collapsed;
         surface.NodeBasicsPanel.Visibility = Visibility.Collapsed;

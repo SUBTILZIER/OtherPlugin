@@ -1,4 +1,5 @@
 using AutomationStudioWpf.Graph;
+using AutomationStudioWpf.GraphCore;
 
 namespace AutomationStudioWpf.Interaction;
 
@@ -67,8 +68,11 @@ internal sealed class CommonNodeInspectorProvider : INodeInspectorProvider
 
             case NodeKind.Compare:
                 AddTextField(inspector, values, common, "left", "左值", common.Text);
+                inspector.AddEnumField(values, "operator", "比较方式",
+                    ValueComparison.Operations.Select(op => new InspectorOption(op.Key, op.Label)),
+                    ValueComparison.Resolve(common.Text3).Key,
+                    helpText: "大小比较要求两边都是数字；文本比较忽略大小写。");
                 AddTextField(inspector, values, common, "right", "右值", common.Text2);
-                AddTextField(inspector, values, common, "operator", "操作", common.Text3);
                 break;
 
             case NodeKind.ShowMessage:
@@ -108,7 +112,8 @@ internal sealed class CommonNodeInspectorProvider : INodeInspectorProvider
             case NodeKind.Compare:
                 ApplyText(common, inspector, "left", value => common.Text = value);
                 ApplyText(common, inspector, "right", value => common.Text2 = value);
-                ApplyText(common, inspector, "operator", value => common.Text3 = value);
+                if (inspector.Find("operator")?.SelectedOption is { } op && ValueComparison.Resolve(common.Text3).Key != op)
+                    common.Text3 = op;
                 break;
 
             case NodeKind.ShowMessage:

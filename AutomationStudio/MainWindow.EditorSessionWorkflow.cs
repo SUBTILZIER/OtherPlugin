@@ -64,6 +64,15 @@ public partial class MainWindow
         session.PropertyChanged -= EditorSession_PropertyChanged;
         _editorSessions.Remove(session);
         _mainEditorSessions.Remove(session);
+        if (ReferenceEquals(_lastMainEditorSession, session))
+            _lastMainEditorSession = _mainEditorSessions.LastOrDefault();
+        if (ReferenceEquals(_autoFitSession, session))
+        {
+            _autoFitSession = null;
+            _autoFitGraph = null;
+            _autoFitGraphQueued = false;
+            DetachAutoFitRendering();
+        }
         RefreshMainEditorSessions();
     }
 

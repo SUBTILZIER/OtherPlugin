@@ -4,8 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using WpfApplication = System.Windows.Application;
-using WpfColor = System.Windows.Media.Color;
 
 namespace AutomationStudioWpf.Interaction;
 
@@ -24,23 +22,17 @@ public static class ThemedDialog
             buttons = [new ThemedDialogButton("确定", MessageBoxResult.OK, true)];
 
         var result = GetFallbackResult(buttons);
-        var accent = GetAccentColor(image);
-        var windowForegroundBrush = ResourceBrush("EditorTextBrightBrush", 232, 237, 245);
-        var windowBackgroundBrush = ResourceBrush("EditorPanelBackgroundBrush", 27, 32, 40);
-        var windowBorderBrush = ResourceBrush("EditorPanelBorderBrush", 64, 76, 94);
-        var bodyForegroundBrush = ResourceBrush("EditorTextBrush", 232, 237, 245);
-        var buttonForegroundBrush = ResourceBrush("EditorTextBrightBrush", 232, 237, 245);
-        var buttonBackgroundBrush = ResourceBrush("EditorToolbarGroupBrush", 36, 43, 53);
-        var primaryButtonBackgroundBrush = ResourceBrush("EditorChromeHighlightBrush", 45, 56, 70);
-        var buttonHoverBackgroundBrush = ResourceBrush("EditorPanelCardHoverBrush", 45, 56, 70);
-        var buttonPressedBackgroundBrush = ResourceBrush("EditorChromeHighlightBrush", 31, 39, 50);
-        var buttonBorderBrush = ResourceBrush("EditorPanelBorderBrush", 79, 94, 116);
-        var primaryButtonBorderBrush = ResourceBrush("AccentBrush", 79, 163, 255);
+        string accent = image switch
+        {
+            MessageBoxImage.Error => "LogErrorBrush",
+            MessageBoxImage.Warning => "CompileDirtyBorderBrush",
+            _ => "AccentBrush",
+        };
         var window = new Window
         {
             Owner = owner,
             Title = title,
-            Width = 440,
+            Width = Math.Min(478, Math.Max(320, SystemParameters.WorkArea.Width - 36)),
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
@@ -48,16 +40,15 @@ public static class ThemedDialog
             WindowStyle = WindowStyle.None,
             AllowsTransparency = true,
             Background = System.Windows.Media.Brushes.Transparent,
-            Foreground = windowForegroundBrush,
+            UseLayoutRounding = true,
         };
 
         var root = new Border
         {
-            Background = windowBackgroundBrush,
-            BorderBrush = windowBorderBrush,
+            Margin = new Thickness(12),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(20),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(20, 18, 20, 16),
             Effect = new System.Windows.Media.Effects.DropShadowEffect
             {
                 Color = Colors.Black,
@@ -67,29 +58,31 @@ public static class ThemedDialog
             },
         };
 
+        root.SetResourceReference(Border.BackgroundProperty, "EditorPanelElevatedBrush");
+        root.SetResourceReference(Border.BorderBrushProperty, "EditorPanelStrongBorderBrush");
         var panel = new StackPanel();
         var titleRow = new DockPanel
         {
             LastChildFill = true,
             Margin = new Thickness(0, 0, 0, string.IsNullOrWhiteSpace(message) ? 10 : 12),
         };
-        titleRow.Children.Add(new Border
+        var symbol = new System.Windows.Shapes.Path
         {
-            Width = 4,
-            Height = 20,
-            CornerRadius = new CornerRadius(2),
-            Background = new SolidColorBrush(accent),
-            Margin = new Thickness(0, 0, 10, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
+            Width = 17, Height = 17, Margin = new Thickness(0, 0, 10, 0),
+            Data = image is MessageBoxImage.Error or MessageBoxImage.Warning
+                ? Geometry.Parse("M9,1 L17,16 H1 Z M9,6 V10 M9,13 V13.2")
+                : Geometry.Parse("M17,9 A8,8 0 1 0 1,9 A8,8 0 1 0 17,9 Z M9,8 V13 M9,5 V5.1"),
+            StrokeThickness = 1.6, Stretch = Stretch.Uniform,
+            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+        };
+        symbol.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, accent);
+        titleRow.Children.Add(symbol);
         var titleText = new TextBlock
         {
-            Text = title,
-            Foreground = new SolidColorBrush(accent),
-            FontSize = 16,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
+            Text = title, TextWrapping = TextWrapping.Wrap,
+            FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
         };
+        titleText.SetResourceReference(TextBlock.ForegroundProperty, "EditorTextBrightBrush");
         titleRow.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ButtonState == MouseButtonState.Pressed)
@@ -100,49 +93,32 @@ public static class ThemedDialog
 
         if (!string.IsNullOrWhiteSpace(message))
         {
-            panel.Children.Add(new TextBlock
+            var body = new TextBlock
             {
-                Text = message,
-                Foreground = bodyForegroundBrush,
-                TextWrapping = TextWrapping.Wrap,
-                LineHeight = 20,
-                Margin = new Thickness(0, 0, 0, 18),
+                Text = message, TextWrapping = TextWrapping.Wrap, LineHeight = 21, Margin = new Thickness(0, 0, 8, 0),
+            };
+            body.SetResourceReference(TextBlock.ForegroundProperty, "EditorTextBrush");
+            panel.Children.Add(new ScrollViewer
+            {
+                Content = body, Margin = new Thickness(0, 0, 0, 18),
+                MaxHeight = Math.Max(105, SystemParameters.WorkArea.Height * .55),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             });
         }
 
-        var buttonPanel = new StackPanel
+        var buttonPanel = new WrapPanel
         {
-            Orientation = System.Windows.Controls.Orientation.Horizontal,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-            Margin = new Thickness(0, string.IsNullOrWhiteSpace(message) ? 4 : 0, 0, 0),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
         };
-
-        for (var i = 0; i < buttons.Length; i++)
+        foreach (var item in buttons)
         {
-            var item = buttons[i];
-            var normalBackground = item.IsPrimary ? primaryButtonBackgroundBrush : buttonBackgroundBrush;
-            var hoverBackground = buttonHoverBackgroundBrush;
-            var pressedBackground = buttonPressedBackgroundBrush;
             var button = new System.Windows.Controls.Button
             {
-                Content = item.Text,
-                MinWidth = 82,
-                Height = 30,
-                Padding = new Thickness(12, 0, 12, 0),
-                Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0),
-                IsDefault = item.IsPrimary,
-                IsCancel = item.Result == MessageBoxResult.Cancel,
-                Foreground = buttonForegroundBrush,
-                Background = normalBackground,
-                BorderBrush = item.IsPrimary ? primaryButtonBorderBrush : buttonBorderBrush,
-                BorderThickness = new Thickness(1),
-                Cursor = System.Windows.Input.Cursors.Hand,
-                Template = BuildButtonTemplate(),
+                Content = item.Text, MinWidth = 78, MinHeight = 32, Padding = new Thickness(12, 4, 12, 4),
+                Margin = new Thickness(6, 4, 0, 0), IsDefault = item.IsPrimary, IsCancel = item.Result == MessageBoxResult.Cancel,
             };
-            button.MouseEnter += (_, _) => button.Background = hoverBackground;
-            button.MouseLeave += (_, _) => button.Background = normalBackground;
-            button.PreviewMouseLeftButtonDown += (_, _) => button.Background = pressedBackground;
-            button.PreviewMouseLeftButtonUp += (_, _) => button.Background = button.IsMouseOver ? hoverBackground : normalBackground;
+            if (item.IsPrimary) button.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryAction");
             button.Click += (_, _) =>
             {
                 result = item.Result;
@@ -162,33 +138,6 @@ public static class ThemedDialog
         return result;
     }
 
-    private static ControlTemplate BuildButtonTemplate()
-    {
-        var border = new FrameworkElementFactory(typeof(Border));
-        border.Name = "ButtonBorder";
-        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(System.Windows.Controls.Button.BackgroundProperty));
-        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(System.Windows.Controls.Button.BorderBrushProperty));
-        border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(System.Windows.Controls.Button.BorderThicknessProperty));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
-
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
-        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-        presenter.SetValue(ContentPresenter.MarginProperty, new TemplateBindingExtension(System.Windows.Controls.Button.PaddingProperty));
-        presenter.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
-        border.AppendChild(presenter);
-
-        var template = new ControlTemplate(typeof(System.Windows.Controls.Button)) { VisualTree = border };
-        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.55, "ButtonBorder"));
-        template.Triggers.Add(disabled);
-
-        var focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
-        focused.Setters.Add(new Setter(Border.BorderBrushProperty, FrozenBrush(116, 178, 255), "ButtonBorder"));
-        template.Triggers.Add(focused);
-        return template;
-    }
-
     private static ThemedDialogButton[] BuildButtons(MessageBoxButton buttons) => buttons switch
     {
         MessageBoxButton.OK => [new("确定", MessageBoxResult.OK, true)],
@@ -202,28 +151,4 @@ public static class ThemedDialog
         buttons.FirstOrDefault(button => button.Result == MessageBoxResult.Cancel)?.Result
         ?? buttons.FirstOrDefault(button => button.Result == MessageBoxResult.No)?.Result
         ?? buttons[0].Result;
-
-    private static WpfColor GetAccentColor(MessageBoxImage image) => image switch
-    {
-        MessageBoxImage.Error => WpfColor.FromRgb(255, 107, 107),
-        MessageBoxImage.Warning => WpfColor.FromRgb(214, 138, 34),
-        MessageBoxImage.Question => WpfColor.FromRgb(79, 163, 255),
-        MessageBoxImage.Information => WpfColor.FromRgb(79, 163, 255),
-        _ => WpfColor.FromRgb(167, 177, 191),
-    };
-
-    private static SolidColorBrush ResourceBrush(string key, byte fallbackR, byte fallbackG, byte fallbackB)
-    {
-        if (WpfApplication.Current?.TryFindResource(key) is SolidColorBrush brush)
-            return brush;
-
-        return FrozenBrush(fallbackR, fallbackG, fallbackB);
-    }
-
-    private static SolidColorBrush FrozenBrush(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(WpfColor.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
-    }
 }

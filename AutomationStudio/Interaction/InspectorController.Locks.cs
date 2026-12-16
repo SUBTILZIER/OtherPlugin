@@ -1,6 +1,5 @@
 using System.Linq;
 using System.Windows.Controls;
-using System.Windows.Media;
 using AutomationStudioWpf.Graph;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
 using WpfComboBox = System.Windows.Controls.ComboBox;
@@ -17,8 +16,8 @@ public sealed partial class InspectorController
         if (node is MouseClickNodeViewModel clickNode)
         {
             bool locked = IsInputPinConnected(clickNode, "position");
-            LockTextBox(_mousePositionXTextBox, locked, clickNode.PositionX.ToString("0.##"));
-            LockTextBox(_mousePositionYTextBox, locked, clickNode.PositionY.ToString("0.##"));
+            LockTextBox(_mousePositionXTextBox, locked, clickNode.PositionX.ToString("G"));
+            LockTextBox(_mousePositionYTextBox, locked, clickNode.PositionY.ToString("G"));
         }
         else
         {
@@ -29,8 +28,8 @@ public sealed partial class InspectorController
         if (node is MouseMoveNodeViewModel moveNode)
         {
             bool locked = IsInputPinConnected(moveNode, "position");
-            LockTextBox(_mouseMovePositionXTextBox, locked, moveNode.PositionX.ToString("0.##"));
-            LockTextBox(_mouseMovePositionYTextBox, locked, moveNode.PositionY.ToString("0.##"));
+            LockTextBox(_mouseMovePositionXTextBox, locked, moveNode.PositionX.ToString("G"));
+            LockTextBox(_mouseMovePositionYTextBox, locked, moveNode.PositionY.ToString("G"));
         }
         else
         {
@@ -120,9 +119,7 @@ public sealed partial class InspectorController
         if (locked)
         {
             textBox.Text = lockedText;
-            textBox.Foreground = Brush(0x7A, 0x87, 0x97);
-            textBox.Background = Brush(0x25, 0x29, 0x30);
-            textBox.BorderBrush = Brush(0x3A, 0x40, 0x4A);
+            SetLockedColors(textBox);
         }
         else
         {
@@ -138,9 +135,7 @@ public sealed partial class InspectorController
         comboBox.IsEnabled = !locked;
         if (locked)
         {
-            comboBox.Foreground = ResourceBrush("DisabledForegroundBrush");
-            comboBox.Background = ResourceBrush("DisabledInputBackgroundBrush");
-            comboBox.BorderBrush = ResourceBrush("DisabledInputBorderBrush");
+            SetLockedColors(comboBox);
             comboBox.Items.Clear();
             comboBox.Items.Add(new WpfComboBoxItem { Content = "前置输入" });
             comboBox.SelectedIndex = 0;
@@ -167,7 +162,7 @@ public sealed partial class InspectorController
         if (locked)
         {
             checkBox.Content = "前置输入";
-            checkBox.Foreground = Brush(0x7A, 0x87, 0x97);
+            checkBox.SetResourceReference(WpfControl.ForegroundProperty, "DisabledForegroundBrush");
             checkBox.IsChecked = false;
         }
         else
@@ -178,5 +173,10 @@ public sealed partial class InspectorController
         }
     }
 
-    private static SolidColorBrush Brush(byte r, byte g, byte b) => new(System.Windows.Media.Color.FromRgb(r, g, b));
+    private static void SetLockedColors(WpfControl control)
+    {
+        control.SetResourceReference(WpfControl.ForegroundProperty, "DisabledForegroundBrush");
+        control.SetResourceReference(WpfControl.BackgroundProperty, "DisabledInputBackgroundBrush");
+        control.SetResourceReference(WpfControl.BorderBrushProperty, "DisabledInputBorderBrush");
+    }
 }

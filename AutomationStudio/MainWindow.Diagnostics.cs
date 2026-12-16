@@ -4,19 +4,11 @@ using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.GraphCore;
 using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
-using Brush = System.Windows.Media.Brush;
 
 namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private sealed record ResultRow(string Status, string Location, string Message, string Detail,
-        Brush Color, string? AssetId, string? GraphId, string? NodeId)
-    {
-        public string Hint { get; init; } = Message;
-        public double DurationWidth { get; init; }
-    }
-
     private DebugLocation? _lastPause;
 
     private void RefreshDebugControls()
@@ -37,6 +29,13 @@ public partial class MainWindow
         _lastPause = paused;
         if (paused is null) { SetStatus(message); return; }
         if (_drawer != Drawer.Trace) OpenDrawer(Drawer.Trace);
+        ResetDiagnosticFilters();
+        if (DiagnosticsList.Items.OfType<ResultRow>().FirstOrDefault(r =>
+                r.Step?.State == StepState.Paused && r.NodeId == paused.NodeId && r.GraphId == paused.GraphId) is { } stopped)
+        {
+            DiagnosticsList.SelectedItem = stopped;
+            DiagnosticsList.ScrollIntoView(stopped);
+        }
         SetStatus(message);
         if (_activeAssetController?.ActiveItem?.Id == paused.GraphId &&
             _editorService.Nodes.FirstOrDefault(n => n.Id == paused.NodeId) is { } target)
@@ -101,7 +100,12 @@ public partial class MainWindow
         if (version == _journalVersion) return;
         _journalVersion = version;
         _steps = _journal.Snapshot();
-        if (_steps.Length == 0) return;
+        if (_steps.Length == 0)
+        {
+            TraceTab.Content = "运行记录";
+            if (_drawer == Drawer.Trace) RefreshDiagnostics();
+            return;
+        }
 
         TraceTab.Content = $"运行记录 {_steps.Length}";
         foreach (var session in _editorSessions)
@@ -114,10 +118,21 @@ public partial class MainWindow
             var latest = graphSteps.GroupBy(s => s.NodeId).ToDictionary(g => g.Key, g => g.Last());
             var elapsed = graphSteps.GroupBy(s => s.NodeId).ToDictionary(g => g.Key, g => g.Sum(s => s.Duration.TotalMilliseconds));
             double max = elapsed.Values.DefaultIfEmpty().Max();
+            var calculations = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var current in graphSteps)
+                if (current.Values?.MathValues is { } numbers)
+                    foreach (var (id, value) in numbers) calculations[id] = value;
             foreach (var node in session.Nodes)
             {
                 var step = latest.GetValueOrDefault(node.Id);
                 PaintStep(node, step, elapsed.GetValueOrDefault(node.Id), max);
+                if (node is NumberNodeViewModel or ValueToolNodeViewModel && calculations.TryGetValue(node.Id, out var actual))
+                {
+                    var singleLine = actual.ReplaceLineEndings(" ↵ ");
+                    node.ExecutionLabel = "= " + (singleLine.Length <= 18 ? singleLine : singleLine[..17] + "…");
+                    node.ExecutionHint = "最近实际取值：" + actual;
+                    if (node.OutputPins.Count == 1) node.OutputPins[0].RuntimeValue = actual;
+                }
             }
             var outlets = graphSteps.Where(s => s.NextPin is not null)
                 .Select(s => (s.NodeId, s.NextPin)).ToHashSet();
@@ -143,60 +158,16 @@ public partial class MainWindow
         _ => step.NextPin switch { "exec_true" => "True", "exec_false" => "False", _ => "完成" },
     };
 
-    private void RefreshDiagnostics()
-    {
-        var graphs = ContentBrowserItems.SelectMany(asset => asset.EventGraphs.Concat(asset.Functions)
-            .Select(graph => (asset, graph))).GroupBy(p => p.graph.Id)
-            .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
-        Brush Color(string key) => (Brush)FindResource(key);
-        if (_drawer == Drawer.Issues)
-        {
-            DiagnosticsHeading.Text = _issues.Count == 0 ? $"{_issueSource}  ·  暂无问题" :
-                $"{_issueSource}  ·  {_issues.Count} 项  ·  单击定位";
-            DiagnosticsList.ItemsSource = _issues.Select(issue =>
-            {
-                graphs.TryGetValue(issue.GraphId ?? "", out var entry);
-                string location = entry.graph is null ? "工作区" : $"{entry.asset.Name} / {entry.graph.Name}";
-                bool error = issue.Severity == GraphValidationSeverity.Error;
-                string message = issue.Message;
-                int separator = message.IndexOf(": ", StringComparison.Ordinal);
-                if (entry.graph is not null && separator > 0) message = message[(separator + 2)..];
-                return new ResultRow(error ? "错误" : "提醒", location, message,
-                    issue.NodeId is not null ? "定位节点 →" : "", Color(error ? "LogErrorBrush" : "CompileDirtyBorderBrush"),
-                    issue.AssetId ?? entry.asset?.Id, issue.GraphId, issue.NodeId);
-            }).ToList();
-        }
-        else if (_drawer == Drawer.Trace)
-        {
-            DiagnosticsHeading.Text = _steps.Length == 0 ? "尚未运行  ·  试跑后可在这里定位节点" :
-                $"最近 {_steps.Length} 步  ·  最新在前  ·  悬停查看输入、输出和变量  ·  色条表示相对耗时";
-            var longest = Math.Max(1, _steps.Select(s => s.Duration.TotalMilliseconds).DefaultIfEmpty().Max());
-            DiagnosticsList.ItemsSource = _steps.Reverse().Select(step =>
-            {
-                graphs.TryGetValue(step.GraphId, out var entry);
-                string color = step.State switch
-                {
-                    StepState.Failed => "LogErrorBrush",
-                    StepState.Warning or StepState.Handled or StepState.Paused => "CompileDirtyBorderBrush",
-                    StepState.Running => "AccentBrush",
-                    _ => "EditorTextBrush",
-                };
-                return new ResultRow(StepLabel(step), $"#{step.RunId}  {entry.asset?.Name} / {entry.graph?.Name}",
-                    step.Title == step.Message ? $"{step.Number}  {step.Title}" :
-                        $"{step.Number}  {step.Title}    {step.Message.ReplaceLineEndings(" ")}",
-                    step.State is StepState.Running or StepState.Paused ? "…" : $"{step.Duration.TotalMilliseconds:0.##} ms",
-                    Color(color), entry.asset?.Id, step.GraphId, step.NodeId)
-                {
-                    Hint = $"+{step.Offset.TotalMilliseconds:0.##} ms  ·  {step.Title}  {step.Message}\n{step.Values?.Describe()}".Trim(),
-                    DurationWidth = Math.Clamp(80 * step.Duration.TotalMilliseconds / longest, 0, 80),
-                };
-            }).ToList();
-        }
-    }
-
     private void Diagnostic_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: ResultRow row }) return;
+        if (sender is FrameworkElement { DataContext: ResultRow row }) LocateDiagnostic(row);
+    }
+
+    private void LocateDiagnostic(ResultRow row)
+    {
+        _pinnedRow = row.Id;
+        DiagnosticsList.SelectedItem = row;
+        ShowDiagnosticDetails(row);
         var asset = ContentBrowserItems.FirstOrDefault(a => a.Id == row.AssetId);
         var graph = asset?.EventGraphs.Concat(asset.Functions).FirstOrDefault(g => g.Id == row.GraphId);
         if (asset is null || graph is null)

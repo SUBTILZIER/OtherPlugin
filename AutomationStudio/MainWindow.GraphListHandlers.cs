@@ -222,8 +222,8 @@ public partial class MainWindow
         surface.UpdateGraphContext();
         UpdateGraphSection(_graphListController, surface.EventGraphPanel, surface.EventGraphSection, surface.EventGraphSectionToggle, surface.GraphListBox, showEvent);
         UpdateGraphSection(_functionListController, surface.FunctionPanel, surface.FunctionSection, surface.FunctionSectionToggle, surface.FunctionListBox, showFunction);
-        surface.EventGraphDirtyBadge.Visibility = showEvent && _graphListController.HasCompileDirtyItems ? Visibility.Visible : Visibility.Collapsed;
-        surface.FunctionDirtyBadge.Visibility = showFunction && _functionListController.HasCompileDirtyItems ? Visibility.Visible : Visibility.Collapsed;
+        surface.EventGraphDirtyBadge.Visibility = showEvent && !_graphListController.IsSectionExpanded && _graphListController.HasCompileDirtyItems ? Visibility.Visible : Visibility.Collapsed;
+        surface.FunctionDirtyBadge.Visibility = showFunction && !_functionListController.IsSectionExpanded && _functionListController.HasCompileDirtyItems ? Visibility.Visible : Visibility.Collapsed;
         UpdateLibraryPublishOptionVisibility();
         UpdateCompileButtonState();
         UpdateEditorToolbarVisibility();
@@ -248,7 +248,7 @@ public partial class MainWindow
         controller.RefreshSectionExpansion();
         panel.Visibility = showSection ? Visibility.Visible : Visibility.Collapsed;
         header.Visibility = showSection ? Visibility.Visible : Visibility.Collapsed;
-        toggle.Content = controller.IsSectionExpanded ? "v" : ">";
+        toggle.Tag = controller.IsSectionExpanded;
         list.Visibility = showSection && controller.IsSectionExpanded && controller.ItemCount > 0
             ? Visibility.Visible
             : Visibility.Collapsed;

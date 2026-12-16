@@ -14,6 +14,14 @@ public sealed class GraphListItemViewModel : ObservableObject
     private bool _isCompileDirty;
     private bool _isPublicToLibrary;
     private bool _showLibraryPublishOption;
+    private bool _isCurrentGraph;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsCurrentGraph
+    {
+        get => _isCurrentGraph;
+        internal set => SetProperty(ref _isCurrentGraph, value);
+    }
 
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
 
@@ -248,7 +256,11 @@ public sealed class ContentAssetViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _runSettings, value ?? new ScriptRunSettings()))
+            {
                 OnPropertyChanged(nameof(TriggerSummary));
+                OnPropertyChanged(nameof(RunSummary));
+                OnPropertyChanged(nameof(AssetCaption));
+            }
         }
     }
 
@@ -281,7 +293,10 @@ public sealed class ContentAssetViewModel : ObservableObject
         {
             bool next = Kind == ContentAssetKind.Script && value;
             if (SetProperty(ref _isScriptEnabled, next))
+            {
                 OnPropertyChanged(nameof(ScriptEnabledToolTip));
+                OnPropertyChanged(nameof(AssetCaption));
+            }
         }
     }
 
@@ -383,6 +398,10 @@ public sealed class ContentAssetViewModel : ObservableObject
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ShowScriptEnableToggle => Kind == ContentAssetKind.Script;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string AssetCaption => !ShowScriptEnableToggle ? KindLabel : !IsScriptEnabled ? "脚本  ·  已禁用" :
+        RunSettings.StartHotkey.IsConfigured ? $"脚本  ·  {RunSettings.StartHotkey}" : $"脚本  ·  {RunSummary}";
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string ScriptEnabledToolTip => IsScriptEnabled

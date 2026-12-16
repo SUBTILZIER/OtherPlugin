@@ -33,6 +33,8 @@ public sealed class EditorSurfaceContext : IDisposable
         Surface = surface ?? throw new ArgumentNullException(nameof(surface));
     }
 
+    internal void ShowStatus(string message) => _services?.SetStatus(message);
+
     public EditorSessionViewModel Session { get; }
 
     public EditorSurfaceControl Surface { get; }
@@ -61,6 +63,9 @@ public sealed class EditorSurfaceContext : IDisposable
     }
 
     public bool IsConfigured => _services is not null;
+
+    internal List<NodeBaseViewModel> SearchNodes(string text) => _services is null
+        ? [] : GraphNodeSearch.Find(Session.Nodes, _services.NodeRegistry, text, Session.EditorService.Frames);
 
     public bool IsDisposed => _disposed;
 
@@ -260,6 +265,7 @@ public sealed class EditorSurfaceContext : IDisposable
         InspectorController.StructuredInspector.ConfigureSchemaKeyResolver(node =>
             services.GetInspectorSchemaKey?.Invoke(node) ?? node.NodeKind.ToString());
 
+        NodeDragSelectionController.DrawFrameRequested = Surface.BeginFrameDrawing;
         PinConnectionController = new PinConnectionController(
             Session.EditorService,
             CommandService,
@@ -272,7 +278,11 @@ public sealed class EditorSurfaceContext : IDisposable
             SelectNode,
             ClearNodeSelectionForConnection,
             NodeDragSelectionController.SetCanvasFocusActive,
-            services.SetStatus);
+            services.SetStatus)
+        {
+            EditingAllowed = () => !_disposed && !Surface.IsExecutionFrozen && Surface.IsVisible,
+            RevealInserted = CanvasPanZoomController.Reveal,
+        };
 
         NodePaletteController = new NodePaletteController(
             Surface.NodePalette,
@@ -291,6 +301,7 @@ public sealed class EditorSurfaceContext : IDisposable
             node => PinConnectionController.TryAutoConnectNewNode(node),
             () => Surface.GraphViewport.Focus());
 
+        _host?.ConfigurePalette(NodePaletteController, Surface);
         NodePaletteController.OnClosed = PinConnectionController.CancelPendingPaletteConnection;
     }
 

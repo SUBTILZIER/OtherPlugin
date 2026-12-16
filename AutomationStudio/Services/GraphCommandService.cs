@@ -231,7 +231,7 @@ public sealed class GraphCommandService
         static string Fingerprint(GraphFileModel graph) =>
             Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
-                graph.AssetKind, graph.EntryRole, graph.Nodes, graph.Connections,
+                graph.AssetKind, graph.EntryRole, graph.Nodes, graph.Connections, graph.Variables, graph.Frames,
             })));
     }
 

@@ -45,7 +45,12 @@ public sealed partial class InspectorController
             commonNode.Flag = _commonFlagCheckBox.IsChecked == true;
 
         if (IsWindowCommonNode(commonNode.NodeKind) && _commonModeComboBox.IsEnabled)
-            commonNode.Text2 = GetSelectedComboTag(_commonModeComboBox, WindowInputMode.Manual.ToString());
+        {
+            var previous = Enum.TryParse<WindowInputMode>(commonNode.Text2, true, out var mode)
+                ? mode : WindowInputMode.Manual;
+            var next = GetCommonMode();
+            if (next != previous) commonNode.Text2 = next.ToString();
+        }
     }
 
     private void LoadCommonNode(CommonNodeViewModel node)
@@ -53,10 +58,10 @@ public sealed partial class InspectorController
         _commonTextBox.Text = node.Text;
         _commonText2Box.Text = node.Text2;
         _commonText3Box.Text = node.Text3;
-        _commonNumberBox.Text = node.Number.ToString("0.##");
-        _commonNumber2Box.Text = node.Number2.ToString("0.##");
-        _commonNumber3Box.Text = node.Number3.ToString("0.##");
-        _commonNumber4Box.Text = node.Number4.ToString("0.##");
+        _commonNumberBox.Text = node.Number.ToString("G");
+        _commonNumber2Box.Text = node.Number2.ToString("G");
+        _commonNumber3Box.Text = node.Number3.ToString("G");
+        _commonNumber4Box.Text = node.Number4.ToString("G");
         _commonFlagCheckBox.IsChecked = node.Flag;
         PopulateKeyComboBox(_commonKeyChordKeyComboBox, string.Empty);
         SetComboSingleValue(_commonWindowComboBox, IsWindowCommonNode(node.NodeKind) ? node.Text : string.Empty);
@@ -90,15 +95,12 @@ public sealed partial class InspectorController
                 break;
             case NodeKind.WaitImage:
             case NodeKind.WaitImageDisappear:
-                SetCommonVisibility(true, false, true, true, true, true, false, false);
-                _commonTextLabel.Text = "查找目标";
-                _commonText3Label.Text = "查找源图像路径";
-                _commonNumberLabel.Text = "超时 ms（0=不超时）";
-                _commonNumber2Label.Text = "检测间隔 ms";
-                _commonNumber3Label.Text = "相似度阈值 %";
+                SetCommonVisibility(true, false, true, false, false, false, false, false);
+                _commonTextLabel.Text = "目标图片";
+                _commonText3Label.Text = "源图片";
                 _commonHelpTextBlock.Text = kind == NodeKind.WaitImage
-                    ? "查找源模式用下拉框选择。输出 result、center、image_path。"
-                    : "查找源模式用下拉框选择。";
+                    ? "命中时输出中心点。超时后结果为假，耗时以毫秒返回。"
+                    : "目标消失后结果为真。识别异常不会当作消失。";
                 break;
             case NodeKind.Compare:
                 SetCommonVisibility(true, true, true, false, false, false, false, false);
@@ -118,10 +120,9 @@ public sealed partial class InspectorController
                 SetCommonVisibility(false, false, false, false, false, false, false, false);
                 break;
             case NodeKind.WaitWindow:
-                SetCommonVisibility(true, false, false, true, true, false, false, false);
+                SetCommonVisibility(true, false, false, false, false, false, false, false);
                 _commonTextLabel.Text = "进程名";
-                _commonNumberLabel.Text = "超时 ms（0=不超时）";
-                _commonNumber2Label.Text = "检测间隔 ms";
+                _commonHelpTextBlock.Text = "等待指定窗口出现，返回结果及等待耗时（毫秒）。";
                 break;
             case NodeKind.CloseWindow:
             case NodeKind.WindowExists:
@@ -210,11 +211,7 @@ public sealed partial class InspectorController
         {
             Margin = new Thickness(0, ordinal == 1 ? 0 : 8, 0, 0),
         };
-        root.Children.Add(new TextBlock
-        {
-            Text = node.VariadicInputLabel(ordinal),
-            Foreground = ResourceBrush("EditorTextBrush"),
-        });
+        root.Children.Add(CreateInputLabel(node.VariadicInputLabel(ordinal)));
 
         if (node.NodeKind is NodeKind.BooleanAnd or NodeKind.BooleanOr)
         {
@@ -314,7 +311,7 @@ public sealed partial class InspectorController
                                              (isWindowNode && mode == WindowInputMode.ExePath)
             ? Visibility.Visible
             : Visibility.Collapsed;
-        _commonBrowseFileButton.Content = isWindowNode ? "浏览 exe" : "浏览";
+        _commonBrowseFileButton.Content = isWindowNode ? "浏览 exe…" : manualScreenshot ? "选择保存路径…" : "选择目标图片…";
     }
 
     private void ConfigureCommonEnumComboBox(CommonNodeViewModel node)

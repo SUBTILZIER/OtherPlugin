@@ -1,8 +1,10 @@
 using System.Drawing;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using AutomationStudioWpf.Adapters;
 using AutomationStudioWpf.Graph;
+using AutomationStudioWpf.GraphCore;
 using AutomationStudioWpf.Logging;
 using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
@@ -66,25 +68,26 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         if (sourceMode == ImageSearchSourceMode.ManualImage && (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)))
             return WarnResult(request, $"图像节点：查找源不存在：{sourcePath}。继续执行。");
 
-        int timeoutMs = request.Node.Number >= 0 ? (int)request.Node.Number : 5000;
-        int intervalMs = request.Node.Number2 > 0 ? (int)request.Node.Number2 : 200;
-        int threshold = request.Node.Number3 > 0 ? (int)request.Node.Number3 : 80;
-        long start = Environment.TickCount64;
+        // Sample once per wait action, never on each polling attempt.
+        var (timeoutMs, intervalMs) = ReadWaitInputs(request);
+        int threshold = NumericEvaluator.ReadWhole(request.Plan, request.Node, request.Context, WaitInputs.Threshold,
+            WaitInputs.ThresholdOrDefault(request.Node.Number3), 1, 100, round: true);
+        var clock = Stopwatch.StartNew();
         double bestScore = 0;
         int attempt = 0;
         string sourceLabel = sourceMode == ImageSearchSourceMode.RealtimeScreenshot ? "实时截屏" : sourcePath;
         Logger.Info($"等待图片开始：源={sourceLabel}，目标={imagePath}，超时={(timeoutMs == 0 ? "不超时" : timeoutMs + "ms")}，间隔={intervalMs}ms，阈值={threshold}%");
 
-        while (timeoutMs == 0 || Environment.TickCount64 - start < timeoutMs)
+        while (timeoutMs == 0 || clock.ElapsedMilliseconds < timeoutMs)
         {
             request.CancellationToken.ThrowIfCancellationRequested();
             attempt++;
-            long remaining = timeoutMs == 0 ? 30000 : timeoutMs - (Environment.TickCount64 - start);
+            long remaining = timeoutMs == 0 ? 30000 : timeoutMs - (clock.ElapsedMilliseconds);
             if (remaining <= 0) break;
             var match = RunFindImage(request, imagePath, sourceMode, sourcePath, threshold,
                 TimeSpan.FromMilliseconds(Math.Min(30000, remaining)));
             request.CancellationToken.ThrowIfCancellationRequested();
-            if (timeoutMs != 0 && (Environment.TickCount64 - start >= timeoutMs || match.TimedOut && remaining <= 30000)) break;
+            if (timeoutMs != 0 && (clock.ElapsedMilliseconds >= timeoutMs || match.TimedOut && remaining <= 30000)) break;
             if (!match.ScriptSuccess)
             {
                 request.Context.Set(request.Node.Id, "result", false);
@@ -93,7 +96,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
             }
             bestScore = Math.Max(bestScore, match.Score);
 
-            long elapsedMs = Math.Max(0, Environment.TickCount64 - start);
+            double elapsedMs = Math.Round(clock.Elapsed.TotalMilliseconds, 3);
             string checkState = waitDisappear
                 ? (match.Found ? "图片仍存在" : "图片已消失")
                 : (match.Found ? "图片已命中" : "图片未命中");
@@ -114,15 +117,17 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
                     Logger.Info("图片已消失。");
                 }
 
+                request.Context.Set(request.Node.Id, WaitInputs.Elapsed, elapsedMs);
                 return NodeExecutionResult.Ok("图像节点完成。");
             }
 
-            long sleep = timeoutMs == 0 ? intervalMs : Math.Min(intervalMs, timeoutMs - (Environment.TickCount64 - start));
+            long sleep = timeoutMs == 0 ? intervalMs : Math.Min(intervalMs, timeoutMs - (clock.ElapsedMilliseconds));
             if (sleep <= 0) break;
             CancellationWait.WaitOrThrow((int)sleep, request.CancellationToken);
         }
 
         request.Context.Set(request.Node.Id, "result", false);
+        request.Context.Set(request.Node.Id, WaitInputs.Elapsed, Math.Round(clock.Elapsed.TotalMilliseconds, 3));
         string msg = waitDisappear ? "等待图片消失超时。" : "等待图片超时。";
         Logger.Warn($"{msg} 最高相似度：{bestScore:P1}，阈值：{threshold}%。继续执行。");
         return NodeExecutionResult.Warn(msg);
@@ -136,7 +141,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
             return WarnResult(request, "比较：前置输入已连接，但上游没有输出。继续执行。");
 
         string op = string.IsNullOrWhiteSpace(request.Node.Text3) ? "Equal" : request.Node.Text3;
-        bool result = Compare(left, right, op);
+        bool result = ValueComparison.Evaluate(left, right, op);
         request.Context.Set(request.Node.Id, "result", result);
         Logger.Info($"比较：{left} {op} {right} = {result}");
         return NodeExecutionResult.Ok("比较完成。");
@@ -176,13 +181,27 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         return NodeExecutionResult.Ok("字符串拼接完成。");
     }
 
+    private static (int Timeout, int Interval) ReadWaitInputs(NodeExecutionRequest request)
+    {
+        var node = request.Node;
+        return (
+            NumericEvaluator.ReadWhole(request.Plan, node, request.Context, WaitInputs.Timeout,
+                WaitInputs.TimeoutOrDefault(node.Number), 0),
+            NumericEvaluator.ReadWhole(request.Plan, node, request.Context, WaitInputs.Interval,
+                WaitInputs.IntervalOrDefault(node.NodeKind, node.Number2), WaitInputs.MinimumInterval(node.NodeKind))
+        );
+    }
+
     private static NodeExecutionResult ExecuteWaitWindow(NodeExecutionRequest request)
     {
         string processName = ResolveString(request, "process_name", request.Node.Text, out bool missing);
         if (missing)
             return WarnResult(request, "等待窗口：进程名输入已连接，但上游没有输出。继续执行。");
 
-        var result = request.Adapters.Window.WaitWindowByProcessName(processName, (int)request.Node.Number, (int)request.Node.Number2, request.CancellationToken);
+        var (timeout, interval) = ReadWaitInputs(request);
+        long began = Stopwatch.GetTimestamp();
+        var result = request.Adapters.Window.WaitWindowByProcessName(processName, timeout, interval, request.CancellationToken);
+        request.Context.Set(request.Node.Id, WaitInputs.Elapsed, Math.Round(Stopwatch.GetElapsedTime(began).TotalMilliseconds, 3));
         SetWindowResult(request, result);
         return result.Success ? NodeExecutionResult.Ok(result.Message) : NodeExecutionResult.Warn(result.Message);
     }
@@ -339,29 +358,6 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
 
         missingConnectedInput = hasConnection;
         return hasConnection ? string.Empty : fallback ?? string.Empty;
-    }
-
-    private static bool Compare(string left, string right, string op)
-    {
-        if (double.TryParse(left, out double leftNumber) && double.TryParse(right, out double rightNumber))
-        {
-            return op.ToLowerInvariant() switch
-            {
-                "greaterthan" or ">" => leftNumber > rightNumber,
-                "lessthan" or "<" => leftNumber < rightNumber,
-                "greaterorequal" or ">=" => leftNumber >= rightNumber,
-                "lessorequal" or "<=" => leftNumber <= rightNumber,
-                "notequal" or "!=" => Math.Abs(leftNumber - rightNumber) > double.Epsilon,
-                _ => Math.Abs(leftNumber - rightNumber) <= double.Epsilon,
-            };
-        }
-
-        return op.ToLowerInvariant() switch
-        {
-            "contains" => left.Contains(right, StringComparison.OrdinalIgnoreCase),
-            "notequal" or "!=" => !string.Equals(left, right, StringComparison.OrdinalIgnoreCase),
-            _ => string.Equals(left, right, StringComparison.OrdinalIgnoreCase),
-        };
     }
 
     private static bool ParseBool(string? value) =>

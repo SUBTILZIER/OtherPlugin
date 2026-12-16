@@ -11,6 +11,9 @@ public enum AppThemeMode
     Light,
 }
 
+public enum CanvasPattern { Dots, Grid, Plain }
+public enum NodeTint { Subtle, Balanced, Vivid }
+
 public enum AppWindowCloseAction
 {
     MinimizeToTray,
@@ -22,8 +25,13 @@ public sealed class AppSettings
     public string ContentBrowserFilter { get; set; } = string.Empty;
     public string? ContentBrowserTypeFilter { get; set; }
     public AppThemeMode ThemeMode { get; set; } = AppThemeMode.Dark;
+    public CanvasPattern CanvasPattern { get; set; } = CanvasPattern.Dots;
+    public NodeTint NodeTint { get; set; } = NodeTint.Balanced;
 
-    public string AccentColor { get; set; } = "#54C9B8";
+    public string AccentColor { get; set; } = AppThemeService.DefaultAccent(AppThemeMode.Dark);
+
+    // Null indicates a pre-1.3 settings file, not an explicit color choice.
+    public bool? FollowThemeAccent { get; set; }
 
     public double AccentOpacity { get; set; } = 0.62;
 
@@ -39,6 +47,8 @@ public sealed class AppSettings
     public Dictionary<string, bool> InspectorSectionStates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> EditorShortcuts { get; set; } = Interaction.ShortcutBindingService.CreateDefaults();
     public List<string> RecentAssetIds { get; set; } = [];
+    public List<string> FavoriteNodes { get; set; } = [];
+    public List<string> RecentNodes { get; set; } = [];
     [JsonIgnore]
     internal Interaction.EditorCommandRouter CommandRouter { get; } = new();
     public AppSettings Clone() => new()
@@ -46,8 +56,13 @@ public sealed class AppSettings
         ContentBrowserFilter = ContentBrowserFilter,
         ContentBrowserTypeFilter = ContentBrowserTypeFilter,
         ThemeMode = ThemeMode,
+        CanvasPattern = CanvasPattern,
+        NodeTint = NodeTint,
         RecentAssetIds = RecentAssetIds?.Take(6).ToList() ?? [],
+        RecentNodes = RecentNodes?.Take(6).ToList() ?? [],
+        FavoriteNodes = FavoriteNodes?.Take(100).ToList() ?? [],
         AccentColor = AccentColor,
+        FollowThemeAccent = FollowThemeAccent,
         AccentOpacity = AccentOpacity,
         WindowCloseAction = WindowCloseAction,
         HighContrastTooltips = HighContrastTooltips,
@@ -67,14 +82,25 @@ public sealed class AppSettings
     public void Normalize()
     {
         RecentAssetIds = (RecentAssetIds ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(6).ToList();
+        static List<string> NodeKeys(List<string>? keys, int count) => (keys ?? [])
+            .Where(key => GraphCore.NodeDescriptorCatalog.TryFromTypeKey(key, out var kind) &&
+                          GraphCore.NodeDescriptorCatalog.Get(kind).CanCreate)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(count).ToList();
+        FavoriteNodes = NodeKeys(FavoriteNodes, 100);
+        RecentNodes = NodeKeys(RecentNodes, 6);
         ContentBrowserFilter ??= string.Empty;
         ContentBrowserFilter = string.Join(
             " ",
             ContentBrowserFilter
                 .Split([' ', '\t', '/', '\\'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        if (!AppThemeService.TryParseColor(AccentColor, out _))
-            AccentColor = "#54C9B8";
-        AccentOpacity = Math.Clamp(AccentOpacity, 0.18, 1.0);
+        if (!Enum.IsDefined(ThemeMode)) ThemeMode = AppThemeMode.Dark;
+        if (!Enum.IsDefined(CanvasPattern)) CanvasPattern = CanvasPattern.Dots;
+        if (!Enum.IsDefined(NodeTint)) NodeTint = NodeTint.Balanced;
+        if (!AppThemeService.TryParseColor(AccentColor, out var parsed)) FollowThemeAccent = true;
+        FollowThemeAccent ??= AppThemeService.ToHex(parsed) == "#54C9B8" ||
+            AppThemeService.ToHex(parsed) == AppThemeService.DefaultAccent(AppThemeMode.Dark);
+        AccentColor = FollowThemeAccent == true ? AppThemeService.DefaultAccent(ThemeMode) : AppThemeService.ToHex(parsed);
+        AccentOpacity = double.IsFinite(AccentOpacity) ? Math.Clamp(AccentOpacity, 0.18, 1.0) : .62;
         GraphSidebarWidth = Math.Clamp(GraphSidebarWidth, 168, 420);
         InspectorWidth = Math.Clamp(InspectorWidth, 300, 720);
         LogPanelHeight = Math.Clamp(LogPanelHeight, 150, 2000);

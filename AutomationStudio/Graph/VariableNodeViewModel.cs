@@ -19,7 +19,13 @@ public sealed record VariableBinding(
         PinKind.Rect => "矩形",
         PinKind.Window => "窗口进程",
         PinKind.Image => "图片路径",
-        PinKind.Array => "数组",
+        PinKind.Array => "通用数组",
+        PinKind.StringArray => "文本数组",
+        PinKind.IntegerArray => "整数数组",
+        PinKind.FloatArray => "浮点数组",
+        PinKind.BooleanArray => "布尔数组",
+        PinKind.PointArray => "坐标数组",
+        PinKind.ColorArray => "颜色数组",
         PinKind.DateTime => "日期时间",
         _ => type.ToString(),
     };
@@ -31,7 +37,7 @@ public sealed record VariableBinding(
         PinKind.Vector2D => "0,0",
         PinKind.Color => "#FFFFFF",
         PinKind.Rect => "0,0,100,100",
-        PinKind.Array => "[]",
+        _ when ArrayKinds.IsArray(type) => "[]",
         PinKind.DateTime => "2000-01-01T00:00:00Z",
         _ => "",
     };
@@ -43,6 +49,11 @@ public sealed record VariableBinding(
 public sealed class VariableNodeViewModel : NodeBaseViewModel
 {
     private VariableBinding _binding;
+    private PinKind? _arrayHint;
+    // A hint for creating a *new* typed consumer. Never rewrite the legacy
+    // declaration or its pins just because the initial JSON looks homogeneous.
+    internal PinKind ArrayHint => Binding.Type == PinKind.Array
+        ? _arrayHint ??= Runtime.ArrayValue.Guess(Binding.Literal) : Binding.Type;
 
     public VariableNodeViewModel(string id, NodeKind kind, VariableBinding? binding = null)
         : base(id, kind == NodeKind.SetVariable ? "设置变量" : "读取变量")
@@ -74,7 +85,9 @@ public sealed class VariableNodeViewModel : NodeBaseViewModel
             bool changedType = next.Type != _binding.Type;
             if (changedType && !CanChangeType)
                 throw new InvalidOperationException("先断开变量数据引脚再更改类型。");
-            if (!SetProperty(ref _binding, next)) return;
+            if (next == _binding) return;
+            _arrayHint = null;
+            SetProperty(ref _binding, next);
             if (changedType) MakeValuePins();
             RefreshDescription();
         }

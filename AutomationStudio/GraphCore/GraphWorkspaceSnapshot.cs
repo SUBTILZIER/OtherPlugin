@@ -131,6 +131,8 @@ public sealed class GraphSnapshot
 
     public bool IsPublicToLibrary { get; }
 
+    internal IReadOnlyList<VariableBinding> Variables => _model.Variables?.AsReadOnly() ?? (IReadOnlyList<VariableBinding>)[];
+
     internal IReadOnlyList<GraphNodeSnapshot> Nodes { get; }
 
     internal IReadOnlyList<GraphConnectionSnapshot> Connections { get; }

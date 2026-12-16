@@ -100,7 +100,9 @@ internal sealed class ScriptHotkeyService : IDisposable
         return new ScriptHotkeyRefreshResult(conflicts, hooks);
     }
 
-    public IReadOnlyList<string> Validate(IEnumerable<ContentAssetViewModel> assets, ContentAssetViewModel? editingAsset = null, ScriptRunSettings? editingSettings = null)
+    public IReadOnlyList<string> Validate(IEnumerable<ContentAssetViewModel> assets,
+        ContentAssetViewModel? editingAsset = null, ScriptRunSettings? editingSettings = null,
+        IReadOnlyDictionary<ContentAssetViewModel, ScriptRunSettings>? pending = null)
     {
         var errors = new List<string>();
         var seen = new Dictionary<ScriptHotkeyMatchKey, string>();
@@ -108,7 +110,8 @@ internal sealed class ScriptHotkeyService : IDisposable
         {
             var settings = ReferenceEquals(asset, editingAsset) && editingSettings is not null
                 ? editingSettings
-                : asset.RunSettings;
+                : pending?.GetValueOrDefault(asset) ?? asset.RunSettings;
+            settings = settings.Clone();
             settings.Normalize();
             Check(asset.Name, "启动", settings.StartHotkey);
             Check(asset.Name, "终止", settings.StopHotkey);

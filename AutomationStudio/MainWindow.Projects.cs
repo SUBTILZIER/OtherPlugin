@@ -117,8 +117,7 @@ public partial class MainWindow
         var root = new DockPanel { Margin = new Thickness(20) };
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
         var confirm = new Button { Content = export ? "选择保存位置…" : "导入为副本", Padding = new Thickness(16, 6, 16, 6) };
-        confirm.SetResourceReference(BackgroundProperty, "AccentBrush");
-        confirm.SetResourceReference(ForegroundProperty, "AccentForegroundBrush");
+        confirm.SetResourceReference(StyleProperty, "PrimaryAction");
         confirm.Click += (_, _) => dialog.DialogResult = true;
         footer.Children.Add(new Button { IsCancel = true, Content = "取消", Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(14, 6, 14, 6) });
         footer.Children.Add(confirm);

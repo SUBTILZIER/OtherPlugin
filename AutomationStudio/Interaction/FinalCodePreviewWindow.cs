@@ -62,7 +62,6 @@ internal sealed class FinalCodePreviewWindow : Window
         ThemeResourceHelper.SetResource(_textBox, WpfTextBox.ForegroundProperty, "EditorTextBrush");
         ThemeResourceHelper.SetResource(_textBox, WpfTextBox.BorderBrushProperty, "EditorPanelBorderBrush");
         ThemeResourceHelper.SetResource(_textBox, WpfTextBox.CaretBrushProperty, "EditorTextBrush");
-        ThemeResourceHelper.SetResource(_textBox, WpfTextBox.SelectionBrushProperty, "EditorListSelectedBrush");
     }
 
     public void ActivateWindow()
@@ -128,7 +127,6 @@ internal sealed class FinalCodePreviewWindow : Window
         _textBox.FontSize = 13;
         _textBox.BorderThickness = new Thickness(1);
         _textBox.Padding = new Thickness(12);
-        _textBox.SelectionOpacity = 0.35;
         _textBox.IsUndoEnabled = false;
         _textBox.SpellCheck.IsEnabled = false;
         _textBox.InputBindings.Add(new KeyBinding(ApplicationCommands.Copy, Key.C, ModifierKeys.Control));

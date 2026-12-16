@@ -42,6 +42,7 @@ public partial class EditorSurfaceControl
         {
             _thumbnailRequest?.Cancel();
             _imageTest?.Cancel();
+            _sampleRequest?.Cancel();
         };
         Loaded += (_, _) => UpdateImageControls(reload: true);
     }
@@ -60,8 +61,16 @@ public partial class EditorSurfaceControl
         }
 
         DisplayMetadata(node);
+        ShowNumberTools(node);
+        ShowValueTools(node);
         DisplayVariable(node);
-        var binding = NodePickBinding.Describe(node);
+        ShowCollections(node);
+        bool hasCoordinates = node is MouseMoveNodeViewModel or MouseClickNodeViewModel;
+        ManualPositionNotice.DataContext = hasCoordinates ? node : null;
+        ManualPositionNotice.Visibility = hasCoordinates && node?.InputPins.Any(p => p.Name == "position" && p.HasConnection) != true
+            ? Visibility.Visible : Visibility.Collapsed;
+        var binding = node is VariableNodeViewModel { IsWrite: false } read && DefinitionFor(read.Binding) is not null
+            ? null : NodePickBinding.Describe(node);
         ParameterPickButton.Visibility = node is not FindImageNodeViewModel && binding.HasValue
             ? Visibility.Visible : Visibility.Collapsed;
         if (node is not null && binding is { } option)
@@ -84,6 +93,17 @@ public partial class EditorSurfaceControl
             UpdateImageControls(reload: true);
         }
         else ClearRecognitionPreview();
+    }
+
+    private void UseManualPosition_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecutionFrozen || _displayed is not { IsSelected: true } node ||
+            !node.InputPins.Any(p => p.Name == "position" && !p.HasConnection)) return;
+        SurfaceContext?.InspectorController.ApplyExternal(node, () =>
+        {
+            if (node is MouseClickNodeViewModel click) click.HasManualPosition = !click.HasManualPosition;
+            if (node is MouseMoveNodeViewModel move) move.HasManualPosition = !move.HasManualPosition;
+        });
     }
 
     private void ParameterPick_Click(object sender, RoutedEventArgs e)
@@ -141,7 +161,16 @@ public partial class EditorSurfaceControl
         }
 
         bool connected = find.InputPins.Any(p => p.Name == "image_path" && p.HasConnection);
-        bool provided = find.InputPins.Any(p => p.IsData && p.HasConnection);
+        bool provided = find.InputPins.Any(p => p.IsData && p.HasConnection && p.Name != GraphCore.WaitInputs.Threshold);
+        bool linked = find.FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection == true;
+        ThresholdEditor.Visibility = linked ? Visibility.Collapsed : Visibility.Visible;
+        ThresholdLink.Visibility = linked ? Visibility.Visible : Visibility.Collapsed;
+        if (linked && Session is not null)
+        {
+            var producer = NumericSourceBuilder.Source(Session.EditorService, find, GraphCore.WaitInputs.Threshold);
+            ThresholdSourceText.Text = $"{producer?.Title ?? "上游输入"}   /   百分比";
+            valid = true;
+        }
         bool manual = FindImageSourceModeComboBox.SelectedIndex == 0;
         string target = FindImagePathTextBox.Text.Trim();
         CaptureTemplateButton.Content = string.IsNullOrWhiteSpace(target) ? "屏幕框选" : "重新框选";
@@ -156,6 +185,12 @@ public partial class EditorSurfaceControl
         CaptureTemplateButton.SetResourceReference(ForegroundProperty, target.Length == 0 && !connected ?
             "EditorSelectedAccentBrush" : "ForegroundPrimaryBrush");
         TestImageButton.IsEnabled = _imageTest is not null || ready;
+        TestImageButton.SetResourceReference(StyleProperty, ready || _imageTest is not null ? "PrimaryAction" : typeof(System.Windows.Controls.Button));
+        if (ready)
+        {
+            TestImageButton.ClearValue(BackgroundProperty);
+            TestImageButton.ClearValue(ForegroundProperty);
+        }
         TestImageButton.ToolTip = provided ? "图片取自上游，请试跑整条流程。" : "只测试当前找图，不触发点击动作。";
         ConnectImageActionButton.Content = free ? "＋ 添加命中后点击" : "执行输出已有连接";
         ImageHint.Text = !valid ? "相似度应为 1 到 100 的整数。" :
@@ -171,6 +206,20 @@ public partial class EditorSurfaceControl
                 : manual ? "仅比较指定的两张图片，不执行后续节点。" : "点击后读取一次当前屏幕，不执行后续节点。";
         }
         if (reload) LoadThumbnail(connected ? "" : target, connected);
+    }
+
+    private void ThresholdLocate_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecutionFrozen || Session is null || _displayed is not FindImageNodeViewModel node) return;
+        if (NumericSourceBuilder.Source(Session.EditorService, node, GraphCore.WaitInputs.Threshold) is { } source)
+            RevealNode(source);
+    }
+
+    private void ThresholdUnlink_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecutionFrozen || _displayed is not FindImageNodeViewModel node) return;
+        if (node.FindPin(GraphCore.WaitInputs.Threshold) is { HasConnection: true } input)
+            SurfaceContext?.PinConnectionController.DisconnectPin(input);
     }
 
     private void ThresholdSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -253,7 +302,11 @@ public partial class EditorSurfaceControl
     {
         if (_imageTest is not null) { _imageTest.Cancel(); return; }
         if (_displayed is not FindImageNodeViewModel node || SurfaceContext is null || IsExecutionFrozen) return;
-        if (!ValidThreshold(out _)) { FindImageThresholdTextBox.Focus(); return; }
+        if (node.FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection != true && !ValidThreshold(out _))
+        {
+            FindImageThresholdTextBox.Focus();
+            return;
+        }
         if (!ValidImageRegion()) { UpdateImageControls(); ImageHint.BringIntoView(); return; }
 
         SurfaceContext.ApplyInspectorChanges();
@@ -340,6 +393,7 @@ public partial class EditorSurfaceControl
     {
         if (IsExecutionFrozen)
         {
+            _sampleRequest?.Cancel();
             _imageTest?.Cancel();
             ClearRecognitionPreview();
             if (Window.GetWindow(this) is { } owner) ImageHitMarker.Clear(owner);

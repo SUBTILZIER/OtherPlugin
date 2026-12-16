@@ -34,6 +34,9 @@ public partial class MainWindow
 
     private void ContentBrowserListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (e.OriginalSource is DependencyObject source &&
+            (HasVisualAncestor<System.Windows.Controls.Primitives.ToggleButton>(source) || HasVisualAncestor<TextBox>(source)))
+            return;
         _contentFolderSelectionActive = false;
         if (GetContentAssetFromMouseEvent(e) is not { } asset)
             return;
@@ -322,8 +325,7 @@ public partial class MainWindow
     {
         if (IsExecuting) return;
         OpenDrawer(Drawer.Assets);
-        if (_contentTypeFilter is not null) _contentTypeFilter.SelectedIndex = 0;
-        _contentBrowserSearchBox?.Clear();
+        SetContentSearch();
         var asset = CreateContentAsset(kind, CreateUniqueContentName(namePrefix, _currentContentFolderId));
         asset.ParentFolderId = _currentContentFolderId;
         ContentBrowserItems.Add(asset);
@@ -384,14 +386,13 @@ public partial class MainWindow
 
         ExpandFolderPath(_currentContentFolderId, assetById);
         var folderChildrenByParent = BuildContentChildrenLookup(foldersOnly: true);
-        var childrenByParent = BuildContentChildrenLookup(foldersOnly: false);
 
         _rootContentFolder.ViewDepth = 0;
         _rootContentFolder.IsTreeExpanded = true;
         _rootContentFolder.HasFolderChildren = folderChildrenByParent[null].Any();
         ContentFolderItems.ReplaceAll(new[] { _rootContentFolder }
             .Concat(BuildFolderTree(null, 1, new HashSet<string>(), folderChildrenByParent)));
-        ContentVisibleItems.ReplaceAll(SortContentChildren(childrenByParent[_currentContentFolderId]));
+        RefreshContentResults(CurrentContentQuery());
         UpdateContentBreadcrumb();
 
         ContentFolderListBox.SelectedItem = _currentContentFolderId is null
@@ -434,15 +435,11 @@ public partial class MainWindow
             : GetContentBrowserIndex().ChildrenByParent;
     }
 
-    private static IEnumerable<ContentAssetViewModel> SortContentChildren(IEnumerable<ContentAssetViewModel> items) =>
-        items.OrderByDescending(item => item.IsFolder).ThenBy(item => item.Name);
-
     private void EnterContentFolder(ContentAssetViewModel? folder)
     {
         _currentContentFolderId = folder?.Id;
         ExpandFolderPath(_currentContentFolderId);
         RefreshContentBrowserViews();
-        UpdateContentBreadcrumb();
         SetStatus(folder is null ? "已进入内容根目录。" : $"已进入文件夹：{folder.Name}");
     }
 

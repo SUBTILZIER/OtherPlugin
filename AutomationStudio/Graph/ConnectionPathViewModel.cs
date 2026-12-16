@@ -16,13 +16,23 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
     private bool _isSelected;
     private bool _wasExecuted;
     private bool _isDropTarget;
-    public bool IsDropTarget { get => _isDropTarget; internal set => SetProperty(ref _isDropTarget, value); }
+    public bool IsDropTarget
+    {
+        get => _isDropTarget;
+        internal set
+        {
+            if (!SetProperty(ref _isDropTarget, value)) return;
+            OnPropertyChanged(nameof(StrokeThickness));
+            OnPropertyChanged(nameof(OutlineThickness));
+        }
+    }
     public bool WasExecuted
     {
         get => _wasExecuted;
         internal set => SetProperty(ref _wasExecuted, value);
     }
     private Geometry? _pathGeometry;
+    private List<ConnectionSplinePlanner.EdgeSpan>? _segmentOwners;
     private IDisposable? _pendingPathUpdate;
     private readonly IRenderUpdateScheduler _renderUpdateScheduler;
 
@@ -68,9 +78,9 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
 
     public double SelectionOpacity => IsSelected ? 1.0 : 0.0;
 
-    public double StrokeThickness => IsSelected ? 4.6 : 3.1;
+    public double StrokeThickness => IsSelected || IsDropTarget ? 4.0 : IsExecutionPath ? 2.7 : 2.4;
 
-    public double OutlineThickness => StrokeThickness + 2.5;
+    public double OutlineThickness => StrokeThickness + 2;
 
     public double SelectionThickness => StrokeThickness + 6.0;
 
@@ -100,6 +110,7 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
             throw new InvalidOperationException("Connection path has no backing connections.");
         }
 
+        if (Connections.Count == 1) return Connections[0];
         if (PathGeometry is PathGeometry geometry &&
             TryFindNearestGeometryConnection(geometry, graphPoint, out var geometryConnection))
         {
@@ -113,7 +124,7 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
     {
         connection = Connections[0];
         double nearestDistanceSquared = double.MaxValue;
-        int segmentIndex = 0;
+        int segmentIndex = 0, nearestSegment = -1;
 
         foreach (var figure in geometry.Figures)
         {
@@ -137,10 +148,9 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
                     continue;
                 }
 
-                int connectionIndex = Math.Min(segmentIndex, Connections.Count - 1);
                 if (distanceSquared < nearestDistanceSquared)
                 {
-                    connection = Connections[connectionIndex];
+                    nearestSegment = segmentIndex;
                     nearestDistanceSquared = distanceSquared;
                 }
 
@@ -149,15 +159,19 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
             }
         }
 
-        return segmentIndex > 0;
+        if (_segmentOwners is null || nearestSegment < 0 || nearestSegment >= _segmentOwners.Count) return false;
+        var span = _segmentOwners[nearestSegment];
+        connection = FindNearestStraightConnection(graphPoint, span.First, span.Last);
+        return true;
     }
 
-    private ConnectionViewModel FindNearestStraightConnection(Point graphPoint)
+    private ConnectionViewModel FindNearestStraightConnection(Point graphPoint, int first = 0, int last = int.MaxValue)
     {
-        ConnectionViewModel nearest = Connections[0];
+        ConnectionViewModel nearest = Connections[first];
         double nearestDistance = double.MaxValue;
-        foreach (var connection in Connections)
+        for (int i = first; i < Connections.Count && i <= last; ++i)
         {
+            var connection = Connections[i];
             Point start = ConnectionSplinePlanner.GetAbsolutePinAnchor(connection.SourcePin);
             Point end = ConnectionSplinePlanner.GetAbsolutePinAnchor(connection.TargetPin);
             double distance = ConnectionSplinePlanner.DistanceToSegment(graphPoint, start, end);
@@ -223,7 +237,7 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
 
     private void NodePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(NodeBaseViewModel.X) or nameof(NodeBaseViewModel.Y))
+        if (e.PropertyName is nameof(NodeBaseViewModel.X) or nameof(NodeBaseViewModel.Y) or nameof(NodeBaseViewModel.Height))
         {
             QueuePathGeometryRefresh();
         }
@@ -265,48 +279,35 @@ public sealed class ConnectionPathViewModel : ObservableObject, IDisposable
 
     private Geometry BuildPathGeometry()
     {
-        IReadOnlyList<Point> points = BuildPathPoints();
-        return ConnectionSplinePlanner.BuildGeometry(points);
-    }
-
-    private IReadOnlyList<Point> BuildPathPoints()
-    {
-        if (Connections.Count == 0)
-        {
-            return [];
-        }
-
-        if (Connections.Count == 1)
-        {
-            var connection = Connections[0];
-            return
-            [
-                ConnectionSplinePlanner.GetAbsolutePinAnchor(connection.SourcePin),
-                ConnectionSplinePlanner.GetAbsolutePinAnchor(connection.TargetPin),
-            ];
-        }
-
+        if (Connections.Count == 0) return ConnectionSplinePlanner.BuildGeometry([]);
         var first = Connections[0];
-        var last = Connections[^1];
-        Point start = ConnectionSplinePlanner.GetAbsolutePinAnchor(first.SourcePin);
-        Point end = ConnectionSplinePlanner.GetAbsolutePinAnchor(last.TargetPin);
-        List<NodeBaseViewModel> routeNodes = [];
+        if (Connections.Count == 1)
+            return ConnectionSplinePlanner.BuildPinConnectionGeometry(first.SourcePin, first.TargetPin);
 
-        foreach (var connection in Connections)
+        // Follow the actual connection chain. Each intermediate target is a
+        // reroute, whose input and output coincide at the centre of the handle.
+        var points = new List<Point>(Connections.Count + 3)
         {
-            AddRerouteNode(routeNodes, connection.SourcePin.Owner);
-            AddRerouteNode(routeNodes, connection.TargetPin.Owner);
-        }
+            ConnectionSplinePlanner.GetAbsolutePinAnchor(first.SourcePin)
+        };
+        points.AddRange(Connections.Select(c => ConnectionSplinePlanner.GetAbsolutePinAnchor(c.TargetPin)));
 
-        IEnumerable<Point> routePoints = routeNodes.Select(node => new Point(node.X + node.Width / 2.0, node.Y + node.Height / 2.0));
-        return [start, .. routePoints, end];
-    }
-
-    private static void AddRerouteNode(List<NodeBaseViewModel> routeNodes, NodeBaseViewModel node)
-    {
-        if (node.NodeKind == NodeKind.Reroute && !routeNodes.Contains(node))
+        // Provide short, horizontal approaches when manual handles lie outside
+        // the cards. These two visual guides must never become logical edges.
+        bool lead = first.SourcePin.Owner is not RerouteNodeViewModel && points[1].X - points[0].X > 36;
+        bool trail = Connections[^1].TargetPin.Owner is not RerouteNodeViewModel && points[^1].X - points[^2].X > 36;
+        if (lead) points.Insert(1, new Point(points[0].X + 23, points[0].Y));
+        if (trail) points.Insert(points.Count - 1, new Point(points[^1].X - 23, points[^1].Y));
+        var path = ConnectionSplinePlanner.BuildGeometry(points, _segmentOwners ??= []);
+        if (lead || trail)
         {
-            routeNodes.Add(node);
+            int Edge(int i) => Math.Clamp(i - (lead ? 1 : 0), 0, Connections.Count - 1);
+            for (int i = 0; i < _segmentOwners.Count; i++)
+            {
+                var span = _segmentOwners[i];
+                _segmentOwners[i] = new(Edge(span.First), Edge(span.Last));
+            }
         }
+        return path;
     }
 }

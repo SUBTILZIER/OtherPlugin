@@ -8,6 +8,10 @@
 
 ## 大纲 / 索引
 
+- 1.4.0 的命名文本、保留参数、数组和新增数学节点见文末。
+
+- 1.3.1 主题与工作台、数值引脚与兼容、运行记录和路由命中：以文末 1.3.1 为准。本节更新旧的逐色更新、纯节点重复求值和参数类型规则。
+
 - 1.2.0 图像工作流、正式保存与草稿、变量、分图历史、手动调试、项目包和运行器：见文末。取代旧的「切图清空所有历史」「编译即写正式资产库」等对应条目。
 
 - 1.1.1 冻结拾取：以文末规则替代 1.1.0 及更早的实时 GetPixel / 鼠标钩子方案。
@@ -1594,3 +1598,51 @@ This section is the source of truth for packaging and process-lifecycle work. Re
 - 变量新键为 variable_read / variable_write，保留旧 set_variable 的废弃语义。RuntimeVariables 由 RuntimeContext 持有；每次运行重新初始化，函数和自定义事件 Child 只继承脚本作用域，Fork 复制两个作用域且不回写。纯读取每次按需求值。新增 PinKind 只追加，不改旧枚举顺序与函数参数协议。
 - ManualDebugSession 只经手动执行入口注入，热键、按配置运行和独立运行器不等待断点。暂停发生在下一执行节点前，正在执行的动作通过原取消通道停止。并行分支按到达顺序排队，单步只放行一个等待者。ExecutionJournal 保留 500 个步骤；DebugValues 只预览已存在的值，不额外运行纯节点，文本截断，无桌面数据或运行上下文引用。禁用节点跳过动作并清除旧结果。
 - 测试入口：现有 CoreTests 加 VisionWorkspaceTests、GraphAutomationTests、ProjectRecoveryTests；Tests/Vision/test_matching.py 使用合成场景及模拟 ImageGrab。真机多屏、DPI、不同桌面内容和干净虚拟机安装升级仍须独立验证。
+
+## 1.3.1：工作台外观、数值数据流与运行可观测性
+
+- WPF 自绘视图继承 `PaletteDrawingElement`。注释、图像命中预览和首页图示通过动态资源 `StudioDrawingAppearance` 触发重绘。仅在 `OnRender` 里 `FindResource` 会把旧画刷留在已记录的绘制指令中；不要用强引用的全局事件监听每个编辑页。切换主题、只改强调色、恢复原配色都应在不移动节点和不重复找图的前提下生效，见 `DrawingThemeTests`。
+
+### 主题、布局与输入
+
+- `App.xaml` 通过 `StudioPaletteResources` 加载默认语义色。颜色、对比度、画布纹理和标题色强度唯一来源是 `AppThemeService`，主窗口、独立编辑窗口、运行器和设置里的两个 `WorkflowPreview` 共用同一套算法。应用级 WPF 资源在查找时可能已冻结，不能假设 `po:Freeze="False"` 可以绕开这点。构造完整新字典，一次替换合并字典；外观键相同则不刷新。不要为一百多个色键逐项重写应用资源，也不要在每次调色时遍历整张画布。
+- 外观设置使用草稿；关闭还原基准。标题栏即时切换主题时保留自定义色、选中强度、画布背景、标题色彩。更改滑块时即时更新缩略图，合并短时间内的画布重绘。旧设置中没有 `FollowThemeAccent` 字段时，旧出厂色迁移到跟随主题，自定义色保留。
+- `InspectorViewModel` 和 `InspectorSectionViewModel` 必须实现 `INotifyPropertyChanged`。即使只绑定只读集合，普通 CLR 对象也可能被 WPF 的 `ValueChangedEventManager` 长期保留，再通过回调引用整个已关闭的编辑页。`StructuredInspectorHost.Content` 直接绑定控制器提供的 DataContext，Dispose 时断开字段、分组和模式解析回调。关闭最后标签时清理 LastMainSession 和待执行的自动缩放。
+- 切换节点/主题时，不得截断坐标精度，也不要把等价旧值（空窗口模式、布尔 False 默认）强制写成新字符串。新建时的坐标数值只是候选值，必须由用户输入、拾取或显式采用才置位 `HasManualPosition`。移动节点的输入输出可能同名，判断位置是否接线必须查 InputPins。
+- `ScriptRunForm` 给内嵌属性和属性窗口提供相同的数字验证和互斥循环模式。保持热键对象引用，避免刷新后按钮仍指向旧对象。未应用的表单在工作区内按资产弱引用保存，不写正式库、不注册热键，也不写入恢复草稿。保存全部在批量验证通过后才提交；错误定位到对应表单，失败还原旧设置。
+- `ContentBrowserQuery` 区分当前目录浏览与递归搜索；类型选择器不修改关键字，保留旧 type: 语法。查找节点的 `GraphNodeSearch` 只读当前图、已有值和元数据。拖线菜单和图内查找都支持组合词。图内查找使用可视遮挡区域进行最小平移，避免目标藏在结果列表背后。
+
+### 运行、数值和兼容
+
+- `GraphCore/NumericCatalog.cs` 定义数值节点的稳定 type key、引脚、默认值、分组、别名和校验。新增枚举必须追加。序列化用 `NumericInputs` 按参数名保存副本；`GraphModelCopyMapper`、历史、函数折叠、项目导入和运行计划都需保留。纯节点只提供 value 输出，无执行引脚和执行编号，不是跳转目标。
+- `RuntimeContext.BeginDataEvaluation` 每个消费动作或循环条件重新建立求值边界，扇出和路由汇合只读一次随机源。循环次数与上限在进入循环时取一次，索引从 0 开始。函数返回在 Return 步内采集，再将同一结果复制到调用方。并行分支的临时纯计算不作为共享写入合并，正常动作输出仍检测合并冲突。
+- 整数范围闭区间，使用 Int64 排他上限以覆盖 Int32 最大值；浮点范围左闭右开，相等端点直接返回常量。按步长随机的候选从下限起计算，最后一个不超过上限。选择节点只读取所选分支。映射允许反向范围；有限性、溢出、相同输入端点、除零、零步长等问题应给出具体错误。
+- `PinCompatibility` 用于拖线、图表校验、编译及运行计划。整数可提升为浮点；反向在菜单确认后插入可见取整节点，一条 GraphCommandService 命令包含插入和两条新线。旧 `GraphParameterType.Float` 仍映射文本，新数值参数 `Integer` / `Real` 追加在原枚举之后，默认值以 invariant 格式存盘。比较运算和伪代码共享 `ValueComparison`。
+- 编译和预检共用 `GraphValidator.ValidateDataFlow`。仅纯节点和数据路由形成递归依赖，执行节点的运行输出不是递归调用。`NumericInputAnalysis` 保守推导直连、路由、常量和简单随机源的范围，确定越界是错误，可能越界是提醒；不为检查而抽样。连线有值但上游未运行时，数值输入不使用隐藏的手动值。
+- `delay_ms` 输入支持整数和浮点，非负值按整数毫秒中点远离 0 取整，`duration_ms` 输出本次采用的整数时长。等待图片、图片消失、等待窗口支持 `timeout_ms`、`interval_ms` 和实际耗时输出 `elapsed_ms`；窗口检测最短 50 ms，最后一次休眠不得超过剩余时间。新等待默认 5000 ms，已有 0 超时保留不限时语义。找图和等待图片的 `threshold_percent` 为 1～100 的百分数；单节点测试可解析纯数学阈值，但不运行上游动作。
+- `DebugInputCapture` 以消费动作作用域捕获实际读取的输入、输出和数值中间结果；嵌套循环结束恢复父级记录。调试、搜索、图表着色不调用求值器。执行日志用递增 Sequence 标识步骤，按批次和关键字筛选，最多保留 500 步。清除运行记录不清空日志。伪代码单步内用 `v := expr` 复用纯表达式，普通执行链迭代展开，嵌套深度、表达式数、文本总长有上限。
+- `ConnectionPaths` 仅负责视觉。直连在卡片外弯折，逆向连线沿端点外侧绕出；人工路由按 Connections 次序取中心。每个视觉段保存 EdgeSpan，圆角的点击在相邻底层线段之间判定；两端引导线不是持久化路由点。选择/主题切换应复用路径几何。引脚图形共用固定 12×12 锚点。
+- 发布自检在隔离目录增加 `editor-palettes` 和 `numeric-data-flow`。后者只使用内存内置的开始、随机整数、延迟和日志示例，检查每个数值节点默认表达式、JSON 回读、调试数据一致性。正式发布仍按前述签名、真机与干净 VM 门禁执行，不能用自检替代安装升级验证。
+
+## 1.4.0：命名模板、异构纯数据节点与扩展数学
+
+- 编辑器使用不透明主题文字选区。项目运行配置显式关闭 UseAdornerForTextboxSelectionRendering，让 WPF 在 TextBox 文字背后画选区。RichTextBox 的 FlowDocument 仍在字形上方叠加，需单独使用半透明强调色覆盖。发布自检同时检查运行开关和两套选区色；目检「找图示例」自动全选、日志 Ctrl+A 时要确认实际字形可见，不只检查资源值。
+- 新节点追加至 NodeKind，不重排旧枚举。单输出纯数值沿用 NumericCatalog / NumericEvaluator，多种输入类型或多个输出使用 ValueToolCatalog / ValueToolEvaluator。两条路径均接入描述表、注册表、工厂、序列化、校验、伪代码、搜索、运行记录和独立试算。不要把纯数据节点注册为执行器。
+- 格式化文本的模板保存在 NodeFileModel.Text。TextPattern 按首次出现顺序提取唯一名称，内部键为 arg_ 加原名；使用 String 数据引脚进行兼容性判断，运行时读取原始类型，不提前把向量或布尔值变成字符串。TextFormatter 使用限定格式表，不递归解释参数文本。重复参数、随机节点和多输出取值遵守单次消费动作内共用求值的约定。
+- ValueInputs 保存默认值与已保留的模板参数，复制与运行快照独立。模板编辑保留有线参数，增删控件不替换同名引脚对象，移动后需要重算引脚锚点。删除未用连线、转换拼接、创建找图日志操作由 GraphCommandService.Execute 记为完整图历史，普通输入沿用 InspectorController 的编辑分组。遇到未完成模板仍保留原参数并提供诊断。
+- 未命中图像的中心仅在格式化时显示「未命中」；未执行生产者、无效数据及缺失鼠标坐标保留各自错误和跳过语义。多输出节点伪代码用一次求值和成员名区分输出。图内指令不会通过试算运行。
+- 参考本机 UE 的 K2Node_FormatText、KismetStringLibrary、KismetTextLibrary、KismetMathLibrary、KismetArrayLibrary 和 BlueprintPathsLibrary 的节点职责。实现使用本项目的 C# / WPF 和数据类型，不依赖 Unreal 运行时。格式化语法、长度上限、数组失败输出和整数边界以本项目 README、测试为准。
+- 回归：FormatTextTests、ValueToolTests、ExtendedMathTests 和 VisionWorkspaceTests，另在离屏 WPF 中验证编辑、重排、旧拼接转换、命中与未命中、项目包及重新载入。
+
+## 1.5.0：独立变量、数组值与循环控制
+
+- GraphFileModel.Variables 保存独立的 VariableBinding 定义；未声明的旧节点继续保留自带值。脚本定义在主事件图创建，跨图引用时禁止直接迁移名称和作用域。GraphEditorService 导入/导出、GraphModelCopyMapper、GraphWorkspaceSnapshot、图历史指纹、编译同步和执行计划包含定义。作用域及不区分大小写的名称共同确定槽位。VariableDefinitions.Save/Remove/Promote 应在图命令中执行。
+- PinKind 和 GraphParameterType 只在末尾添加新成员。旧 Float 参数仍是文本；Integer、Real 是原生类型。Array 保留旧 JSON 与 Point[] 通道；6 种数组 pin 使用不可变 ArrayValue。ArrayToolCatalog 为同一个节点类型构造实际的强类型引脚。ArrayPinInference 只调整空白、相关 pin 未连线且尚无自定义值的工具；保存使用 ArrayKind，重开不靠连接遍历顺序推断。变量与数组的可视化编辑使用隔离草稿，确认时才落盘到当前命令。
+- 为避免读写越界产生有效坐标或意外点击，按索引取值没有命中不输出元素。数组修改返回副本，落到变量必须通过 variable_write。只缓存不可变字面量，不缓存随后可能写入的新变量值。组合数组以 item_0 到 item_63 持久化。
+- IterationCatalog.Count 用 Int64 求含端点轮数，不让 int 边界溢出。ForRange 和 ForEachLoop 在入口读取一次范围/快照，条件逐轮重算。LoopBreak 和 LoopContinue 仅作用于当前 RuntimeContext 的最内层循环，在 finally 清理标记。函数、事件与并行分支不继承调用者的退出标记。F7 与执行预检复用 IterationValidation。延迟、原 ForLoop、WhileLoop 的文件约定保留。
+
+## 1.5.0：编辑器注释、说明与反馈
+
+- GraphFileModel.Frames 存储独立的图坐标矩形。框与包含关系不参与任何执行；旧版单个 GraphAnnotation 在 GraphFrames.All 中按旧成员派生，首次编辑该框时才物化。外框先绘制、内框优先命中。GraphAnnotationLayer 只缓存排序与几何，不缓存画刷。普通内容区不截获连线与框选。FrameTransform 以按下时的快照确定所有内框、节点及坐标，防止多层重复位移；取消恢复，结束仅登记一次历史。复制组时几何平移和 ID 更新独立于节点与连线。
+- NodeGuide.Explain 统一节点菜单、卡片和选中节点的用途说明。ToolTipOpening 按实时主题、动态 pin 和已记录的执行值构建，不运行数据节点。禁用/断点状态和运行时标签分左右两侧展示，不改变节点尺寸或锚点。
+- 日志与运行记录是两个通道。Logger.NodeLogScope 对执行器内部的常规 Info 静默；Logger.Print 发送用户原文，真实警告和失败保留，父循环不重复汇报相同子步骤错误。ExecutionJournal 在进入时分配 Sequence，结束时更新原行。主界面按此顺序展示、选最后一条，保留历史选择与暂停定位，运行器使用 TakeLast(20)。

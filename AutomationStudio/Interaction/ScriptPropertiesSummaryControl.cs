@@ -4,8 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using AutomationStudioWpf.Services;
-using WpfApplication = System.Windows.Application;
-using WpfBrush = System.Windows.Media.Brush;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfButton = System.Windows.Controls.Button;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
@@ -18,14 +16,10 @@ namespace AutomationStudioWpf.Interaction;
 
 public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 {
-    private static WpfBrush CardBrush => ResourceBrush("EditorPanelCardBrush");
-    private static WpfBrush SectionBrush => ResourceBrush("EditorFieldCardBrush");
-    private static WpfBrush InputBrush => ResourceBrush("InputBackgroundBrush");
-    private static WpfBrush ChromeBorderBrush => ResourceBrush("EditorPanelBorderBrush");
-    private static WpfBrush AccentBrush => ResourceBrush("AccentBrush");
-    private static WpfBrush TextBrush => ResourceBrush("EditorTextBrightBrush");
-    private static WpfBrush MutedBrush => ResourceBrush("EditorMutedTextBrush");
-    private static WpfBrush ErrorBrush => ResourceBrush("LogErrorBrush");
+    private readonly ScriptRunForm _form;
+    private readonly Action<ScriptRunEdit?>? _remember;
+    private readonly WpfButton _applyButton = Button("应用设置", 96, primary: true);
+    private readonly WpfButton _resetButton = Button("还原", 68);
 
     private readonly ContentAssetViewModel _asset;
     private readonly Func<ContentAssetViewModel, ScriptRunSettings, bool> _saveAction;
@@ -36,7 +30,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
     private readonly Action? _runAction;
     private readonly ScriptRunSettings _draft;
     private readonly WpfRadioButton _countRadio = new() { Content = "重复执行" };
-    private readonly WpfRadioButton _untilStoppedRadio = new() { Content = "持续运行至终止热键" };
+    private readonly WpfRadioButton _untilStoppedRadio = new() { Content = "持续运行至停止" };
     private readonly WpfRadioButton _durationRadio = new() { Content = "按时长运行" };
     private readonly WpfTextBox _loopCountBox = TextBox("1", 56);
     private readonly WpfTextBox _hoursBox = TextBox("0", 42);
@@ -63,7 +57,9 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         Func<bool, bool> setEnabledAction,
         Action? openMainGraphAction = null,
         Action? compileAction = null,
-        Action? runAction = null)
+        Action? runAction = null,
+        ScriptRunEdit? pending = null,
+        Action<ScriptRunEdit?>? remember = null)
     {
         _asset = asset;
         _saveAction = saveAction;
@@ -76,8 +72,15 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         _draft.Normalize();
         HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
+        _remember = remember;
         Content = Build();
-        Refresh();
+        _form = new(_draft, _countRadio, _untilStoppedRadio, _durationRadio, _preventDuplicateCheck,
+            _startHotkeyText, _stopHotkeyText, _loopCountBox, _hoursBox, _minutesBox, _secondsBox,
+            _startPressCountBox, _startTriggerWindowBox, _stopPressCountBox, _stopTriggerWindowBox);
+        _form.Edited += RememberEdit;
+        _form.Load(pending ?? ScriptRunEdit.From(_draft));
+        RefreshEnabledState();
+        UpdateEditState(pending);
         Loaded += (_, _) =>
         {
             SubscribeAssetPropertyChanged();
@@ -90,9 +93,32 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     public void Refresh()
     {
-        CopySettings(_asset.RunSettings, _draft);
-        LoadDraftToUi();
+        _form.Load(ScriptRunEdit.From(_asset.RunSettings));
         RefreshEnabledState();
+        UpdateEditState(null);
+    }
+
+    private void RememberEdit(ScriptRunEdit edit)
+    {
+        var pending = edit == ScriptRunEdit.From(_asset.RunSettings) ? null : edit;
+        _remember?.Invoke(pending);
+        UpdateEditState(pending);
+    }
+
+    private void UpdateEditState(ScriptRunEdit? edit)
+    {
+        _applyButton.IsEnabled = _resetButton.IsEnabled = edit is not null;
+        if (edit is null) { _statusText.Text = ""; return; }
+        var error = edit.Validate(_asset.RunSettings, out _);
+        SetResource(_statusText, TextBlock.ForegroundProperty, error is null ? "CompileDirtyBorderBrush" : "LogErrorBrush");
+        _statusText.Text = error ?? "修改待应用，保存全部也会一并写入。";
+    }
+
+    internal void ShowInputError(string error)
+    {
+        SetResource(_statusText, TextBlock.ForegroundProperty, "LogErrorBrush");
+        _statusText.Text = error;
+        Dispatcher.BeginInvoke(() => _statusText.BringIntoView());
     }
 
     private void SubscribeAssetPropertyChanged()
@@ -178,7 +204,9 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         root.Child = body;
         _enabledBadge.Padding = new Thickness(8, 3, 8, 3);
         _enabledBadge.CornerRadius = new CornerRadius(5);
-        _enabledBadge.Margin = new Thickness(10, 0, 0, 0);
+        _enabledBadge.Margin = new Thickness(6, 0, 0, 0);
+        _enabledBadge.VerticalAlignment = VerticalAlignment.Center;
+        _enabledBadge.Height = 24;
         _enabledBadge.Child = _enabledBadgeText;
         _enabledBadgeText.FontSize = 11;
         _enabledBadgeText.VerticalAlignment = VerticalAlignment.Center;
@@ -219,7 +247,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
         var assetName = new TextBlock
         {
-            Text = _openMainGraphAction is null ? "循环设置仅用于按配置运行和热键启动。" : "脚本工作台  /  运行设置与热键",
+            Text = _openMainGraphAction is null ? "试跑只执行一次，不受以下循环设置影响。" : "运行设置与全局热键  ·  试跑仅执行一次",
+            TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontSize = 12,
             Margin = new Thickness(0, 5, 0, 14),
@@ -255,10 +284,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         duration.Visibility = Visibility.Collapsed;
         _durationRadio.Checked += (_, _) => duration.Visibility = Visibility.Visible;
         _durationRadio.Unchecked += (_, _) => duration.Visibility = Visibility.Collapsed;
-        _countRadio.Checked += (_, _) => _loopCountBox.IsEnabled = true;
-        _countRadio.Unchecked += (_, _) => _loopCountBox.IsEnabled = false;
-        _loopCountBox.IsEnabled = false;
-        var runSection = Section("循环设置",
+        var runSection = Section("运行方式",
             Row(_countRadio, _loopCountBox, Label("次")),
             Row(_untilStoppedRadio),
             Row(_durationRadio), duration,
@@ -275,7 +301,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         body.Children.Add(settingsGrid);
 
         SetResource(_statusText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-        _statusText.Margin = new Thickness(4, 0, 0, 8);
+        _statusText.Margin = new Thickness(0, 0, 0, 7);
         _statusText.TextWrapping = TextWrapping.Wrap;
         body.Children.Add(_statusText);
 
@@ -284,13 +310,12 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             Orientation = System.Windows.Controls.Orientation.Horizontal,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
         };
-        var save = Button("保存设置", 94, primary: true);
-        save.Click += (_, _) => Save();
-        var reset = Button("还原", 72);
-        SetResource(reset, WpfControl.BackgroundProperty, "InputBackgroundBrush");
-        reset.Click += (_, _) => Refresh();
-        buttons.Children.Add(save);
-        buttons.Children.Add(reset);
+        _applyButton.ToolTip = "应用到当前工作区，保存全部后写入正式库。";
+        _applyButton.Click += (_, _) => Save();
+        _resetButton.ToolTip = "放弃还未应用的运行方式和热键修改。";
+        _resetButton.Click += (_, _) => { _remember?.Invoke(null); Refresh(); };
+        buttons.Children.Add(_resetButton);
+        buttons.Children.Add(_applyButton);
         body.Children.Add(buttons);
         return new ScrollViewer
         {
@@ -333,80 +358,16 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     private void Save()
     {
-        SetResource(_statusText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-        _statusText.Text = string.Empty;
-        ReadUiToDraft();
-        if (_draft.LoopMode == ScriptLoopMode.Duration &&
-            _draft.DurationHours == 0 &&
-            _draft.DurationMinutes == 0 &&
-            _draft.DurationSeconds == 0)
+        if (_form.Read().Validate(_asset.RunSettings, out var proposed) is { } error)
         {
-            SetResource(_statusText, TextBlock.ForegroundProperty, "LogErrorBrush");
-            _statusText.Text = "循环时长不能为 0。";
+            ShowInputError(error);
             return;
         }
-
-        if (_draft.RequiresStopHotkey)
-        {
-            SetResource(_statusText, TextBlock.ForegroundProperty, "LogErrorBrush");
-            _statusText.Text = "循环到终止键模式必须配置终止热键。";
-            return;
-        }
-
-        if (_draft.StartHotkey.IsConfigured &&
-            _draft.StopHotkey.IsConfigured &&
-            ScriptHotkeyService.SameHotkey(_draft.StartHotkey, _draft.StopHotkey))
-        {
-            SetResource(_statusText, TextBlock.ForegroundProperty, "LogErrorBrush");
-            _statusText.Text = "启动热键与终止热键不能相同。";
-            return;
-        }
-
-        if (_saveAction(_asset, _draft.Clone()))
-        {
-            SetResource(_statusText, TextBlock.ForegroundProperty, "AccentBrush");
-            _statusText.Text = "已保存。";
-            CopySettings(_asset.RunSettings, _draft);
-            LoadDraftToUi();
-        }
-    }
-
-    private void LoadDraftToUi()
-    {
-        _draft.Normalize();
-        _countRadio.IsChecked = _draft.LoopMode == ScriptLoopMode.Count;
-        _untilStoppedRadio.IsChecked = _draft.LoopMode == ScriptLoopMode.UntilStopped;
-        _durationRadio.IsChecked = _draft.LoopMode == ScriptLoopMode.Duration;
-        _loopCountBox.Text = _draft.LoopCount.ToString();
-        _hoursBox.Text = _draft.DurationHours.ToString();
-        _minutesBox.Text = _draft.DurationMinutes.ToString();
-        _secondsBox.Text = _draft.DurationSeconds.ToString();
-        _preventDuplicateCheck.IsChecked = _draft.PreventDuplicateRun;
-        _startPressCountBox.Text = Math.Max(1, _draft.StartHotkey.PressCount).ToString();
-        _stopPressCountBox.Text = Math.Max(1, _draft.StopHotkey.PressCount).ToString();
-        _startTriggerWindowBox.Text = _draft.StartHotkey.TriggerWindowMs.ToString();
-        _stopTriggerWindowBox.Text = _draft.StopHotkey.TriggerWindowMs.ToString();
-        RefreshHotkeyText(_draft.StartHotkey, _startHotkeyText);
-        RefreshHotkeyText(_draft.StopHotkey, _stopHotkeyText);
-    }
-
-    private void ReadUiToDraft()
-    {
-        _draft.LoopMode = _untilStoppedRadio.IsChecked == true
-            ? ScriptLoopMode.UntilStopped
-            : _durationRadio.IsChecked == true
-                ? ScriptLoopMode.Duration
-                : ScriptLoopMode.Count;
-        _draft.LoopCount = ParseInt(_loopCountBox.Text, 1);
-        _draft.DurationHours = ParseInt(_hoursBox.Text, 0);
-        _draft.DurationMinutes = ParseInt(_minutesBox.Text, 0);
-        _draft.DurationSeconds = ParseInt(_secondsBox.Text, 0);
-        _draft.PreventDuplicateRun = _preventDuplicateCheck.IsChecked == true;
-        _draft.StartHotkey.PressCount = ParseInt(_startPressCountBox.Text, 1);
-        _draft.StopHotkey.PressCount = ParseInt(_stopPressCountBox.Text, 1);
-        _draft.StartHotkey.TriggerWindowMs = ParseInt(_startTriggerWindowBox.Text, 1000);
-        _draft.StopHotkey.TriggerWindowMs = ParseInt(_stopTriggerWindowBox.Text, 1000);
-        _draft.Normalize();
+        if (!_saveAction(_asset, proposed)) return;
+        _remember?.Invoke(null);
+        Refresh();
+        SetResource(_statusText, TextBlock.ForegroundProperty, "NodeEntryBrush");
+        _statusText.Text = "已应用，保存全部后写入正式库。";
     }
 
     private UIElement HotkeyRow(string title, ScriptHotkeySettings settings, TextBlock keyText, WpfTextBox pressCount, WpfTextBox triggerWindow)
@@ -428,8 +389,10 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         SetResource(keyBadge, Border.BorderBrushProperty, "EditorPanelBorderBrush");
 
         var change = Button("设置", 52);
+        change.ToolTip = $"设置{title}，可录入键盘按键、鼠标按键或滚轮方向。";
         change.Click += (_, _) => CaptureHotkey(settings, keyText);
         var clear = Button("清空", 52);
+        clear.ToolTip = $"清除{title}及连续按键设置。";
         SetResource(clear, WpfControl.BackgroundProperty, "InputBackgroundBrush");
         clear.Click += (_, _) =>
         {
@@ -439,6 +402,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             keyText.Text = "无";
             pressCount.Text = "1";
             triggerWindow.Text = "1000";
+            _form.NotifyChanged();
         };
 
         var stack = new StackPanel();
@@ -456,6 +420,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         stack.Children.Add(keyRow);
 
         var advanced = new StackPanel();
+        pressCount.ToolTip = "按下次数，至少 1 次。";
+        triggerWindow.ToolTip = "时间窗：100～10000 毫秒。";
         advanced.Children.Add(Row(Label("按下次数", 86), pressCount, Label("次")));
         advanced.Children.Add(Row(Label("触发时间窗", 86), triggerWindow, Label("ms")));
         var expander = new Expander
@@ -463,6 +429,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             Header = "连续按键设置",
             Content = advanced,
             IsExpanded = settings.PressCount > 1,
+            ToolTip = "在时间窗内连续按下指定次数才触发。时间窗为 100～10000 毫秒。",
         };
         SetResource(expander, WpfControl.ForegroundProperty, "EditorMutedTextBrush");
         stack.Children.Add(expander);
@@ -488,6 +455,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         target.InputKind = result.InputKind;
         target.Key = result.Key;
         label.Text = target.Key;
+        _form.NotifyChanged();
     }
 
     private static Border Section(string title, params UIElement[] fields)
@@ -509,9 +477,9 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         var section = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(10),
-            Margin = new Thickness(0, 0, 6, 12),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(12, 10, 12, 8),
+            Margin = new Thickness(0, 0, 5, 10),
             Child = stack,
         };
         SetResource(section, Border.BackgroundProperty, "EditorPanelCardBrush");
@@ -521,7 +489,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     private static StackPanel Row(params UIElement[] children)
     {
-        var row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
+        var row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3) };
         foreach (var child in children)
             row.Children.Add(child);
         return row;
@@ -559,9 +527,6 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             Padding = new Thickness(5, 3, 5, 3),
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        SetResource(textBox, WpfControl.BackgroundProperty, "InputBackgroundBrush");
-        SetResource(textBox, WpfControl.ForegroundProperty, "EditorTextBrush");
-        SetResource(textBox, WpfControl.BorderBrushProperty, "EditorPanelBorderBrush");
         return textBox;
     }
 
@@ -577,10 +542,13 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             FontWeight = FontWeights.SemiBold,
             Cursor = System.Windows.Input.Cursors.Hand,
         };
-        button.SetResourceReference(WpfButton.ContentTemplateProperty, "ActionCaption");
-        SetResource(button, WpfControl.BackgroundProperty, primary ? "AccentBrush" : "EditorFieldCardBrush");
-        SetResource(button, WpfControl.ForegroundProperty, primary ? "AccentForegroundBrush" : "EditorTextBrush");
-        SetResource(button, WpfControl.BorderBrushProperty, primary ? "AccentBrush" : "EditorPanelStrongBorderBrush");
+        if (primary) button.SetResourceReference(StyleProperty, "PrimaryAction");
+        else
+        {
+            button.SetResourceReference(WpfButton.ContentTemplateProperty, "ActionCaption");
+            SetResource(button, WpfControl.BackgroundProperty, "EditorFieldCardBrush");
+            SetResource(button, WpfControl.BorderBrushProperty, "EditorPanelStrongBorderBrush");
+        }
         return button;
     }
 
@@ -591,41 +559,11 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         return button;
     }
 
-    private static void RefreshHotkeyText(ScriptHotkeySettings settings, TextBlock label)
-    {
-        label.Text = settings.IsConfigured ? settings.Key : "无";
-    }
-
-    private static int ParseInt(string text, int fallback) =>
-        int.TryParse(text, out var value) ? value : fallback;
-
-    private static void CopySettings(ScriptRunSettings source, ScriptRunSettings target)
-    {
-        var clone = source.Clone();
-        clone.Normalize();
-        target.LoopMode = clone.LoopMode;
-        target.LoopCount = clone.LoopCount;
-        target.DurationHours = clone.DurationHours;
-        target.DurationMinutes = clone.DurationMinutes;
-        target.DurationSeconds = clone.DurationSeconds;
-        target.PreventDuplicateRun = clone.PreventDuplicateRun;
-        target.StartHotkey = clone.StartHotkey.Clone();
-        target.StopHotkey = clone.StopHotkey.Clone();
-    }
-
     private static void SetResource(DependencyObject target, DependencyProperty property, string key)
     {
         if (target is FrameworkElement element)
             element.SetResourceReference(property, key);
         else if (target is FrameworkContentElement contentElement)
             contentElement.SetResourceReference(property, key);
-    }
-
-    private static WpfBrush ResourceBrush(string key)
-    {
-        var resources = WpfApplication.Current?.Resources;
-        if (resources is not null && resources.Contains(key) && resources[key] is WpfBrush brush)
-            return brush;
-        return WpfBrushes.Transparent;
     }
 }

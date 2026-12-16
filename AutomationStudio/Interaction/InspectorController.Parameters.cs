@@ -90,7 +90,11 @@ public sealed partial class InspectorController
 
         var typeBox = new WpfComboBox { Margin = new Thickness(0, 0, 4, 4) };
         foreach (var type in Enum.GetValues<GraphParameterType>())
-            typeBox.Items.Add(new WpfComboBoxItem { Content = type.ToString(), Tag = type });
+            typeBox.Items.Add(new WpfComboBoxItem
+            {
+                Content = GraphParameterDefinition.Label(type), Tag = type,
+                ToolTip = type == GraphParameterType.Float ? "兼容旧版浮点文本。连接数学节点请使用浮点数。" : GraphParameterDefinition.Label(type),
+            });
         typeBox.SelectedItem = typeBox.Items.OfType<WpfComboBoxItem>().FirstOrDefault(item => item.Tag is GraphParameterType t && t == parameter.Type);
         typeBox.SelectionChanged += (_, _) =>
         {
@@ -98,8 +102,11 @@ public sealed partial class InspectorController
             EditStructure("修改参数类型", () =>
             {
                 var oldType = parameter.Type;
-                bool shouldResetDefault = string.IsNullOrWhiteSpace(parameter.DefaultValue) ||
-                                          parameter.DefaultValue == GraphParameterDefinition.DefaultValueForType(oldType);
+                bool shouldResetDefault = ArrayKinds.IsArray(GraphParameterDefinition.PinFor(type)) ||
+                                          string.IsNullOrWhiteSpace(parameter.DefaultValue) ||
+                                          parameter.DefaultValue == GraphParameterDefinition.DefaultValueForType(oldType) ||
+                                          type is GraphParameterType.Integer or GraphParameterType.Real &&
+                                          !GraphParameterDefinition.TryNumber(type, parameter.DefaultValue, out _);
                 ClearConnectionsForParameter(node, parameter.Id);
                 parameter.Type = type;
                 if (shouldResetDefault)
@@ -206,7 +213,7 @@ public sealed partial class InspectorController
 
         var typeText = new TextBlock
         {
-            Text = parameter.Type.ToString(),
+            Text = GraphParameterDefinition.Label(parameter.Type),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var typeField = CreateReadOnlyParameterField(typeText, "EditorMutedTextBrush");
@@ -275,9 +282,48 @@ public sealed partial class InspectorController
             GraphParameterType.Vector2D => CreateVectorValueEditor(parameter, 2),
             GraphParameterType.Vector3D => CreateVectorValueEditor(parameter, 3),
             GraphParameterType.Vector4D => CreateVectorValueEditor(parameter, 4),
+            GraphParameterType.Integer or GraphParameterType.Real => CreateNumberValueEditor(parameter),
             GraphParameterType.Float => CreateTextValueEditor(parameter, reload, multiline: false, numeric: true),
+            _ when ArrayKinds.IsArray(parameter.ToPinKind()) => CreateArrayEditor(parameter),
             _ => CreateTextValueEditor(parameter, reload, multiline: true, numeric: false),
         };
+    }
+
+    private UIElement CreateArrayEditor(GraphParameterDefinition parameter)
+    {
+        var panel = new StackPanel();
+        var button = new WpfButton { Content = "编辑数组元素…", Margin = new Thickness(0,0,4,4) };
+        var raw = (WpfTextBox)CreateTextValueEditor(parameter, null, multiline: true, numeric: false);
+        raw.MaxHeight = 86;
+        raw.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        raw.ToolTip = ArrayKinds.Sample(parameter.ToPinKind());
+        button.Click += (_, _) =>
+        {
+            string? value = Controls.EditorSurfaceControl.EditArray(Window.GetWindow(panel), parameter.ToPinKind(),
+                parameter.DefaultValue, $"编辑数组 · {parameter.Name}");
+            if (value is not null) raw.Text = value;
+        };
+        panel.Children.Add(button);
+        panel.Children.Add(raw);
+        return panel;
+    }
+
+    private UIElement CreateNumberValueEditor(GraphParameterDefinition parameter)
+    {
+        bool integer = parameter.Type == GraphParameterType.Integer;
+        var editor = new Controls.NumericUpDown
+        {
+            IntegerOnly = integer, Minimum = integer ? int.MinValue : double.MinValue,
+            Maximum = integer ? int.MaxValue : double.MaxValue, Step = integer ? 1 : .1,
+            Margin = new Thickness(0, 0, 4, 4),
+            ToolTip = $"默认{GraphParameterDefinition.Label(parameter.Type)}",
+        };
+        if (GraphParameterDefinition.TryNumber(parameter.Type, parameter.DefaultValue, out var value))
+            editor.Value = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+        else editor.Input.Text = parameter.DefaultValue;
+        editor.ValueCommitted += number => EditValue(() =>
+            parameter.DefaultValue = number.ToString("G", System.Globalization.CultureInfo.InvariantCulture));
+        return editor;
     }
 
     private UIElement CreateBooleanValueEditor(GraphParameterDefinition parameter)

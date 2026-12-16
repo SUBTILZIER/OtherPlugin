@@ -63,7 +63,7 @@ public sealed class ConnectionViewModel : ObservableObject, IDisposable
 
     private void NodePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(NodeBaseViewModel.X) or nameof(NodeBaseViewModel.Y))
+        if (e.PropertyName is nameof(NodeBaseViewModel.X) or nameof(NodeBaseViewModel.Y) or nameof(NodeBaseViewModel.Height))
         {
             QueuePathGeometryRefresh();
         }
@@ -99,7 +99,10 @@ public sealed class ConnectionViewModel : ObservableObject, IDisposable
         if (_disposed)
             return;
 
-        _pathGeometry = BuildPathGeometry();
+        // The visible surface normally binds the aggregated ConnectionPath.
+        // Invalidate this independent model cache lazily; rebuilding every
+        // hidden leg during a drag would perform the same work twice.
+        _pathGeometry = null;
         OnPropertyChanged(nameof(PathGeometry));
     }
 

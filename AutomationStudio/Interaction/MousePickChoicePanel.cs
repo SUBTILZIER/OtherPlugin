@@ -85,15 +85,11 @@ internal sealed class MousePickChoicePanel : Decorator
             Margin = new Thickness(7, 0, 0, 0),
             Padding = new Thickness(10, 0, 10, 0),
             IsDefault = primary,
-            ContentTemplate = TryFindResource("ActionCaption") as DataTemplate,
             Cursor = System.Windows.Input.Cursors.Hand,
             BorderThickness = new Thickness(1),
         };
-        ThemeResourceHelper.SetResource(button, WpfControl.ForegroundProperty,
-            primary ? "AccentForegroundBrush" : "EditorTextBrightBrush");
-        ThemeResourceHelper.SetResource(button, WpfControl.BackgroundProperty,
-            primary ? "AccentBrush" : "EditorFieldCardBrush");
-        ThemeResourceHelper.SetResource(button, WpfControl.BorderBrushProperty, "EditorPanelBorderBrush");
+        if (primary) button.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryAction");
+        else button.SetResourceReference(WpfControl.BackgroundProperty, "EditorFieldCardBrush");
         button.Click += (_, _) => _completed(result);
         return button;
     }

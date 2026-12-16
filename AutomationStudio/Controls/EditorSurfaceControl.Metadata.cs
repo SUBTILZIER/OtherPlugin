@@ -12,6 +12,27 @@ public partial class EditorSurfaceControl
         if (!IsExecutionFrozen) SurfaceContext?.ExtractFunction();
     }
 
+    private void NodeGuide_Opening(object sender, System.Windows.Controls.ToolTipEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: NodeBaseViewModel node } card ||
+            !ReferenceEquals(sender, e.OriginalSource)) return;
+        if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed ||
+            SurfaceContext?.PinConnectionController.IsConnecting == true)
+        {
+            e.Handled = true;
+            return;
+        }
+        // A closed ToolTip is detached from the theme resource tree. Build
+        // only on demand, using the current palette, current pins and last run.
+        card.ToolTip = new System.Windows.Controls.ToolTip
+        {
+            Content = NodeGuide.Describe(node), ContentTemplate = (DataTemplate)FindResource("NodeGuideCard"),
+            Style = (Style)FindResource(typeof(System.Windows.Controls.ToolTip)),
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Mouse,
+            MaxWidth = 380, Padding = new Thickness(14,11,14,11), VerticalOffset = 5
+        };
+    }
+
     private void DisplayMetadata(NodeBaseViewModel? node)
     {
         var selection = Session?.Nodes.Where(n => n.IsSelected).ToArray() ?? [];
@@ -26,6 +47,7 @@ public partial class EditorSurfaceControl
                 FindImageNodeViewModel => "相似度阈值（%）",
                 IfNodeViewModel => "条件（True / False）",
                 PrintLogNodeViewModel => "日志内容",
+                NumberNodeViewModel { IsLiteral: true } literal => literal.Spec.Title,
                 _ => "",
             };
             string? initial = InlineNodeValue.Read(node);
@@ -34,16 +56,32 @@ public partial class EditorSurfaceControl
             BatchValue.Text = mixed ? "" : initial;
             BatchTools.Visibility = Visibility.Visible;
         }
-        NodeActions.Visibility = node is null ? Visibility.Collapsed : Visibility.Visible;
+        NodeHelpPanel.Visibility = node is null ? Visibility.Collapsed : Visibility.Visible;
+        if (node is not null)
+        {
+            string sample = NodeGuide.Sample(node.NodeKind);
+            NodeHelpText.Text = NodeGuide.Explain(node.NodeKind) + (sample.Length > 0 ? "\n例如：" + sample : "");
+        }
+        SelectedNodeGlyph.DataContext = node;
+        SelectedNodeGlyph.Visibility = NodeActions.Visibility = node is null ? Visibility.Collapsed : Visibility.Visible;
+        DetailsPanelTitleTextBlock.Text = node is null ? "节点属性" :
+            $"节点属性   /   {NodePresentationCatalog.Get(node.NodeKind).Category.Split('/')[^1]}";
+        DuplicateNodeButton.IsEnabled = selection.Any(n => n.CanDelete);
         var executable = selection.Where(n => n.CanDisable).ToArray();
         var breakable = selection.Where(n => n.CanBreak).ToArray();
         DisableNodeButton.Visibility = executable.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        DisableNodeButton.Content = executable.All(n => n.Disabled) ? "启用" : "禁用";
+        bool disabled = executable.Length != 0 && executable.All(n => n.Disabled);
+        DisableNodeButton.Content = disabled ? "重新启用" : "禁用";
+        DisableNodeButton.ToolTip = disabled ? "已禁用 · 点击恢复执行" : "禁用后跳过此节点，不触发它的断点。";
+        DisableNodeButton.SetResourceReference(ForegroundProperty, disabled ? "CompileDirtyBorderBrush" : "EditorMutedTextBrush");
+        DisableNodeButton.SetResourceReference(BackgroundProperty, disabled ? "CompileDirtyBackgroundBrush" : "StudioTransparentBrush");
         BreakpointButton.Visibility = breakable.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        BreakpointButton.Content = breakable.All(n => n.Breakpoint) ? "移除断点" : "断点";
-        AnnotationTools.Visibility = node?.Annotation is null ? Visibility.Collapsed : Visibility.Visible;
-        AnnotationTitle.Tag = node?.Annotation?.Id;
-        AnnotationTitle.Text = node?.Annotation?.Text ?? "";
+        bool active = breakable.Length > 0 && breakable.All(n => n.Breakpoint);
+        BreakpointButton.Content = active ? "移除断点" : "设断点";
+        BreakpointButton.ToolTip = active ? "移除断点" : "设置断点 · 仅手动试跑时暂停";
+        BreakpointButton.SetResourceReference(ForegroundProperty, active ? "NodeNoticeBrush" : "EditorMutedTextBrush");
+        BreakpointButton.SetResourceReference(BackgroundProperty, active ? "StudioNegativeFillBrush" : "StudioTransparentBrush");
+        DisplayFrameInfo(node);
         AnnotationCanvas.InvalidateVisual();
     }
 
@@ -81,7 +119,7 @@ public partial class EditorSurfaceControl
     {
         if (e.Key is not (Key.Enter or Key.Escape)) return;
         e.Handled = true;
-        if (e.Key == Key.Escape) AnnotationTitle.Text = _displayed?.Annotation?.Text ?? "";
+        if (e.Key == Key.Escape) DisplayFrameInfo(_displayed);
         GraphViewport.Focus();
     }
 
@@ -90,25 +128,19 @@ public partial class EditorSurfaceControl
 
     private void ChangeAnnotation(bool remove)
     {
-        if (IsExecutionFrozen || Session is null || SurfaceContext is null || AnnotationTitle.Tag is not string id) return;
+        if (_syncFrame || AnnotationTitle.Tag is not string id) return;
         string text = AnnotationTitle.Text.Trim();
-        var members = Session.Nodes.Where(n => n.Annotation?.Id == id).ToList();
-        if (members.Count == 0) return;
-        var annotation = remove ? null : new GraphAnnotation(id, text.Length == 0 ? "注释" : text);
-        if (members.All(n => n.Annotation == annotation)) return;
-        SurfaceContext.CommandService.Execute(remove ? "移除注释框" : "修改注释", () =>
-        {
-            foreach (var n in members) n.Annotation = annotation;
-        });
-        SurfaceContext.MarkLayoutDirty();
-        DisplayMetadata(_displayed);
+        EditFrame(id,remove ? "移除注释框" : "修改注释", frame =>
+            remove ? null : frame with { Text = text.Length == 0 ? "注释" : text });
     }
 
     private void SelectGroup_Click(object sender, RoutedEventArgs e)
     {
-        if (IsExecutionFrozen || Session is null || SurfaceContext is null || AnnotationTitle.Tag is not string id) return;
+        if (IsExecutionFrozen || Session is null || SurfaceContext is null ||
+            AnnotationTitle.Tag is not string id || Services.GraphFrames.Find(Session.EditorService,id) is not { } frame) return;
         SurfaceContext.PinConnectionController.ClearSelectedConnectionPath();
-        foreach (var node in Session.Nodes) node.IsSelected = node.Annotation?.Id == id;
+        Session.EditorService.SelectedFrameId = null;
+        foreach (var node in Session.Nodes) node.IsSelected = frame.Includes(node);
         SurfaceContext.LoadInspector(Session.Nodes.FirstOrDefault(n => n.IsSelected));
         GraphViewport.Focus();
     }

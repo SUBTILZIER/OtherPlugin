@@ -11,12 +11,51 @@
              d:DesignWidth="1280"
              HorizontalAlignment="Stretch"
              VerticalAlignment="Stretch"
-    Background="{DynamicResource EditorRootBackgroundBrush}">
+             Background="{DynamicResource EditorRootBackgroundBrush}"
+             Foreground="{DynamicResource EditorTextBrush}">
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/AutomationStudioWpf;component/Themes/EditorSurfaceStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+        <DataTemplate x:Key="NodeGuideCard">
+            <StackPanel Width="326">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Category}" VerticalAlignment="Center" Margin="12,0,0,0"
+                               Foreground="{DynamicResource EditorToolTipBorderBrush}" FontSize="12"/>
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               Foreground="{DynamicResource EditorToolTipTextBrush}" FontWeight="SemiBold" FontSize="15"/>
+                </DockPanel>
+                <TextBlock Text="{Binding Purpose}" TextWrapping="Wrap" LineHeight="20" Margin="0,7,0,0" FontSize="13"
+                           Foreground="{DynamicResource EditorToolTipTextBrush}"/>
+                <Border x:Name="ExampleRow" Background="{DynamicResource EditorSectionHeaderAccentBrush}"
+                        Margin="0,8,0,0" Padding="9,6" CornerRadius="5">
+                    <TextBlock Text="{Binding Example}" TextWrapping="Wrap" LineHeight="19"
+                               Foreground="{DynamicResource EditorTextBrush}" FontSize="12"/>
+                </Border>
+                <DockPanel x:Name="HelpInputs" Margin="0,8,0,0">
+                    <TextBlock Text="输入" Width="42" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                    <TextBlock Text="{Binding Inputs}" TextWrapping="Wrap" LineHeight="18" MaxHeight="54"
+                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorToolTipTextBrush}"/>
+                </DockPanel>
+                <DockPanel x:Name="HelpOutputs" Margin="0,5,0,0">
+                    <TextBlock Text="输出" Width="42" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                    <TextBlock Text="{Binding Outputs}" TextWrapping="Wrap" LineHeight="18" MaxHeight="54"
+                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorToolTipTextBrush}"/>
+                </DockPanel>
+                <TextBlock x:Name="HelpRecent" Text="{Binding Recent}" TextWrapping="Wrap" MaxHeight="76" LineHeight="19"
+                           Margin="0,7,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource NodeEntryBrush}"/>
+                <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource EditorPanelStrongBorderBrush}" Margin="0,9,0,0" Padding="0,7,0,0">
+                    <TextBlock Text="{Binding Note}" Foreground="{DynamicResource EditorMutedTextBrush}" TextWrapping="Wrap" FontSize="12"/>
+                </Border>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Example}" Value=""><Setter TargetName="ExampleRow" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding Inputs}" Value=""><Setter TargetName="HelpInputs" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding Outputs}" Value=""><Setter TargetName="HelpOutputs" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding Recent}" Value=""><Setter TargetName="HelpRecent" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
         <Style x:Key="EditorSidebarSectionStyle" TargetType="{x:Type Border}">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="{DynamicResource EditorPanelBorderBrush}" />
@@ -25,6 +64,32 @@
             <Setter Property="Padding" Value="0,0,0,8" />
         </Style>
 
+        <Style x:Key="InspectorTool" TargetType="Button" BasedOn="{StaticResource PlainAction}">
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="2,3"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource EditorMutedTextBrush}"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource ToolGlyph}" Width="14" Height="14" StrokeThickness="1.4"/>
+                            <TextBlock Text="{Binding}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                       Margin="5,0,0,0" FontSize="12" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsEnabled" Value="True"/>
+                        <Condition Property="IsMouseOver" Value="True"/>
+                    </MultiTrigger.Conditions>
+                    <Setter Property="Foreground" Value="{DynamicResource EditorSelectedAccentBrush}"/>
+                </MultiTrigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="EditorInspectorSectionStyle" TargetType="{x:Type Border}">
             <Setter Property="Background" Value="{DynamicResource EditorPanelCardBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource EditorPanelBorderBrush}" />
@@ -72,6 +137,68 @@
             <Setter Property="TextAlignment" Value="Left" />
         </Style>
 
+        <Style x:Key="GraphSectionButton" TargetType="Button" BasedOn="{StaticResource PlainAction}">
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="5,2"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="Arrow" Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Chevron}"
+                                  Stroke="{DynamicResource EditorMutedTextBrush}" Width="10" Height="10" Margin="0,1,8,0"
+                                  RenderTransformOrigin=".5,.5"/>
+                            <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding CommandParameter, RelativeSource={RelativeSource AncestorType=Button}}"
+                                       FontSize="11" Margin="7,1,0,0" Foreground="{DynamicResource EditorMutedTextBrush}"
+                                       FontWeight="Normal" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" Value="False">
+                                <Setter TargetName="Arrow" Property="RenderTransform">
+                                    <Setter.Value><RotateTransform Angle="-90"/></Setter.Value>
+                                </Setter>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GraphSectionPlus" TargetType="Button" BasedOn="{StaticResource PlainAction}">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Content" Value="+"/>
+            <Setter Property="Foreground" Value="{DynamicResource EditorSelectedAccentBrush}"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Add}"
+                              Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GraphStateDot" TargetType="Ellipse">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Fill" Value="{DynamicResource CompileDirtyBorderBrush}"/>
+            <Setter Property="Height" Value="6"/>
+            <Setter Property="Width" Value="6"/>
+            <Setter Property="Margin" Value="4,0,1,0"/>
+            <Setter Property="ToolTip" Value="待编译"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsCompileDirty}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="EditorSidebarListBoxItemStyle" TargetType="{x:Type ListBoxItem}">
             <Setter Property="Margin" Value="4,2" />
             <Setter Property="Padding" Value="0" />
@@ -101,7 +228,7 @@
                                             CornerRadius="2"
                                             Margin="0,4,0,4" />
                                     <ContentPresenter Grid.Column="1"
-                                                      Margin="8,3,8,3"
+                                                      Margin="6,3,7,3"
                                                       HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                                       VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                                       RecognizesAccessKey="True" />
@@ -109,16 +236,23 @@
                             </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsEnabled" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
                                 <Setter TargetName="Shell" Property="Background" Value="{DynamicResource EditorPanelCardHoverBrush}" />
-                            </Trigger>
+                            </MultiTrigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="Shell" Property="Background" Value="{DynamicResource EditorListSelectedBrush}" />
                                 <Setter TargetName="Shell" Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}" />
-                                <Setter TargetName="AccentBar" Property="Background" Value="{DynamicResource EditorSelectedAccentBrush}" />
                             </Trigger>
+                            <DataTrigger Binding="{Binding IsCurrentGraph}" Value="True">
+                                <Setter TargetName="Shell" Property="Background" Value="{DynamicResource EditorSectionHeaderAccentBrush}" />
+                                <Setter TargetName="AccentBar" Property="Background" Value="{DynamicResource EditorSelectedAccentBrush}" />
+                            </DataTrigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.55" />
+                                <Setter Property="Opacity" Value="0.78" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -159,38 +293,19 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="EventGraphSectionToggle"
-                                    Grid.Column="0"
-                                    Content=">"
-                                    Width="22"
-                                    Height="24"
-                                    Padding="0"
-                                    Margin="0,0,8,0"
-                                    Style="{StaticResource EditorSidebarIconButtonStyle}"
-                                    ToolTip="折叠/展开事件图表"
-                                    Click="ToggleEventGraphSection_Click" />
-                            <TextBlock Grid.Column="1"
-                                       Text="事件图表"
-                                       Style="{StaticResource EditorSectionHeaderTextStyle}" />
+                            <Button x:Name="EventGraphSectionToggle" Grid.ColumnSpan="2" Content="事件图表"
+                                    CommandParameter="{Binding GraphListItems.Count}" ToolTip="折叠/展开事件图表"
+                                    Style="{StaticResource GraphSectionButton}" Click="ToggleEventGraphSection_Click"/>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border x:Name="EventGraphDirtyBadge" ToolTip="有事件图待编译"
-                                        Width="10"
-                                        Height="10"
-                                        Margin="0,0,6,0"
-                                        CornerRadius="5"
-                                        Background="{DynamicResource CompileDirtyBorderBrush}"
-                                        Visibility="Collapsed" />
-                                <Button Content="+"
-                                        Width="28"
-                                        Height="26"
-                                        Padding="0"
-                                        Style="{StaticResource EditorSidebarIconButtonStyle}"
-                                        ToolTip="新增图表"
-                                        Click="AddGraphListItem_Click" />
+                                <Border x:Name="EventGraphDirtyBadge" ToolTip="有事件图表待编译" Width="6" Height="6"
+                                        Margin="0,0,4,0" CornerRadius="3" Background="{DynamicResource CompileDirtyBorderBrush}"
+                                        Visibility="Collapsed"/>
+                                <Button Style="{StaticResource GraphSectionPlus}" ToolTip="新增图表"
+                                        AutomationProperties.Name="新增图表" Click="AddGraphListItem_Click"/>
                             </StackPanel>
                         </Grid>
 
-                            <ListBox x:Name="GraphListBox"
+                            <ListBox x:Name="GraphListBox" Template="{StaticResource WorkspaceListTemplate}"
                                      AutomationProperties.Name="事件图列表"
                                      AutomationProperties.HelpText="使用方向键选择事件图，Enter 打开"
                                      KeyboardNavigation.TabIndex="10"
@@ -211,13 +326,16 @@
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid>
+                                    <Grid MinHeight="28">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0" Style="{StaticResource GraphItemDirtyGlyphStyle}" />
-                                        <TextBlock Grid.Column="1"
+                                        <Path Grid.Column="0" Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Workflow}"
+                                              Margin="0,0,8,0" Height="15" Width="15" Stroke="{DynamicResource NodeImageBrush}"/>
+                                        <Ellipse Grid.Column="2" Style="{StaticResource GraphStateDot}"/>
+                                        <TextBlock Grid.Column="1" FontWeight="SemiBold" FontSize="12.5" ToolTip="{Binding Name}"
                                                    Text="{Binding Name}"
                                                    VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis">
@@ -233,7 +351,7 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                         <TextBox Grid.Column="0"
-                                                 Grid.ColumnSpan="2"
+                                                 Grid.ColumnSpan="3"
                                                  Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
                                                  KeyDown="GraphNameTextBox_KeyDown"
                                                  LostFocus="GraphNameTextBox_LostFocus">
@@ -268,35 +386,18 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="FunctionSectionToggle"
-                                    Grid.Column="0"
-                                    Content=">"
-                                    Width="22"
-                                    Height="24"
-                                    Padding="0"
-                                    Margin="0,0,8,0"
-                                    Style="{StaticResource EditorSidebarIconButtonStyle}"
-                                    ToolTip="折叠/展开函数"
-                                    Click="ToggleFunctionSection_Click" />
-                            <TextBlock Grid.Column="1" Text="函数" Style="{StaticResource EditorSectionHeaderTextStyle}" />
+                            <Button x:Name="FunctionSectionToggle" Grid.ColumnSpan="2" Content="函数"
+                                    CommandParameter="{Binding FunctionListItems.Count}" ToolTip="折叠/展开函数"
+                                    Style="{StaticResource GraphSectionButton}" Click="ToggleFunctionSection_Click"/>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border x:Name="FunctionDirtyBadge" ToolTip="有函数待编译"
-                                        Width="10"
-                                        Height="10"
-                                        Margin="0,0,6,0"
-                                        CornerRadius="5"
-                                        Background="{DynamicResource CompileDirtyBorderBrush}"
-                                        Visibility="Collapsed" />
-                                <Button Content="+"
-                                        Width="28"
-                                        Height="26"
-                                        Padding="0"
-                                        Style="{StaticResource EditorSidebarIconButtonStyle}"
-                                        ToolTip="新增函数"
-                                        Click="AddFunctionListItem_Click" />
+                                <Border x:Name="FunctionDirtyBadge" ToolTip="有函数待编译" Width="6" Height="6"
+                                        Margin="0,0,4,0" CornerRadius="3" Background="{DynamicResource CompileDirtyBorderBrush}"
+                                        Visibility="Collapsed"/>
+                                <Button Style="{StaticResource GraphSectionPlus}" ToolTip="新增函数"
+                                        AutomationProperties.Name="新增函数" Click="AddFunctionListItem_Click"/>
                             </StackPanel>
                         </Grid>
-                        <ListBox x:Name="FunctionListBox"
+                        <ListBox x:Name="FunctionListBox" Template="{StaticResource WorkspaceListTemplate}"
                                  AutomationProperties.Name="函数列表"
                                  AutomationProperties.HelpText="使用方向键选择函数，Enter 打开"
                                  KeyboardNavigation.TabIndex="11"
@@ -317,48 +418,17 @@
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid MinHeight="34">
+                                    <Grid MinHeight="28">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0"
-                                                Width="24"
-                                                Height="24"
-                                                Margin="0,0,8,0"
-                                                CornerRadius="6"
-                                                Background="{DynamicResource EditorSectionHeaderAccentBrush}"
-                                                BorderBrush="{DynamicResource EditorPanelBorderBrush}"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="ƒ"
-                                                       Foreground="{DynamicResource EditorSelectedAccentBrush}"
-                                                       FontSize="15"
-                                                       FontWeight="SemiBold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                        <Border Grid.Column="0"
-                                                Width="8"
-                                                Height="8"
-                                                Margin="-4,0,4,0"
-                                                CornerRadius="4"
-                                                Background="{DynamicResource CompileDirtyBorderBrush}"
-                                                VerticalAlignment="Bottom"
-                                                HorizontalAlignment="Left">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsCompileDirty}" Value="True">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                        </Border>
-                                        <TextBlock Grid.Column="1"
+                                        <Path Grid.Column="0" Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Code}"
+                                              Margin="0,0,8,0" Height="15" Width="15" Stroke="{DynamicResource NodeLogicBrush}"/>
+                                        <Ellipse Grid.Column="2" Style="{StaticResource GraphStateDot}"/>
+                                        <TextBlock Grid.Column="1" ToolTip="{Binding Name}"
                                                    Text="{Binding Name}"
                                                    VerticalAlignment="Center"
                                                    FontSize="12.5"
@@ -376,7 +446,7 @@
                                                 </Style>
                                             </TextBlock.Style>
                                         </TextBlock>
-                                        <CheckBox Grid.Column="2"
+                                        <CheckBox Grid.Column="3"
                                                   IsChecked="{Binding IsPublicToLibrary, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                   Click="LibraryPublishCheckBox_Click">
                                             <CheckBox.Style>
@@ -394,7 +464,7 @@
                                             </CheckBox.Style>
                                         </CheckBox>
                                         <TextBox Grid.Column="0"
-                                                 Grid.ColumnSpan="3"
+                                                 Grid.ColumnSpan="4"
                                                  Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
                                                   KeyDown="GraphNameTextBox_KeyDown"
                                                   LostFocus="GraphNameTextBox_LostFocus">
@@ -424,21 +494,42 @@
                         <Border Style="{StaticResource EditorSidebarSectionStyle}" Margin="0,10,0,0">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6">
-                                    <Button DockPanel.Dock="Right" x:Name="NewVariableButton" Width="28" Height="26" Padding="0" Content="+" ToolTip="创建设置变量节点"
-                                            Style="{StaticResource EditorSidebarIconButtonStyle}" Click="VariableAdd_Click"/>
-                                    <TextBlock Text="变量" Style="{StaticResource EditorSectionHeaderTextStyle}" VerticalAlignment="Center"/>
+                                    <Button DockPanel.Dock="Right" x:Name="NewVariableButton" ToolTip="新建变量 · 选择类型、作用域和初始值" AutomationProperties.Name="新增变量"
+                                            Style="{StaticResource GraphSectionPlus}" Click="NewDefinition_Click"/>
+                                    <StackPanel Orientation="Horizontal" Margin="5,0,0,0" VerticalAlignment="Center">
+                                        <Path Width="11" Height="11" Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Branch}"
+                                              Margin="0,0,8,0" Stroke="{DynamicResource NodeVariableBrush}"/>
+                                        <TextBlock Text="变量" FontSize="13" Style="{StaticResource EditorSectionHeaderTextStyle}"/>
+                                        <TextBlock Text="{Binding Items.Count, ElementName=VariableList}" Margin="7,1,0,0" VerticalAlignment="Center"
+                                                   FontSize="11" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                    </StackPanel>
                                 </DockPanel>
-                                <TextBlock x:Name="VariablesHint" Text="点 + 创建变量，拖到画布读取。"
+                                <UniformGrid Columns="3" Margin="0,0,0,5">
+                                    <Button x:Name="NewInteger" Content="+ 整数" ToolTip="新建整数变量 (Int)" Style="{StaticResource PlainAction}"
+                                            Foreground="{DynamicResource EditorIntegerPinBrush}" FontSize="11.5" Padding="0,4" Tag="Integer" Click="NewDefinition_Click"/>
+                                    <Button x:Name="NewFloat" Content="+ 浮点" ToolTip="新建浮点变量 (Float)" Style="{StaticResource PlainAction}"
+                                            Foreground="{DynamicResource EditorFloatPinBrush}" FontSize="11.5" Padding="0,4" Tag="Float" Click="NewDefinition_Click"/>
+                                    <Button x:Name="NewArray" Content="+ 数组" ToolTip="新建数组 · 支持文本、整数、浮点、布尔、坐标和颜色"
+                                            Style="{StaticResource PlainAction}" Foreground="{DynamicResource EditorSelectedAccentBrush}"
+                                            FontSize="11.5" Padding="0,4" Tag="IntegerArray" Click="NewDefinition_Click"/>
+                                </UniformGrid>
+                                <TextBlock x:Name="VariablesHint" Text="新建后可拖入画布读取，按住 Ctrl 拖动写入。"
                                            Foreground="{DynamicResource EditorMutedTextBrush}" TextWrapping="Wrap" FontSize="11" Margin="2,0,0,4"/>
                                 <ItemsControl x:Name="VariableList">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <DockPanel Margin="0,4,0,4">
+                                            <DockPanel Margin="2,4,0,4">
+                                                <TextBlock DockPanel.Dock="Left" Text="{Binding Marker}" Margin="1,0,5,0" Width="14"
+                                                           FontFamily="Consolas" Foreground="{Binding Color}" FontWeight="Bold"
+                                                           TextAlignment="Center" VerticalAlignment="Center" ToolTip="{Binding Summary}"/>
                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                    <Button Content="读" Padding="5,2" Margin="2" Tag="Get" Click="VariableAdd_Click" ToolTip="添加读取节点"/>
-                                                    <Button Content="写" Padding="5,2" Margin="2" Tag="Set" Click="VariableAdd_Click" ToolTip="添加设置节点"/>
+                                                    <Button Content="读" Style="{StaticResource PlainAction}" Padding="4,2" Margin="0" Tag="Get" Click="VariableAdd_Click" ToolTip="添加读取节点"/>
+                                                    <Button Content="写" Style="{StaticResource PlainAction}" Padding="4,2" Margin="0" Tag="Set" Click="VariableAdd_Click" ToolTip="添加设置节点"/>
+                                                    <Button Style="{StaticResource PlainAction}" Padding="4,3" Click="VariableMenu_Click" Tag="Options" ToolTip="编辑、遍历、写回或查找引用">
+                                                        <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.More}" Width="12" Height="12"/>
+                                                    </Button>
                                                 </StackPanel>
-                                                <StackPanel Cursor="Hand" Background="Transparent" ToolTip="拖放读取 · 按住 Ctrl 拖放写入"
+                                                <StackPanel Cursor="Hand" Background="Transparent" ToolTip="{Binding Hint}"
                                                             PreviewMouseLeftButtonDown="VariableRow_Down" PreviewMouseMove="VariableRow_Move">
                                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12"
                                                                Foreground="{DynamicResource EditorTextBrush}" TextTrimming="CharacterEllipsis"/>
@@ -499,11 +590,8 @@
                                                 <RectangleGeometry Rect="0,0,20,20" />
                                             </GeometryDrawing.Geometry>
                                         </GeometryDrawing>
-                                        <GeometryDrawing Brush="{DynamicResource EditorCanvasGridLineBrush}">
-                                            <GeometryDrawing.Geometry>
-                                                <EllipseGeometry Center="1,1" RadiusX="1" RadiusY="1" />
-                                            </GeometryDrawing.Geometry>
-                                        </GeometryDrawing>
+                                        <GeometryDrawing Brush="{DynamicResource EditorCanvasGridLineBrush}"
+                                                         Geometry="{DynamicResource StudioGridPattern}"/>
                                     </DrawingGroup>
                                 </DrawingBrush.Drawing>
                             </DrawingBrush>
@@ -584,7 +672,7 @@
                                 </ItemsControl.ItemContainerStyle>
                                 <ItemsControl.Resources>
                                     <DataTemplate DataType="{x:Type graph:RerouteNodeViewModel}">
-                                        <Border Width="20" Height="20"
+                                        <Border Width="20" Height="20" ToolTip="转接点 · 拖动可整理线路，不改变数据或执行顺序。"
                                                 Background="Transparent"
                                                 BorderThickness="0"
                                                 Panel.ZIndex="100"
@@ -596,7 +684,7 @@
                                                          Width="26"
                                                          Height="26"
                                                          Fill="Transparent"
-                                                         Stroke="{DynamicResource EditorSelectionGlowBrush}"
+                                                         Stroke="{DynamicResource EditorSelectionBorderBrush}"
                                                          StrokeThickness="2.4"
                                                          Opacity="0"
                                                          IsHitTestVisible="False">
@@ -643,33 +731,50 @@
                                         <Border x:Name="NodeCard"
                                                 Width="{Binding Width}"
                                                 Background="{DynamicResource EditorNodeBackgroundBrush}"
-                                                BorderBrush="{DynamicResource EditorPanelStrongBorderBrush}"
-                                                BorderThickness="2"
-                                                CornerRadius="6"
+                                                BorderBrush="{DynamicResource StudioNodeStrokeBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="9"
                                                 Opacity="1"
                                                 SnapsToDevicePixels="True"
                                                 Panel.ZIndex="100"
                                                 PreviewMouseLeftButtonDown="NodeHeader_PreviewMouseLeftButtonDown"
                                                 PreviewMouseMove="NodeHeader_PreviewMouseMove"
                                                 PreviewMouseLeftButtonUp="NodeHeader_PreviewMouseLeftButtonUp"
+                                                ToolTip="节点说明" ToolTipService.InitialShowDelay="350" ToolTipService.ShowDuration="45000"
+                                                ToolTipOpening="NodeGuide_Opening"
                                                 MouseLeftButtonDown="NodeCard_MouseLeftButtonDown">
                                             <Grid>
                                                 <Grid.RowDefinitions>
-                                                    <RowDefinition Height="30" />
+                                                    <RowDefinition Height="36" />
                                                     <RowDefinition Height="Auto" />
                                                 </Grid.RowDefinitions>
 
+                                                <Border x:Name="FocusRing" Grid.RowSpan="2" Margin="-5" BorderThickness="4"
+                                                        CornerRadius="12" BorderBrush="{DynamicResource EditorSelectionGlowBrush}"
+                                                        Visibility="Collapsed" IsHitTestVisible="False"/>
+                                                <Border x:Name="FocusStroke" Grid.RowSpan="2" Margin="-1" BorderThickness="2" Panel.ZIndex="3"
+                                                        CornerRadius="9" BorderBrush="{DynamicResource EditorSelectionBorderBrush}"
+                                                        Visibility="Collapsed" IsHitTestVisible="False"/>
                                                 <Border Grid.Row="1" Height="3" Width="{Binding CostWidth}" Background="{DynamicResource NodeLogBrush}"
                                                         VerticalAlignment="Bottom" HorizontalAlignment="Left" IsHitTestVisible="False" />
-                                                <Border Grid.Row="0" Background="{Binding Stroke, ElementName=KindIcon}"
-                                                        Opacity="0.16" CornerRadius="4,4,0,0" IsHitTestVisible="False" />
-                                                <Border Grid.Row="0" Padding="10,2" ToolTip="{Binding ExecutionHint, TargetNullValue={x:Null}}">
+                                                <Border Grid.Row="0" Background="{DynamicResource StudioNodeHeaderBrush}" CornerRadius="8,8,0,0"
+                                                        BorderThickness="0,0,0,1" BorderBrush="{DynamicResource StudioNodeDividerBrush}" IsHitTestVisible="False"/>
+                                                <Border x:Name="NodeTintLayer" Grid.Row="0" Background="{Binding Stroke, ElementName=KindIcon}"
+                                                        IsHitTestVisible="False" Opacity="{DynamicResource StudioNodeTintOpacity}" CornerRadius="8,8,0,0">
+                                                    <Border.OpacityMask>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                            <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                                                            <GradientStop Color="#BFFFFFFF" Offset=".50"/>
+                                                            <GradientStop Color="#32FFFFFF" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.OpacityMask>
+                                                </Border>
+                                                <Border Grid.Row="0" Padding="8,2,10,2">
                                                     <DockPanel LastChildFill="True">
-                                                        <Ellipse x:Name="BreakDot" DockPanel.Dock="Left" Fill="{DynamicResource NodeNoticeBrush}"
-                                                                 Width="10" Height="10" Margin="0,0,6,0" Visibility="Collapsed" ToolTip="执行到此节点前暂停"/>
-                                                        <TextBlock x:Name="DisabledTag" Text="已禁用" DockPanel.Dock="Right" Visibility="Collapsed"
-                                                                   Foreground="{DynamicResource EditorTextBrush}" VerticalAlignment="Center" FontSize="11"/>
-                                                        <Path x:Name="KindIcon" DockPanel.Dock="Left" Margin="0,0,8,0" Style="{StaticResource GraphKindIcon}" />
+                                                        <Grid DockPanel.Dock="Left" Width="23" Height="23" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                            <Border Background="{Binding Stroke, ElementName=KindIcon}" Opacity="0.15" CornerRadius="5"/>
+                                                            <Path x:Name="KindIcon" Style="{StaticResource GraphKindIcon}" Width="15" Height="15"/>
+                                                        </Grid>
                                                         <Button DockPanel.Dock="Right"
                                                                 Content="+"
                                                                 Width="22"
@@ -711,21 +816,65 @@
                                                             </Button.Style>
                                                         </Button>
                                                         <TextBlock x:Name="NodeNumberLabel" DockPanel.Dock="Right" Text="{Binding NodeNumber}"
-                                                                   Margin="8,0,0,0" Foreground="{DynamicResource EditorMutedTextBrush}" FontSize="11"
+                                                                   Margin="7,0,0,0" Foreground="{DynamicResource StudioNodeMetaBrush}" FontSize="11.5"
                                                                    FontFamily="Consolas" VerticalAlignment="Center"/>
-                                                        <TextBlock x:Name="NodeTitle" Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
-                                                                   ToolTip="{Binding Title}" Foreground="{DynamicResource EditorTextBrightBrush}"
+                                                        <TextBlock x:Name="NodeTitle" Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource EditorTextBrightBrush}"
                                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                     </DockPanel>
                                                 </Border>
 
+                                                <!-- Keep state outside the title and away from all pin hit targets. -->
+                                                <Border x:Name="DisabledEdge" Grid.RowSpan="2" BorderThickness="3,0,0,0"
+                                                        BorderBrush="{DynamicResource CompileDirtyBorderBrush}" CornerRadius="8"
+                                                        Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="2"/>
+                                                <Border x:Name="BreakpointEdge" Grid.RowSpan="2" BorderThickness="0,3,0,0"
+                                                        BorderBrush="{DynamicResource NodeNoticeBrush}" CornerRadius="8"
+                                                        Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="2"/>
+                                                <StackPanel x:Name="StateFlags" Grid.Row="0" Orientation="Horizontal" Margin="0,-30,0,0" Panel.ZIndex="5"
+                                                            RenderTransformOrigin="0,1"
+                                                            VerticalAlignment="Top" HorizontalAlignment="Left" IsHitTestVisible="False">
+                                                    <Border x:Name="EnabledTag" Visibility="Collapsed" BorderThickness="1"
+                                                            BorderBrush="{DynamicResource NodeEntryBrush}" CornerRadius="6"
+                                                            Background="{DynamicResource EditorPanelElevatedBrush}" Padding="6,3">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Path Width="13" Height="12" Stretch="Uniform" Data="M1,6 L5,10 L13,1"
+                                                                  Stroke="{DynamicResource NodeEntryBrush}" StrokeThickness="2"
+                                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,5,0"/>
+                                                            <TextBlock Text="已启用" Foreground="{DynamicResource NodeEntryBrush}" FontWeight="SemiBold" FontSize="13"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border x:Name="BreakpointTag" Padding="6,3" Margin="0,0,4,0" CornerRadius="6"
+                                                            Background="{DynamicResource StudioNegativeFillBrush}" Visibility="Collapsed"
+                                                            BorderThickness="1" BorderBrush="{DynamicResource NodeNoticeBrush}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Grid Width="15" Height="15" Margin="0,0,4,0">
+                                                                <Path Fill="{DynamicResource NodeNoticeBrush}" Stretch="Uniform"
+                                                                      Data="M4,0 H11 L15,4 V11 L11,15 H4 L0,11 V4 Z"/>
+                                                                <Path Stroke="{DynamicResource StudioNegativeFillBrush}" StrokeThickness="2"
+                                                                      Data="M5.5,4 V11 M9.5,4 V11"/>
+                                                            </Grid>
+                                                            <TextBlock x:Name="BreakCaption" Text="断点" Foreground="{DynamicResource NodeNoticeBrush}" FontWeight="Bold" FontSize="13"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border x:Name="DisabledTag" Padding="6,3" CornerRadius="6" BorderThickness="1"
+                                                            BorderBrush="{DynamicResource CompileDirtyBorderBrush}" Visibility="Collapsed"
+                                                            Background="{DynamicResource CompileDirtyBackgroundBrush}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Path Width="14" Height="14" Margin="0,0,4,0" StrokeThickness="1.8" Stretch="Uniform"
+                                                                  Stroke="{DynamicResource CompileDirtyBorderBrush}"
+                                                                  Data="M7,1 A6,6 0 1 1 6.99,1 M2.8,2.8 L11.2,11.2"/>
+                                                            <TextBlock Text="已禁用" Foreground="{DynamicResource CompileDirtyBorderBrush}" FontWeight="Bold" FontSize="13"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
                                                 <Border Grid.Row="0" x:Name="RunTag" Background="{DynamicResource EditorPanelElevatedBrush}"
                                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-25,0,0"
                                                         Padding="8,3" CornerRadius="5" BorderThickness="1" BorderBrush="{DynamicResource EditorPanelStrongBorderBrush}"
                                                         IsHitTestVisible="False">
                                                     <TextBlock x:Name="RunTagText" Text="{Binding ExecutionLabel}" Foreground="{DynamicResource NodeEntryBrush}" FontWeight="SemiBold"/>
                                                 </Border>
-                                                <Grid Grid.Row="1" Margin="2,6,2,8">
+                                                <Grid Grid.Row="1" Margin="3,7,3,11">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
@@ -740,6 +889,7 @@
                                                         </ItemsControl.ItemsPanel>
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate DataType="{x:Type graph:PinViewModel}">
+                                                                <StackPanel Orientation="Horizontal" Height="28">
                                                                 <Button Style="{StaticResource GraphPin}" PreviewMouseLeftButtonDown="PinButton_PreviewMouseLeftButtonDown"
                                                                         PreviewMouseLeftButtonUp="PinButton_PreviewMouseLeftButtonUp"
                                                                         Height="28"
@@ -750,36 +900,31 @@
                                                                         HorizontalAlignment="Left"
                                                                         Cursor="Hand">
                                                                     <StackPanel Orientation="Horizontal">
-                                                                        <Grid Width="12" Height="12"
-                                                                              Loaded="PinAnchor_Loaded">
-                                                                            <Path x:Name="ExecTriangle"
-                                                                                  Data="{Binding TriangleGeometry}"
-                                                                                  Fill="{Binding PinFillBrush}"
-                                                                                  Stroke="{Binding PinBrush}"
-                                                                                  StrokeThickness="1.2"
-                                                                                  Visibility="Collapsed" />
-                                                                            <Ellipse x:Name="DataCircle"
-                                                                                     Width="10"
-                                                                                     Height="10"
-                                                                                     Fill="{Binding PinFillBrush}"
-                                                                                     Stroke="{Binding PinBrush}"
-                                                                                     StrokeThickness="1.1"
-                                                                                     Visibility="Visible" />
-                                                                        </Grid>
+                                                                        <Path Style="{StaticResource GraphPinGlyph}" Loaded="PinAnchor_Loaded"/>
                                                                         <TextBlock Text="{Binding Label}" x:Name="PinLabel" MaxWidth="96" TextTrimming="CharacterEllipsis"
                                                                                    Margin="6,0,0,0"
                                                                                    VerticalAlignment="Center"
-                                                                                   Foreground="{DynamicResource EditorTextBrightBrush}"
-                                                                                   FontSize="12" />
+                                                                                   Foreground="{DynamicResource StudioNodeTextBrush}"
+                                                                                   FontSize="12.5" />
                                                                     </StackPanel>
                                                                 </Button>
+                                                                <Border x:Name="DefaultValueChip" Background="{DynamicResource InputBackgroundBrush}"
+                                                                        BorderBrush="{DynamicResource StudioNodeStrokeBrush}" BorderThickness="1"
+                                                                        CornerRadius="4" Margin="5,3,0,3" Padding="6,0" Cursor="IBeam"
+                                                                        Visibility="Collapsed" ToolTip="单击修改默认值"
+                                                                        MouseLeftButtonDown="PinLiteral_MouseDown">
+                                                                    <TextBlock Text="{Binding LiteralText}" FontFamily="Consolas" FontSize="12"
+                                                                               MaxWidth="65" MinWidth="14" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                               VerticalAlignment="Center" Foreground="{DynamicResource StudioNodeTextBrush}"/>
+                                                                </Border>
+                                                                </StackPanel>
                                                                 <DataTemplate.Triggers>
+                                                                    <DataTrigger Binding="{Binding ShowsLiteral}" Value="True">
+                                                                        <Setter TargetName="DefaultValueChip" Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
                                                                     <DataTrigger Binding="{Binding CompactGraph, RelativeSource={RelativeSource AncestorType=controls:EditorSurfaceControl}}" Value="True">
                                                                         <Setter TargetName="PinLabel" Property="Visibility" Value="Collapsed"/>
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding IsExecution}" Value="True">
-                                                                        <Setter TargetName="ExecTriangle" Property="Visibility" Value="Visible" />
-                                                                        <Setter TargetName="DataCircle" Property="Visibility" Value="Collapsed" />
+                                                                        <Setter TargetName="DefaultValueChip" Property="Visibility" Value="Collapsed"/>
                                                                     </DataTrigger>
                                                                 </DataTemplate.Triggers>
                                                             </DataTemplate>
@@ -787,9 +932,9 @@
                                                     </ItemsControl>
 
                                                     <TextBlock x:Name="NodeSummary" Grid.Column="1" Text="{Binding Description}"
-                                                               ToolTip="{Binding EditHint}" TextTrimming="CharacterEllipsis"
-                                                               Foreground="{DynamicResource EditorTextBrush}" FontSize="12"
-                                                               Margin="6,0" VerticalAlignment="Center" TextAlignment="Center" />
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource StudioNodeTextBrush}" FontSize="12.5"
+                                                               Margin="5,0" VerticalAlignment="Center" TextAlignment="Center" />
 
                                                     <ItemsControl Grid.Column="2" ItemsSource="{Binding OutputPins}">
                                                         <ItemsControl.ItemsPanel>
@@ -812,33 +957,14 @@
                                                                         <TextBlock Text="{Binding Label}" x:Name="PinLabel" MaxWidth="96" TextTrimming="CharacterEllipsis"
                                                                                    Margin="0,0,6,0"
                                                                                    VerticalAlignment="Center"
-                                                                                   Foreground="{DynamicResource EditorTextBrightBrush}"
-                                                                                   FontSize="12" />
-                                                                        <Grid Width="12" Height="12"
-                                                                              Loaded="PinAnchor_Loaded">
-                                                                            <Path x:Name="ExecTriangle"
-                                                                                  Data="{Binding TriangleGeometry}"
-                                                                                  Fill="{Binding PinFillBrush}"
-                                                                                  Stroke="{Binding PinBrush}"
-                                                                                  StrokeThickness="1.2"
-                                                                                  Visibility="Collapsed" />
-                                                                            <Ellipse x:Name="DataCircle"
-                                                                                     Width="10"
-                                                                                     Height="10"
-                                                                                     Fill="{Binding PinFillBrush}"
-                                                                                     Stroke="{Binding PinBrush}"
-                                                                                     StrokeThickness="1.1"
-                                                                                     Visibility="Visible" />
-                                                                        </Grid>
+                                                                                   Foreground="{DynamicResource StudioNodeTextBrush}"
+                                                                                   FontSize="12.5" />
+                                                                        <Path Style="{StaticResource GraphPinGlyph}" Loaded="PinAnchor_Loaded"/>
                                                                     </StackPanel>
                                                                 </Button>
                                                                 <DataTemplate.Triggers>
                                                                     <DataTrigger Binding="{Binding CompactGraph, RelativeSource={RelativeSource AncestorType=controls:EditorSurfaceControl}}" Value="True">
                                                                         <Setter TargetName="PinLabel" Property="Visibility" Value="Collapsed"/>
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding IsExecution}" Value="True">
-                                                                        <Setter TargetName="ExecTriangle" Property="Visibility" Value="Visible" />
-                                                                        <Setter TargetName="DataCircle" Property="Visibility" Value="Collapsed" />
                                                                     </DataTrigger>
                                                                 </DataTemplate.Triggers>
                                                             </DataTemplate>
@@ -848,15 +974,41 @@
                                              </Grid>
                                          </Border>
                                          <DataTemplate.Triggers>
+                                             <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Random">
+                                                 <Setter TargetName="NodeSummary" Property="Visibility" Value="Collapsed"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Math">
+                                                 <Setter TargetName="NodeSummary" Property="Foreground" Value="{DynamicResource NodeMathBrush}"/>
+                                                 <Setter TargetName="NodeSummary" Property="FontWeight" Value="SemiBold"/>
+                                             </DataTrigger>
                                              <DataTrigger Binding="{Binding HasNodeNumber}" Value="False">
                                                  <Setter TargetName="NodeNumberLabel" Property="Visibility" Value="Collapsed" />
                                              </DataTrigger>
+                                             <MultiDataTrigger>
+                                                 <MultiDataTrigger.Conditions>
+                                                     <Condition Binding="{Binding IsSelected}" Value="True"/>
+                                                     <Condition Binding="{Binding CanDisable}" Value="True"/>
+                                                     <Condition Binding="{Binding Disabled}" Value="False"/>
+                                                     <Condition Binding="{Binding Breakpoint}" Value="False"/>
+                                                     <Condition Binding="{Binding ExecutionLabel}" Value=""/>
+                                                 </MultiDataTrigger.Conditions>
+                                                 <Setter TargetName="EnabledTag" Property="Visibility" Value="Visible"/>
+                                             </MultiDataTrigger>
                                              <DataTrigger Binding="{Binding Breakpoint}" Value="True">
-                                                 <Setter TargetName="BreakDot" Property="Visibility" Value="Visible" />
+                                                 <Setter TargetName="BreakpointTag" Property="Visibility" Value="Visible" />
+                                                 <Setter TargetName="BreakpointEdge" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource NodeNoticeBrush}"/>
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding Disabled}" Value="True">
                                                  <Setter TargetName="DisabledTag" Property="Visibility" Value="Visible" />
-                                                 <Setter TargetName="NodeCard" Property="Opacity" Value="0.6" />
+                                                 <Setter TargetName="NodeCard" Property="Background" Value="{DynamicResource EditorDisabledChipBrush}"/>
+                                             <Setter TargetName="NodeTintLayer" Property="Opacity" Value="0"/>
+                                             <Setter TargetName="NodeTitle" Property="Foreground" Value="{DynamicResource DisabledForegroundBrush}"/>
+                                             <Setter TargetName="DisabledEdge" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource CompileDirtyBorderBrush}"/>
+                                                 <Setter TargetName="BreakpointTag" Property="Opacity" Value="0.82"/>
+                                                 <Setter TargetName="BreakpointEdge" Property="Visibility" Value="Collapsed"/>
+                                             <Setter TargetName="NodeSummary" Property="Foreground" Value="{DynamicResource DisabledForegroundBrush}"/>
                                                  <Setter TargetName="NodeNumberLabel" Property="Visibility" Value="Collapsed" />
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding ExecutionLabel}" Value="">
@@ -864,20 +1016,42 @@
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding ExecutionLabel}" Value="已暂停">
                                                  <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource NodeLogBrush}" />
+                                                 <Setter TargetName="FocusStroke" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="FocusStroke" Property="BorderBrush" Value="{DynamicResource NodeLogBrush}"/>
+                                                 <Setter TargetName="RunTagText" Property="Foreground" Value="{DynamicResource NodeLogBrush}"/>
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding ExecutionLabel}" Value="执行中">
-                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource NodeEntryBrush}" />
-                                                 <Setter TargetName="RunTag" Property="BorderBrush" Value="{DynamicResource NodeEntryBrush}" />
+                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}"/>
+                                                 <Setter TargetName="FocusStroke" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="FocusStroke" Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}"/>
+                                                 <Setter TargetName="RunTag" Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}"/>
+                                                 <Setter TargetName="RunTagText" Property="Foreground" Value="{DynamicResource EditorSelectedAccentBrush}"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding ExecutionLabel}" Value="已停止">
+                                                 <Setter TargetName="RunTagText" Property="Foreground" Value="{DynamicResource EditorMutedTextBrush}"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding ExecutionLabel}" Value="已跳过">
+                                                 <Setter TargetName="RunTagText" Property="Foreground" Value="{DynamicResource EditorMutedTextBrush}"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding ExecutionLabel}" Value="已处理">
+                                                 <Setter TargetName="RunTagText" Property="Foreground" Value="{DynamicResource NodeLogBrush}"/>
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding ExecutionLabel}" Value="失败">
                                                  <Setter TargetName="RunTagText" Property="Foreground" Value="{DynamicResource NodeNoticeBrush}" />
+                                                 <Setter TargetName="RunTag" Property="BorderBrush" Value="{DynamicResource NodeNoticeBrush}"/>
+                                                 <Setter TargetName="FocusStroke" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="FocusStroke" Property="BorderBrush" Value="{DynamicResource NodeNoticeBrush}"/>
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding ExecutionLabel}" Value="警告">
                                                  <Setter TargetName="RunTagText" Property="Foreground" Value="{DynamicResource NodeLogBrush}" />
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding CompactGraph, RelativeSource={RelativeSource AncestorType=controls:EditorSurfaceControl}}" Value="True">
                                                  <Setter TargetName="NodeNumberLabel" Property="Visibility" Value="Collapsed" />
+                                                 <Setter TargetName="StateFlags" Property="RenderTransform">
+                                                     <Setter.Value><ScaleTransform ScaleX="1.15" ScaleY="1.15"/></Setter.Value>
+                                                 </Setter>
                                                  <Setter TargetName="NodeTitle" Property="FontSize" Value="18" />
+                                                 <Setter TargetName="NodeSummary" Property="Visibility" Value="Visible"/>
                                                  <Setter TargetName="NodeSummary" Property="FontSize" Value="15" />
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding OverviewGraph, RelativeSource={RelativeSource AncestorType=controls:EditorSurfaceControl}}" Value="True">
@@ -885,7 +1059,9 @@
                                                  <Setter TargetName="NodeTitle" Property="FontSize" Value="21" />
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource EditorSelectionGlowBrush}" />
+                                                 <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="FocusStroke" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource EditorSelectionBorderBrush}"/>
                                              </DataTrigger>
                                          </DataTemplate.Triggers>
                                      </DataTemplate>
@@ -959,48 +1135,76 @@
                             <TextBox x:Name="QuickValueBox" Visibility="Collapsed" Panel.ZIndex="950" Width="178"
                                      Padding="8,4" FontSize="13" AutomationProperties.Name="节点快捷编辑"
                                      PreviewKeyDown="QuickValue_KeyDown" LostKeyboardFocus="QuickValue_LostFocus"/>
-                            <Border x:Name="NodePalette"
-                                    Visibility="Collapsed"
-                                    Width="330"
-                                    MaxHeight="540"
-                                    Background="{DynamicResource EditorPanelElevatedBrush}"
-                                    BorderBrush="{DynamicResource EditorSelectedBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="7"
-                                    Style="{StaticResource EditorPanelDropShadowStyle}"
+                            <Border x:Name="NodePalette" Visibility="Collapsed" Width="372" MaxHeight="538"
+                                    Background="{DynamicResource StudioMenuBrush}" BorderBrush="{DynamicResource StudioNodeStrokeBrush}"
+                                    BorderThickness="1" CornerRadius="11" Style="{StaticResource EditorPanelDropShadowStyle}"
                                     Panel.ZIndex="1000">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0" Text="添加节点" FontSize="13" Margin="12,9,12,0"
-                                               Foreground="{DynamicResource EditorTextBrightBrush}" FontWeight="SemiBold" />
-                                    <TextBox x:Name="NodePaletteSearchBox"
-                                             AutomationProperties.Name="节点搜索"
-                                             AutomationProperties.HelpText="输入节点名称、类别、TypeKey 或标签；上下键选择，Enter 创建，Esc 关闭"
-                                             KeyboardNavigation.TabIndex="22"
-                                             Grid.Row="1"
-                                             Margin="12,10,12,0"
-                                             Padding="8,4"
-                                             MinHeight="34"
-                                             Background="{DynamicResource EditorFieldCardBrush}"
-                                             Foreground="{DynamicResource EditorTextBrush}"
-                                             BorderBrush="{DynamicResource EditorSelectedBorderBrush}"
-                                             BorderThickness="1"
-                                             CaretBrush="{DynamicResource EditorTextBrush}"
-                                             TextChanged="NodePaletteSearchBox_TextChanged"
-                                             PreviewKeyDown="NodePaletteSearchBox_PreviewKeyDown"/>
-                                     <ScrollViewer Grid.Row="2"
-                                                   VerticalScrollBarVisibility="Auto"
-                                                   HorizontalScrollBarVisibility="Disabled"
-                                                   Margin="6,8,6,10"
-                                                   PreviewMouseWheel="NodePaletteScrollViewer_PreviewMouseWheel">
-                                        <StackPanel x:Name="NodePaletteContent">
-                                            <!-- 动态生成节点列表 -->
-                                        </StackPanel>
+                                    <DockPanel x:Name="PaletteHeading" Margin="14,11,14,0">
+                                        <TextBlock x:Name="PaletteCount" DockPanel.Dock="Right" FontSize="11.5" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource EditorMutedTextBrush}" Margin="6,0,0,0"/>
+                                        <TextBlock x:Name="PaletteTitle" Text="添加节点" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource EditorTextBrightBrush}" FontWeight="SemiBold" FontSize="13.5"/>
+                                    </DockPanel>
+                                    <Grid Grid.Row="1" Margin="11,9,11,6">
+                                        <TextBox x:Name="NodePaletteSearchBox" Margin="0" VerticalContentAlignment="Center" Padding="32,5,10,5"
+                                                 AutomationProperties.Name="节点搜索" KeyboardNavigation.TabIndex="22" MinHeight="34"
+                                                 AutomationProperties.HelpText="输入节点名、类型或关键词；上下键选择，Enter 创建，Esc 关闭"
+                                                 TextChanged="NodePaletteSearchBox_TextChanged" PreviewKeyDown="NodePaletteSearchBox_PreviewKeyDown"/>
+                                        <Path Width="14" Height="14" HorizontalAlignment="Left" Style="{StaticResource OutlineGlyph}" Margin="11,0,0,0"
+                                              Data="{StaticResource Glyph.Search}" Stroke="{DynamicResource EditorMutedTextBrush}" IsHitTestVisible="False"/>
+                                        <TextBlock Text="搜索名称、类型或关键词" Margin="36,0,8,0" FontSize="12"
+                                                   VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}" IsHitTestVisible="False">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=NodePaletteSearchBox}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                    <DockPanel x:Name="PaletteTabs" Grid.Row="2" Margin="10,0,10,4">
+                                        <CheckBox x:Name="PaletteMatchOnly" DockPanel.Dock="Right" Content="仅可连" VerticalAlignment="Center"
+                                                  Margin="4,0,2,0" FontSize="11.5" Visibility="Collapsed" Click="PaletteFilter_Click"/>
+                                        <WrapPanel Orientation="Horizontal">
+                                            <WrapPanel.Resources>
+                                                <Style TargetType="Button" BasedOn="{StaticResource PlainAction}">
+                                                    <Setter Property="MinHeight" Value="25"/>
+                                                    <Setter Property="Padding" Value="6,2"/>
+                                                    <Setter Property="Margin" Value="0,0,3,0"/>
+                                                    <Setter Property="FontSize" Value="12"/>
+                                                    <Setter Property="Focusable" Value="False"/>
+                                                </Style>
+                                            </WrapPanel.Resources>
+                                            <Button x:Name="PaletteAll" Tag="All" Content="全部" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteText" Tag="Text" Content="文本" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteMath" Tag="Math" Content="数学" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteData" Tag="Data" Content="数据" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteLogic" Tag="Flow" Content="流程" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteDevice" Tag="Device" Content="操作" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteStarred" Tag="Starred" Content="收藏" Click="PaletteFilter_Click"/>
+                                        </WrapPanel>
+                                    </DockPanel>
+                                    <ScrollViewer x:Name="PaletteScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                  Margin="6,0,5,6" PreviewMouseWheel="NodePaletteScrollViewer_PreviewMouseWheel">
+                                        <StackPanel x:Name="NodePaletteContent"/>
                                     </ScrollViewer>
+                                    <Border x:Name="PaletteFooter" Grid.Row="4" Padding="12,8"
+                                            BorderBrush="{DynamicResource EditorPanelBorderBrush}" BorderThickness="0,1,0,0">
+                                        <TextBlock Text="↑ ↓ 选择     Enter 添加     Ctrl+D 收藏     Esc 关闭" FontSize="11.5"
+                                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                    </Border>
                                 </Grid>
                             </Border>
                         </Canvas>
@@ -1041,6 +1245,42 @@
                                   PreviewLostKeyboardFocus="InspectorEditor_PreviewLostKeyboardFocus"
                                   PreviewKeyDown="InspectorEditor_PreviewKeyDown">
                         <StackPanel Margin="0,0,2,0">
+                            <Border x:Name="AnnotationTools" Visibility="Collapsed" Margin="0,0,0,12" Padding="10"
+                                    BorderBrush="{DynamicResource EditorPanelBorderBrush}" BorderThickness="1"
+                                    Background="{DynamicResource EditorFieldCardBrush}" CornerRadius="8">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,7">
+                                        <Button x:Name="FrameColor" Content="● 颜色" DockPanel.Dock="Right" Padding="4,2"
+                                                Style="{StaticResource PlainAction}" Click="FrameColor_Click" ToolTip="选择注释框颜色"/>
+                                        <TextBlock Text="注释框" VerticalAlignment="Center" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource EditorTextBrightBrush}"/>
+                                        <TextBlock x:Name="FrameSize" Margin="9,0,0,0" VerticalAlignment="Center" FontSize="11"
+                                                   Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                    </DockPanel>
+                                    <ComboBox x:Name="FrameChoice" DisplayMemberPath="Text" Margin="0,0,0,6"
+                                              AutomationProperties.Name="切换所属注释框" ToolTip="切换要编辑的内层或外层注释框"
+                                              SelectionChanged="FrameChoice_Changed"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="移除框" Padding="6,3" Click="RemoveAnnotation_Click"
+                                                ToolTip="只删除当前注释框，保留节点及其余注释框。"/>
+                                        <Button x:Name="SelectGroup" DockPanel.Dock="Right" Content="选整组" Padding="6,3"
+                                                Click="SelectGroup_Click" ToolTip="选择完全框入的节点"/>
+                                        <TextBox x:Name="AnnotationTitle" Margin="0,0,5,0" MaxLength="100" AutomationProperties.Name="注释框标题"
+                                                 KeyDown="AnnotationTitle_KeyDown" LostKeyboardFocus="AnnotationTitle_Commit"/>
+                                    </DockPanel>
+                                    <StackPanel x:Name="FrameOptions" Margin="0,8,0,0">
+                                        <DockPanel>
+                                            <Button x:Name="FitGroup" DockPanel.Dock="Right" Content="贴合内容" Padding="7,3" Click="FitGroup_Click"/>
+                                            <TextBlock x:Name="FrameContents" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12"
+                                                       Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                        </DockPanel>
+                                        <CheckBox x:Name="CarryGroup" Content="移动时带上节点与内框" Margin="0,9,0,0" Click="CarryGroup_Click"/>
+                                        <TextBlock Text="拖动标题移动，按住 Alt 只移动框。拖动边缘或角点调整大小。"
+                                                   TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"
+                                                   Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                             <Border Margin="0,0,0,12"
                                     Padding="0"
                                     Background="Transparent"
@@ -1065,41 +1305,113 @@
                                     </StackPanel>
                                     <ContentControl x:Name="ScriptPropertiesSummaryHost" Visibility="Collapsed"
                                                     HorizontalContentAlignment="Stretch"/>
-                                    <Border x:Name="NodeBasicsSection" BorderThickness="0,0,0,1"
-                                            BorderBrush="{DynamicResource EditorPanelBorderBrush}" Padding="0,2,0,12">
+                                    <Border x:Name="NodeBasicsSection" Padding="0,2,0,0">
                                         <StackPanel x:Name="NodeBasicsPanel">
-                                            <DockPanel Margin="0,0,0,9">
-                                                <TextBlock x:Name="NodeNumberTextBlock" DockPanel.Dock="Right" ToolTip="节点编号（只读）"
+                                            <DockPanel Margin="0,0,0,8">
+                                                <TextBlock x:Name="NodeNumberTextBlock" DockPanel.Dock="Right" ToolTip="节点编号或计算类型"
                                                            Foreground="{DynamicResource EditorMutedTextBrush}" VerticalAlignment="Center" FontSize="12"/>
                                                 <TextBlock x:Name="DetailsPanelTitleTextBlock" Text="节点属性"
-                                                           Style="{StaticResource EditorSectionHeaderTextStyle}" FontSize="14"/>
+                                                           Foreground="{DynamicResource EditorMutedTextBrush}" FontSize="12" VerticalAlignment="Center"/>
                                             </DockPanel>
                                             <TextBlock x:Name="InspectorHintTextBlock" Text="选择节点以编辑参数" Style="{StaticResource InspectorHelpTextStyle}"/>
-                                            <TextBox x:Name="NodeTitleTextBox" Margin="0,0,0,0" FontSize="14" FontWeight="SemiBold"
-                                                     ToolTip="节点名称" AutomationProperties.Name="节点名称" TextChanged="InspectorField_TextChanged"/>
+                                            <DockPanel>
+                                                <Grid x:Name="SelectedNodeGlyph" DataContext="{x:Null}" Width="32" Height="32"
+                                                      DockPanel.Dock="Left" Margin="0,0,6,0" Visibility="Collapsed">
+                                                    <Border CornerRadius="7" Background="{Binding Stroke, ElementName=SelectedIcon}" Opacity=".15"/>
+                                                    <Path x:Name="SelectedIcon" Width="18" Height="18" Style="{StaticResource GraphKindIcon}"/>
+                                                </Grid>
+                                                <TextBox x:Name="NodeTitleTextBox" Margin="0" FontSize="16" FontWeight="SemiBold"
+                                                         Padding="6,2" MinHeight="32" ToolTip="点击重命名" AutomationProperties.Name="节点名称"
+                                                         TextChanged="InspectorField_TextChanged">
+                                                    <TextBox.Style>
+                                                        <Style TargetType="TextBox" BasedOn="{StaticResource EditorInspectorTextBoxStyle}">
+                                                            <Setter Property="Background" Value="Transparent"/>
+                                                            <Setter Property="BorderBrush" Value="Transparent"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource EditorTextBrightBrush}"/>
+                                                            <Style.Triggers>
+                                                                <MultiTrigger>
+                                                                    <MultiTrigger.Conditions>
+                                                                        <Condition Property="IsEnabled" Value="True"/>
+                                                                        <Condition Property="IsMouseOver" Value="True"/>
+                                                                    </MultiTrigger.Conditions>
+                                                                    <Setter Property="Background" Value="{DynamicResource StudioFieldHoverBrush}"/>
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource EditorPanelBorderBrush}"/>
+                                                                </MultiTrigger>
+                                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}"/>
+                                                                </Trigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBox.Style>
+                                                </TextBox>
+                                            </DockPanel>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
                             </Border>
 
-                            <WrapPanel x:Name="NodeActions" Visibility="Collapsed" Margin="-1,0,-2,8">
-                                <Button Tag="DuplicateNodes" Content="复制一份" ToolTip="保留内部连线，原位复制" Padding="7,3" Click="MultiTool_Click"/>
-                                <Button Tag="CommentSelection" Content="注释" Padding="7,3" Click="MultiTool_Click"/>
-                                <Button Tag="ToggleDisabled" x:Name="DisableNodeButton" Content="禁用" Padding="7,3" Click="MultiTool_Click"/>
-                                <Button Tag="ToggleBreakpoint" x:Name="BreakpointButton" Content="断点" Padding="7,3" Click="MultiTool_Click"/>
-                            </WrapPanel>
-                            <StackPanel x:Name="AnnotationTools" Visibility="Collapsed" Margin="0,0,0,10">
-                                <DockPanel>
-                                    <Button DockPanel.Dock="Right" Content="移除" Padding="6,3" Click="RemoveAnnotation_Click"/>
-                                    <Button DockPanel.Dock="Right" Content="选整组" Padding="6,3" Click="SelectGroup_Click"/>
-                                    <TextBox x:Name="AnnotationTitle" Margin="0,0,5,0" MaxLength="100" AutomationProperties.Name="注释框标题"
-                                             KeyDown="AnnotationTitle_KeyDown" LostKeyboardFocus="AnnotationTitle_Commit"/>
-                                </DockPanel>
-                            </StackPanel>
+                            <Border x:Name="NodeActions" Visibility="Collapsed" Margin="0,-5,0,14" Padding="0,0,0,8"
+                                    BorderThickness="0,0,0,1" BorderBrush="{DynamicResource EditorPanelBorderBrush}">
+                                <UniformGrid Rows="1">
+                                    <Button x:Name="DuplicateNodeButton" Tag="DuplicateNodes" Content="复制" CommandParameter="{StaticResource Glyph.Duplicate}"
+                                            ToolTip="复制选中节点并保留内部连线" Style="{StaticResource InspectorTool}" Click="MultiTool_Click"/>
+                                    <Button Tag="CommentSelection" Content="注释" CommandParameter="{StaticResource Glyph.Comment}"
+                                            ToolTip="包围所选节点。按住 Alt 在画布空白处拖动，可自由绘制注释框。" Style="{StaticResource InspectorTool}" Click="MultiTool_Click"/>
+                                    <Button Tag="ToggleDisabled" x:Name="DisableNodeButton" Content="禁用" CommandParameter="{StaticResource Glyph.Power}"
+                                            ToolTip="切换节点的启用状态" Style="{StaticResource InspectorTool}" Click="MultiTool_Click"/>
+                                    <Button Tag="ToggleBreakpoint" x:Name="BreakpointButton" Content="设断点" CommandParameter="{StaticResource Glyph.Breakpoint}"
+                                            ToolTip="切换断点" Style="{StaticResource InspectorTool}" Click="MultiTool_Click"/>
+                                </UniformGrid>
+                            </Border>
+                            <Expander x:Name="NodeHelpPanel" Margin="0,0,0,10" Visibility="Collapsed"
+                                      FontSize="12" Header="节点说明" Foreground="{DynamicResource EditorTextBrush}">
+                                <Border Background="{DynamicResource EditorFieldCardBrush}" Padding="10,8" CornerRadius="6" Margin="0,5,0,0">
+                                    <TextBlock x:Name="NodeHelpText" TextWrapping="Wrap" LineHeight="20"
+                                               Foreground="{DynamicResource EditorTextBrush}"/>
+                                </Border>
+                            </Expander>
                             <Button x:Name="ParameterPickButton" Visibility="Collapsed" Padding="8,5" Margin="0,0,0,12"
                                     HorizontalAlignment="Stretch" Click="ParameterPick_Click" />
 
-                            <StackPanel x:Name="VariableEditor" Visibility="Collapsed">
+                            <DockPanel x:Name="ManualPositionNotice" DataContext="{x:Null}" Margin="0,0,0,10" Visibility="Collapsed">
+                                <Button x:Name="UseManualPosition" DockPanel.Dock="Right" Click="UseManualPosition_Click" Margin="3,0,0,0"
+                                        Padding="8,0" ContentTemplate="{StaticResource ActionCaption}" FontSize="11.5">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource PlainAction}">
+                                            <Setter Property="Content" Value="采用下方数值"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource EditorSelectedAccentBrush}"/>
+                                            <Setter Property="ToolTip" Value="明确使用下方数值，包括坐标 (0,0)"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasManualPosition}" Value="True">
+                                                    <Setter Property="Content" Value="取消指定"/>
+                                                    <Setter Property="ToolTip" Value="保留数值，恢复未设置位置状态"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <TextBlock TextWrapping="Wrap" VerticalAlignment="Center" FontSize="11.5">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="未设置位置，执行时会跳过"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource CompileDirtyBorderBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasManualPosition}" Value="True">
+                                                    <Setter Property="Text" Value="使用已指定的屏幕坐标"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource EditorMutedTextBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DockPanel>
+                            <StackPanel x:Name="VariableEditor" Visibility="Collapsed" Margin="0,0,0,12">
+                                <DockPanel Margin="0,0,0,10">
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource PlainAction}" x:Name="DefinitionAction"
+                                            Click="DefinitionAction_Click" Padding="7,4" Margin="7,0,0,0"/>
+                                    <Button x:Name="VariablePicker" Click="VariablePicker_Click" Content="选择已定义的变量 ▾"
+                                            ToolTip="切换此节点引用的变量" Margin="0" Padding="6,4"/>
+                                </DockPanel>
                                 <TextBlock Text="变量名" Style="{StaticResource InspectorFieldLabelStyle}"/>
                                 <TextBox x:Name="VariableName" MaxLength="64" Margin="0,4,0,12" TextChanged="Variable_Changed"
                                          AutomationProperties.Name="变量名"/>
@@ -1114,12 +1426,104 @@
                                               SelectionChanged="Variable_Changed" AutomationProperties.Name="变量类型"/>
                                 </Grid>
                                 <TextBlock x:Name="VariableLiteralLabel" Style="{StaticResource InspectorFieldLabelStyle}"/>
-                                <TextBox x:Name="VariableLiteral" Margin="0,4,0,6" TextChanged="Variable_Changed" AutomationProperties.Name="变量值"/>
+                                <TextBox x:Name="VariableLiteral" Margin="0,4,0,6" TextChanged="Variable_Changed" AutomationProperties.Name="变量值"
+                                         TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto"/>
+                                <Button x:Name="EditVariableArray" Click="EditVariableArray_Click" Margin="0,2,0,6"
+                                        Content="编辑数组元素…" Padding="8,5" Visibility="Collapsed"/>
                                 <TextBlock x:Name="VariableValidation" Foreground="{DynamicResource CompileDirtyBorderBrush}" FontSize="12" TextWrapping="Wrap" />
                                 <TextBlock x:Name="VariableHelp" Margin="0,6,0,6" Foreground="{DynamicResource EditorMutedTextBrush}"
                                            FontSize="12" TextWrapping="Wrap" />
-                                <TextBlock Text="同名同作用域共用值。编辑名称只改变此节点的引用。并行分支读取快照，修改互不影响。"
+                                <TextBlock x:Name="VariableTip" Text="同名同作用域共用值。并行分支读取各自的快照。"
                                            FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                            </StackPanel>
+                            <StackPanel x:Name="CollectionPanel" Margin="0,0,0,12" Visibility="Collapsed">
+                                <Button x:Name="ConvertLoop" Content="转为 For 范围循环" Margin="0" Click="ConvertLoop_Click"
+                                        ToolTip="使用开始索引 0、结束索引 次数−1、步长 1，保留循环体、完成和结束条件。"/>
+                                <Grid x:Name="KindPanel" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1.25*"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="元素类型" VerticalAlignment="Center" Style="{StaticResource InspectorFieldLabelStyle}"/>
+                                    <ComboBox Grid.Column="1" x:Name="ElementTypeBox" DisplayMemberPath="Label" Margin="0"
+                                              AutomationProperties.Name="元素类型" SelectionChanged="ElementType_Changed"/>
+                                </Grid>
+                                <WrapPanel x:Name="ArrayFields"/>
+                                <UniformGrid x:Name="ArrayActions" Columns="2" Margin="0,5,0,0">
+                                    <Button Content="遍历并打印" x:Name="EachAction" Padding="4,5" Margin="0,0,3,0" Click="ExpandLoop_Click"
+                                            ToolTip="创建遍历数组、格式化文本和日志。不替换已有的执行线。"/>
+                                    <Button Content="按范围取值" x:Name="RangeAction" Padding="4,5" Margin="3,0,0,0" Click="ExpandLoop_Click"
+                                            ToolTip="创建从 0 到末尾索引的 For 循环和取值、打印节点。可修改索引和步长。"/>
+                                </UniformGrid>
+                                <DockPanel x:Name="LoopSampleBar" Margin="0,3,0,0" Visibility="Collapsed">
+                                    <Button DockPanel.Dock="Right" Click="LoopSample_Click" x:Name="LoopSample" Margin="6,0,0,0"
+                                            Padding="8,4" VerticalAlignment="Top" Content="试算索引"
+                                            ToolTip="仅预览输入与计划索引，不运行循环体。随机值会重新抽取。"/>
+                                    <TextBlock x:Name="LoopEstimate" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"
+                                               Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
+                                </DockPanel>
+                                <TextBlock x:Name="IterationHint" Margin="0,7,0,1" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                            </StackPanel>
+                            <StackPanel x:Name="FormatActionPanel" Margin="0,0,0,12" Visibility="Collapsed">
+                                <Button x:Name="FormatShortcut" Style="{StaticResource PlainAction}" Margin="0"
+                                        Background="{DynamicResource EditorSectionHeaderAccentBrush}"
+                                        Foreground="{DynamicResource EditorSelectedAccentBrush}"
+                                        ContentTemplate="{StaticResource ActionCaption}" Click="FormatShortcut_Click"/>
+                            </StackPanel>
+                            <StackPanel x:Name="FormatPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                                <DockPanel Margin="0,0,0,6">
+                                    <Button x:Name="FormatInsert" Content="＋ 参数" DockPanel.Dock="Right"
+                                            AutomationProperties.Name="在光标处插入参数"
+                                            MinHeight="26" Margin="4,0,0,0" Padding="8,2" FontSize="12"
+                                            Click="FormatInsert_Click" ToolTip="在光标处插入一个新的命名参数"/>
+                                    <Button x:Name="FormatExample" Content="找图示例" DockPanel.Dock="Right" FontSize="12"
+                                            MinHeight="26" Padding="8,2" Margin="2,0" Click="FormatExample_Click"
+                                            ToolTip="替换为两行找图模板，保留同名参数的值与连线。"/>
+                                    <TextBlock Text="文本模板" VerticalAlignment="Center" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource EditorTextBrightBrush}"/>
+                                </DockPanel>
+                                <TextBox x:Name="FormatTemplateBox" AutomationProperties.Name="格式化文本模板"
+                                         AcceptsReturn="True" TextWrapping="Wrap" MinLines="3" MaxLines="10"
+                                         MaxLength="8192" VerticalScrollBarVisibility="Auto"
+                                         Padding="10,8" Margin="0" FontSize="13.5" SpellCheck.IsEnabled="False"
+                                         TextChanged="FormatTemplateBox_TextChanged"/>
+                                <TextBlock x:Name="FormatError" TextWrapping="Wrap" Visibility="Collapsed" FontSize="12"
+                                           Foreground="{DynamicResource ValidationErrorBrush}" Margin="0,5,0,0"/>
+                                <TextBlock Text="输入 {名称} 自动生成引脚，同名参数只需连接一次。"
+                                           Style="{StaticResource InspectorHelpTextStyle}" Margin="0,6,0,0"/>
+                                <Expander Header="可用格式" Margin="0,5,0,0" FontSize="12">
+                                    <TextBlock TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource EditorMutedTextBrush}"
+                                               Text="{}{x} 或 {名字}　显示原值&#x0a;{结果:成功|失败}　按布尔值选文字&#x0a;{数值:F2}　保留两位小数&#x0a;{编号:D3}　整数补零，如 007&#x0a;{比例:P1}　将 0.8 显示为百分比&#x0a;{坐标:X}、{坐标:Y}　取横纵坐标&#x0a;{时间:HH:mm:ss}　接当前时间&#x0a;{{ 和 }} 显示单个花括号。参数名区分大小写。"/>
+                                </Expander>
+                                <Border x:Name="UnusedBox" Margin="0,7,0,0" Visibility="Collapsed" Padding="9" CornerRadius="6"
+                                        Background="{DynamicResource CompileDirtyBackgroundBrush}">
+                                    <StackPanel>
+                                        <TextBlock x:Name="UnusedText" TextWrapping="Wrap" FontSize="12"
+                                                   Foreground="{DynamicResource CompileDirtyBorderBrush}"/>
+                                        <Button x:Name="DropUnused" Margin="0,7,0,0" Content="移除未用参数和连线" FontSize="12"
+                                                Padding="6,3" ToolTip="仅移除模板不再引用的参数和对应连线，可撤销。" Click="DropUnused_Click"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel x:Name="ValueTools" Visibility="Collapsed" Margin="0,0,0,12">
+                                <TextBlock x:Name="ToolDescription" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,9"
+                                           Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                <Border Background="{DynamicResource EditorFieldCardBrush}" BorderThickness="1" CornerRadius="7"
+                                        BorderBrush="{DynamicResource EditorPanelBorderBrush}" Padding="10,7,10,10">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="ToolTestButton" Content="试算" MinHeight="25" Padding="10,2"
+                                                    Style="{StaticResource PlainAction}" FontSize="12" DockPanel.Dock="Right"
+                                                    Foreground="{DynamicResource EditorSelectedAccentBrush}"
+                                                    Background="{DynamicResource EditorSectionHeaderAccentBrush}"
+                                                    Click="ToolTest_Click" ToolTip="只计算数据节点，不触发任何执行动作。"/>
+                                            <TextBlock x:Name="ToolPreviewLabel" VerticalAlignment="Center" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource EditorTextBrush}" FontSize="12"/>
+                                        </DockPanel>
+                                        <TextBox x:Name="ToolPreview" IsReadOnly="True" IsUndoEnabled="False" BorderThickness="0"
+                                                 TextWrapping="Wrap" Margin="0,6,0,0" Padding="0" AcceptsReturn="True"
+                                                 MaxHeight="160" VerticalScrollBarVisibility="Auto" Background="Transparent"
+                                                 AutomationProperties.Name="计算预览"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                             <ContentControl x:Name="StructuredInspectorHost"
                                             Visibility="Collapsed"
@@ -1132,7 +1536,7 @@
                                                     <Border Style="{StaticResource EditorInspectorSectionStyle}"
                                                             Margin="0,0,0,10"
                                                             Padding="10">
-                                                        <Expander IsExpanded="{Binding IsExpanded}" Header="{Binding Title}" Margin="0,0,0,8">
+                                                        <Expander IsExpanded="{Binding IsExpanded}" Header="{Binding Title}" Margin="0,0,0,0">
                                                             <Expander.HeaderTemplate>
                                                                 <DataTemplate>
                                                                     <TextBlock Text="{Binding}" Style="{StaticResource InspectorSectionTitleStyle}" />
@@ -1143,8 +1547,54 @@
                                                                 <ItemsControl.ItemTemplate>
                                                                     <DataTemplate>
                                                                         <StackPanel Margin="0,0,0,9">
+                                                                            <StackPanel.Style>
+                                                                                <Style TargetType="StackPanel">
+                                                                                    <Style.Triggers>
+                                                                                        <MultiDataTrigger>
+                                                                                            <MultiDataTrigger.Conditions>
+                                                                                                <Condition Binding="{Binding Key}" Value="position_y"/>
+                                                                                                <Condition Binding="{Binding Linked}" Value="True"/>
+                                                                                            </MultiDataTrigger.Conditions>
+                                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                        </MultiDataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </StackPanel.Style>
                                                                             <TextBlock Text="{Binding Label}"
                                                                                        Style="{StaticResource InspectorFieldLabelStyle}" />
+                                                                            <DockPanel Margin="0,4,0,0">
+                                                                                <DockPanel.Style>
+                                                                                    <Style TargetType="DockPanel">
+                                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                        <Style.Triggers>
+                                                                                            <DataTrigger Binding="{Binding Linked}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                                                        </Style.Triggers>
+                                                                                    </Style>
+                                                                                </DockPanel.Style>
+                                                                                <Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="0" Width="30"
+                                                                                        Style="{StaticResource PlainAction}" ToolTip="断开连接并恢复手动值"
+                                                                                        AutomationProperties.Name="断开连接" Tag="Disconnect" Click="LinkedValue_Click">
+                                                                                    <Path Data="{StaticResource Glyph.Close}" Style="{StaticResource OutlineGlyph}" Width="12" Height="12"/>
+                                                                                </Button>
+                                                                                <Button Margin="0" Style="{StaticResource PlainAction}" Tag="Locate" Click="LinkedValue_Click"
+                                                                                        FontSize="12" Background="{DynamicResource EditorSectionHeaderAccentBrush}"
+                                                                                        ToolTip="定位输入节点" HorizontalContentAlignment="Stretch">
+                                                                                    <DockPanel>
+                                                                                        <Path DockPanel.Dock="Right" Style="{StaticResource OutlineGlyph}" Width="12" Height="12"
+                                                                                              Data="{StaticResource Glyph.ArrowUpRight}" Stroke="{DynamicResource EditorSelectedAccentBrush}" Margin="6,0,0,0"/>
+                                                                                        <TextBlock Text="{Binding SourceCaption}" FontSize="12" VerticalAlignment="Center"
+                                                                                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
+                                                                                    </DockPanel>
+                                                                                </Button>
+                                                                            </DockPanel>
+                                                                            <StackPanel>
+                                                                                <StackPanel.Style>
+                                                                                    <Style TargetType="StackPanel">
+                                                                                        <Style.Triggers>
+                                                                                            <DataTrigger Binding="{Binding Linked}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                                                        </Style.Triggers>
+                                                                                    </Style>
+                                                                                </StackPanel.Style>
                                                                             <controls:NumericUpDown Value="{Binding NumericValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                                                                     Minimum="{Binding Minimum}" IntegerOnly="{Binding IntegerOnly}"
                                                                                                     Maximum="{Binding Maximum}"
@@ -1189,7 +1639,7 @@
                                                                                       IsEnabled="{Binding IsEnabled}"
                                                                                       Margin="0,4,0,0">
                                                                                 <ComboBox.Style>
-                                                                                    <Style TargetType="ComboBox">
+                                                                                    <Style TargetType="ComboBox" BasedOn="{StaticResource EditorInspectorComboBoxStyle}">
                                                                                         <Setter Property="Visibility" Value="Collapsed" />
                                                                                         <Style.Triggers>
                                                                                             <DataTrigger Binding="{Binding IsEnum}" Value="True">
@@ -1210,7 +1660,7 @@
                                                                                         <Setter Property="Content" Value="否  ·  False" />
                                                                                         <Style.Triggers>
                                                                                             <Trigger Property="IsChecked" Value="True"><Setter Property="Content" Value="是  ·  True" /></Trigger>
-                                                                                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Content" Value="由上游输入" /></Trigger>
+                                                                                            <DataTrigger Binding="{Binding IsEnabled}" Value="False"><Setter Property="Content" Value="由上游输入" /></DataTrigger>
                                                                                             <DataTrigger Binding="{Binding IsBoolean}" Value="True">
                                                                                                 <Setter Property="Visibility" Value="Visible" />
                                                                                             </DataTrigger>
@@ -1218,11 +1668,13 @@
                                                                                     </Style>
                                                                                 </CheckBox.Style>
                                                                             </CheckBox>
+                                                                            </StackPanel>
                                                                             <TextBlock Text="{Binding HelpText}" TextWrapping="Wrap" Margin="0,4,0,0">
                                                                                 <TextBlock.Style>
                                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource InspectorHelpTextStyle}">
                                                                                         <Style.Triggers>
                                                                                             <DataTrigger Binding="{Binding HelpText}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                                    <DataTrigger Binding="{Binding HelpText}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
                                                                                         </Style.Triggers>
                                                                                     </Style>
                                                                                 </TextBlock.Style>
@@ -1240,9 +1692,57 @@
                                     </DataTemplate>
                                 </ContentControl.ContentTemplate>
                                 <ContentControl.Content>
-                                    <Binding Path="StructuredInspector" RelativeSource="{RelativeSource AncestorType={x:Type UserControl}}" />
+                                    <Binding />
                                 </ContentControl.Content>
                             </ContentControl>
+
+                            <DockPanel x:Name="NumericSourceRow" Visibility="Collapsed" Margin="0,0,0,12">
+                                <Button DockPanel.Dock="Right" x:Name="NumericSourceOptions" Click="NumericSourceOptions_Click"
+                                        Margin="4,0,0,0" Width="33" Padding="0" Background="{DynamicResource EditorSectionHeaderAccentBrush}"
+                                        ToolTip="选择其他随机值" AutomationProperties.Name="随机值类型">
+                                    <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Chevron}" Width="11" Height="11"/>
+                                </Button>
+                                <Button x:Name="NumericSourceButton" Content="连接随机整数" Click="NumericSource_Click"
+                                        ContentTemplate="{StaticResource ActionCaption}" Margin="0" Padding="8,5"
+                                        Foreground="{DynamicResource EditorSelectedAccentBrush}"
+                                        Background="{DynamicResource EditorSectionHeaderAccentBrush}"/>
+                            </DockPanel>
+                            <StackPanel x:Name="NumberTools" Visibility="Collapsed" Margin="0,0,0,10">
+                                <TextBlock x:Name="NumberHint" Foreground="{DynamicResource EditorTextBrush}" TextWrapping="Wrap"
+                                           Margin="0,0,0,7" LineHeight="19"/>
+                                <TextBlock x:Name="NumberError" Foreground="{DynamicResource ValidationErrorBrush}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Margin="0,0,0,7"/>
+                                <DockPanel Margin="0,5,0,3">
+                                    <Button DockPanel.Dock="Right" x:Name="SampleMany" Content="抽样 64 次" Click="SampleNumber_Click" Margin="7,0,0,0" Padding="12,5"/>
+                                    <Button x:Name="SampleOne" Content="抽取一次" Style="{StaticResource PrimaryAction}"
+                                            Click="SampleNumber_Click" Margin="0" Padding="8,5"/>
+                                </DockPanel>
+                                <Border x:Name="SampleResult" Background="{DynamicResource StudioSubtleBrush}"
+                                        Visibility="Collapsed" CornerRadius="8" Margin="0,10,0,3" Padding="13,10">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="SampleMode" DockPanel.Dock="Right" Style="{StaticResource PlainAction}"
+                                                    Padding="6,0" MinHeight="24" FontSize="11.5" ContentTemplate="{StaticResource ActionCaption}"
+                                                    Foreground="{DynamicResource EditorSelectedAccentBrush}" Click="SampleMode_Click"
+                                                    Content="查看分布" Visibility="Collapsed" ToolTip="切换视图，不重新抽取"/>
+                                            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" x:Name="SampleCaption" Text="预览"
+                                                       FontSize="11.5" Margin="0,0,7,0" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                            <TextBlock x:Name="SampleValue" TextTrimming="CharacterEllipsis"
+                                                       FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
+                                        </DockPanel>
+                                        <UniformGrid x:Name="SamplePlot" Rows="1" Margin="0,6,0,4"/>
+                                        <DockPanel x:Name="FrequencyAxis" Visibility="Collapsed" Margin="0,0,0,4">
+                                            <TextBlock x:Name="SampleLow" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                            <TextBlock DockPanel.Dock="Right" x:Name="SampleHigh" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                            <TextBlock Text="出现次数" HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="SampleSummary" Foreground="{DynamicResource EditorMutedTextBrush}"
+                                                   FontSize="11.5" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="SamplingHint" TextWrapping="Wrap" FontSize="12" LineHeight="19"
+                                           Margin="0,7,0,0" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                            </StackPanel>
 
                             <StackPanel x:Name="ParameterInspectorPanel"
                                         Style="{StaticResource EditorInspectorPanelSectionStyle}"
@@ -1313,7 +1813,23 @@
                                     <TextBox x:Name="FindImageSourcePathTextBox" Margin="0,0,6,0" AutomationProperties.Name="源图片路径" TextChanged="InspectorField_TextChanged" />
                                 </DockPanel>
                                 <TextBlock Text="相似度阈值" Style="{StaticResource InspectorFieldLabelStyle}" />
-                                <DockPanel Margin="0,4,0,12">
+                                <DockPanel x:Name="ThresholdLink" Visibility="Collapsed" Margin="0,4,0,12">
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource PlainAction}" Padding="6,0"
+                                            ToolTip="断开并恢复手动阈值" Click="ThresholdUnlink_Click" AutomationProperties.Name="断开阈值连线">
+                                        <Path Data="{StaticResource Glyph.Close}" Width="11" Height="11" Style="{StaticResource OutlineGlyph}"/>
+                                    </Button>
+                                    <Button x:Name="ThresholdProducer" Padding="9,3" Margin="0,0,4,0" Background="{DynamicResource EditorSectionHeaderAccentBrush}"
+                                            ToolTip="定位阈值来源，输入按 1～100 的百分比取整" Click="ThresholdLocate_Click"
+                                            HorizontalContentAlignment="Stretch">
+                                        <DockPanel>
+                                            <Path DockPanel.Dock="Right" Data="{StaticResource Glyph.ArrowUpRight}" Width="12" Height="12"
+                                                  Style="{StaticResource OutlineGlyph}" Stroke="{DynamicResource EditorSelectedAccentBrush}"/>
+                                            <TextBlock x:Name="ThresholdSourceText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
+                                        </DockPanel>
+                                    </Button>
+                                </DockPanel>
+                                <DockPanel x:Name="ThresholdEditor" Margin="0,4,0,12">
                                     <TextBlock DockPanel.Dock="Right" Text="%" Foreground="{DynamicResource EditorMutedTextBrush}" VerticalAlignment="Center"/>
                                     <TextBox x:Name="FindImageThresholdTextBox" DockPanel.Dock="Right" Width="52" Margin="6,0,4,0" TextAlignment="Center"
                                              AutomationProperties.Name="相似度百分比" TextChanged="InspectorField_TextChanged" />
@@ -1382,7 +1898,7 @@
                                     <CheckBox x:Name="RepeatImageTest" DockPanel.Dock="Right" Content="连续" Margin="12,0,0,0" VerticalAlignment="Center"
                                               ToolTip="每次识别完成后等待 300 ms，最多连续测试 60 秒，不执行后续节点。"/>
                                     <Button x:Name="TestImageButton" HorizontalAlignment="Stretch" Content="测试识别"
-                                            Background="{DynamicResource EditorSectionHeaderAccentBrush}" Padding="8,5" Click="TestImage_Click"/>
+                                            Padding="8,5" Click="TestImage_Click"/>
                                 </DockPanel>
                                 <TextBlock x:Name="ImageTestResult" Foreground="{DynamicResource EditorMutedTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                                 <controls:ImageMatchPreview x:Name="MatchPreview" Height="112" Visibility="Collapsed" Margin="0,8,0,0" />
@@ -1725,7 +2241,12 @@
                                 <TextBox x:Name="CommonText2Box" Margin="0,4,0,10" TextChanged="InspectorField_TextChanged" />
 
                                 <TextBlock x:Name="CommonText3Label" Text="文本 3" Foreground="{DynamicResource EditorTextBrush}" />
-                                <TextBox x:Name="CommonText3Box" Margin="0,4,0,10" TextChanged="InspectorField_TextChanged" />
+                                <DockPanel Visibility="{Binding Visibility, ElementName=CommonText3Box}" Margin="0,4,0,10">
+                                    <Button x:Name="WaitSourceBrowse" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,3" Content="浏览…"
+                                            Visibility="{Binding Visibility, ElementName=CommonEnumPanel}"
+                                            IsEnabled="{Binding IsEnabled, ElementName=CommonText3Box}" Click="BrowseFindImageSourcePath_Click"/>
+                                    <TextBox x:Name="CommonText3Box" Margin="0" TextChanged="InspectorField_TextChanged" />
+                                </DockPanel>
 
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -1764,27 +2285,144 @@
                     </ScrollViewer>
                 </Border>
 
-                <StackPanel x:Name="FirstStepHint" Grid.Column="2" Panel.ZIndex="550"
-                            HorizontalAlignment="Center" VerticalAlignment="Top" Margin="8,22,8,0" Visibility="Collapsed">
-                    <Button x:Name="FirstStepButton" Content="＋ 添加第一步" Click="FirstStep_Click"
-                            Padding="14,6" Background="{DynamicResource EditorSectionHeaderAccentBrush}"
-                            BorderBrush="{DynamicResource EditorSelectedBorderBrush}" HorizontalAlignment="Center"/>
-                    <TextBlock x:Name="FirstStepDescription" Text="选中的节点会自动连接到开始节点" Margin="4,6,4,0"
-                               Foreground="{DynamicResource EditorMutedTextBrush}" TextWrapping="Wrap" TextAlignment="Center"/>
-                </StackPanel>
-                <Border x:Name="GraphSearchBar" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top"
-                        Margin="10" Background="{DynamicResource EditorPanelElevatedBrush}" BorderBrush="{DynamicResource EditorPanelBorderBrush}"
-                        BorderThickness="1" Padding="5" CornerRadius="6" Width="350" Visibility="Collapsed" Panel.ZIndex="600">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <TextBlock x:Name="GraphSearchCount" Margin="6,0" VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}"/>
-                            <Button Content="↑" Padding="4,0" Width="26" Click="SearchPrevious_Click" ToolTip="上一项 (Shift+Enter)" />
-                            <Button Content="↓" Padding="4,0" Width="26" Click="SearchNext_Click" ToolTip="下一项 (Enter)" />
-                            <Button Content="×" Padding="4,0" Width="26" Click="SearchClose_Click" ToolTip="关闭 (Esc)" />
+                <Border x:Name="FrameDrawHint" Grid.Column="2" Panel.ZIndex="1100" Background="{DynamicResource EditorPanelElevatedBrush}"
+                        BorderBrush="{DynamicResource EditorSelectedBorderBrush}" BorderThickness="1" CornerRadius="7"
+                        Margin="8,14" VerticalAlignment="Top" HorizontalAlignment="Center" IsHitTestVisible="False"
+                        Padding="12,7" Visibility="Collapsed">
+                    <TextBlock Text="拖动框出注释区域  ·  Esc 取消" TextWrapping="Wrap" Foreground="{DynamicResource EditorTextBrush}"/>
+                </Border>
+                <Canvas x:Name="FirstStepHint" Grid.Column="2" Panel.ZIndex="550" ClipToBounds="True" Visibility="Collapsed">
+                    <Line x:Name="FirstStepWire" Stroke="{DynamicResource EditorExecutionPinBrush}"
+                          StrokeThickness="1.5" StrokeDashArray="4 4" IsHitTestVisible="False" Opacity="0.8"/>
+                    <Button x:Name="FirstStepButton" Click="FirstStep_Click" Height="76" Width="190" Margin="0"
+                            Padding="12" Cursor="Hand" ToolTip="选择第一个动作并自动连线">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Grid>
+                                    <Border x:Name="FirstFill" Background="{DynamicResource EditorPanelElevatedBrush}" CornerRadius="9"/>
+                                    <Rectangle x:Name="FirstOutline" StrokeDashArray="4 3" StrokeThickness="1"
+                                               RadiusX="9" RadiusY="9" Stroke="{DynamicResource EditorSelectedAccentBrush}"/>
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Grid>
+                                <ControlTemplate.Triggers>
+                                    <MultiTrigger>
+                                        <MultiTrigger.Conditions>
+                                            <Condition Property="IsEnabled" Value="True"/>
+                                            <Condition Property="IsMouseOver" Value="True"/>
+                                        </MultiTrigger.Conditions>
+                                        <Setter TargetName="FirstFill" Property="Background" Value="{DynamicResource EditorSectionHeaderAccentBrush}"/>
+                                        <Setter TargetName="FirstOutline" Property="StrokeDashArray" Value="1 0"/>
+                                    </MultiTrigger>
+                                    <MultiTrigger>
+                                        <MultiTrigger.Conditions>
+                                            <Condition Property="IsEnabled" Value="True"/>
+                                            <Condition Property="IsPressed" Value="True"/>
+                                        </MultiTrigger.Conditions>
+                                        <Setter TargetName="FirstFill" Property="Background" Value="{DynamicResource EditorListSelectedBrush}"/>
+                                    </MultiTrigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                        <Setter TargetName="FirstOutline" Property="StrokeThickness" Value="2"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Add}" Width="14" Height="14"
+                                      StrokeThickness="1.7" Stroke="{DynamicResource AccentBrush}"/>
+                                <TextBlock x:Name="FirstStepTitle" Text="添加第一步" Margin="7,0,0,0" FontSize="14"
+                                           FontWeight="SemiBold" Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
+                            </StackPanel>
+                            <TextBlock x:Name="FirstStepDescription" Text="选择动作后自动连线" Margin="0,5,0,0" FontSize="12"
+                                       Foreground="{DynamicResource EditorMutedTextBrush}" TextAlignment="Center"/>
                         </StackPanel>
-                        <TextBox x:Name="GraphSearchBox" TextChanged="Search_TextChanged" PreviewKeyDown="Search_KeyDown"
-                                 AutomationProperties.Name="按节点名称、编号或内容搜索" ToolTip="按节点名称、编号或内容搜索" />
-                    </DockPanel>
+                    </Button>
+                </Canvas>
+                <Border x:Name="GraphSearchBar" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="12" Background="{DynamicResource EditorPanelElevatedBrush}" BorderBrush="{DynamicResource InputBorderBrush}"
+                        BorderThickness="1" Padding="7" CornerRadius="9" Width="368" Visibility="Collapsed" Panel.ZIndex="600">
+                    <StackPanel>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <TextBlock x:Name="GraphSearchCount" FontSize="11" Margin="7,0,4,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                                <Button x:Name="SearchPreviousButton" Style="{StaticResource PlainAction}" Padding="4,0" Width="25"
+                                        Click="SearchPrevious_Click" AutomationProperties.Name="上一个节点" ToolTip="上一项 (Shift+Enter)">
+                                    <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Chevron}" Width="11" Height="11"
+                                          RenderTransformOrigin="0.5,0.5"><Path.RenderTransform><RotateTransform Angle="180"/></Path.RenderTransform></Path>
+                                </Button>
+                                <Button x:Name="SearchNextButton" Style="{StaticResource PlainAction}" Padding="4,0" Width="25"
+                                        Click="SearchNext_Click" AutomationProperties.Name="下一个节点" ToolTip="下一项 (Enter)">
+                                    <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Chevron}" Width="11" Height="11"/>
+                                </Button>
+                                <Button Style="{StaticResource PlainAction}" Padding="4,0" Width="25" Click="SearchClose_Click"
+                                        ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭节点查找">
+                                    <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Close}" Width="11" Height="11"/>
+                                </Button>
+                            </StackPanel>
+                            <Grid>
+                                <TextBox x:Name="GraphSearchBox" TextChanged="Search_TextChanged" PreviewKeyDown="Search_KeyDown"
+                                         Padding="28,2,5,2" Height="31" MinHeight="0" FontSize="12"
+                                         AutomationProperties.Name="按节点名称、编号或内容搜索"
+                                         ToolTip="搜索名称、编号、类型、注释、引脚和最近一次运行值。空格可组合条件。"/>
+                                <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Search}" HorizontalAlignment="Left"
+                                      Width="13" Height="13" Margin="9,0,0,0" Stroke="{DynamicResource EditorMutedTextBrush}" IsHitTestVisible="False"/>
+                                <TextBlock x:Name="GraphSearchHint" Text="查找当前图中的节点" Margin="28,0,4,0" VerticalAlignment="Center"
+                                           IsHitTestVisible="False" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                            </Grid>
+                        </DockPanel>
+                        <WrapPanel x:Name="SearchSuggestions" Margin="0,6,0,0">
+                            <WrapPanel.Resources>
+                                <Style TargetType="Button" BasedOn="{StaticResource PlainAction}">
+                                    <Setter Property="FontSize" Value="11.5"/>
+                                    <Setter Property="MinHeight" Value="24"/>
+                                    <Setter Property="Padding" Value="9,2"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource EditorMutedTextBrush}"/>
+                                    <Setter Property="Background" Value="{DynamicResource EditorFieldCardBrush}"/>
+                                    <Setter Property="Margin" Value="2,0,4,2"/>
+                                    <EventSetter Event="Click" Handler="SearchSuggestion_Click"/>
+                                </Style>
+                            </WrapPanel.Resources>
+                            <Button Content="断点"/>
+                            <Button Content="已禁用"/>
+                            <Button Content="纯运算"/>
+                            <Button Content="有注释"/>
+                        </WrapPanel>
+                        <ListBox x:Name="GraphSearchResults" Template="{StaticResource WorkspaceListTemplate}" Visibility="Collapsed" BorderThickness="0" Background="Transparent"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                 MaxHeight="177" Margin="0,6,0,0" AutomationProperties.Name="节点查找结果"
+                                 HorizontalContentAlignment="Stretch" PreviewKeyDown="Search_KeyDown">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Height="35" Padding="7,0" HorizontalContentAlignment="Stretch"
+                                            Selector.IsSelected="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Mode=OneWay}"
+                                            Style="{StaticResource PlainAction}" Click="SearchResult_Click" ToolTip="{Binding Description}">
+                                        <DockPanel>
+                                            <Path Style="{StaticResource GraphKindIcon}" Width="14" Height="14" Margin="0,0,8,0"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding NodeNumber}" FontSize="11" Margin="7,0,0,0"
+                                                       Foreground="{DynamicResource EditorMutedTextBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Title}" MaxWidth="150" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"
+                                                       FontWeight="SemiBold" Foreground="{DynamicResource EditorTextBrightBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Description}" TextTrimming="CharacterEllipsis" FontSize="11"
+                                                       Foreground="{DynamicResource EditorMutedTextBrush}" VerticalAlignment="Center"
+                                                       MaxHeight="17" LineHeight="17"/>
+                                        </DockPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
                 </Border>
                 <Border x:Name="ExecutionFrozenOverlay" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                         Background="{DynamicResource EditorChromeBrush}" BorderBrush="{DynamicResource EditorSelectedBorderBrush}"

@@ -6,6 +6,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Automation;
 using System.Windows.Shapes;
 using AutomationStudioWpf.Services;
+using AutomationStudioWpf.Controls;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfButton = System.Windows.Controls.Button;
 using WpfCursors = System.Windows.Input.Cursors;
@@ -29,6 +30,13 @@ public sealed class SettingsWindow : Window
     private readonly WpfTextBox _accentTextBox;
     private readonly WpfRectangle _accentPreview;
     private readonly WpfTextBox _accentOpacityTextBox;
+    private readonly System.Windows.Controls.Slider _intensity;
+    private readonly System.Windows.Controls.CheckBox _followAccent;
+    private readonly WorkflowPreview _darkSample = new() { Scene = PreviewScene.Appearance, Height = 102 };
+    private readonly WorkflowPreview _lightSample = new() { Scene = PreviewScene.Appearance, Height = 102 };
+    private readonly List<(WpfButton Button, string Color)> _presets = [];
+    private bool _changingColor;
+    private bool _syncStrength;
     private readonly Border _darkThemeCard;
     private readonly Border _lightThemeCard;
     private readonly WpfRadioButton _closeMinimizeRadio;
@@ -41,6 +49,10 @@ public sealed class SettingsWindow : Window
     private string? _capturingShortcut;
     private bool _applied;
     private bool _previewed;
+    private readonly System.Windows.Threading.DispatcherTimer _previewTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(100),
+    };
 
     public SettingsWindow(Window owner, AppSettings currentSettings, Func<AppSettings, bool> apply)
     {
@@ -48,21 +60,33 @@ public sealed class SettingsWindow : Window
         _draft = currentSettings.Clone();
         _draft.Normalize();
         _baselineSettings = _draft.Clone();
+        _previewTimer.Tick += (_, _) =>
+        {
+            _previewTimer.Stop();
+            if (IsVisible && !_applied) AppThemeService.Apply(_draft);
+        };
         Closed += (_, _) =>
         {
+            _previewTimer.Stop();
             if (_previewed && !_applied) AppThemeService.Apply(_baselineSettings);
         };
 
         Owner = owner;
         Title = "设置";
-        Width = 900;
-        Height = 680;
-        MinWidth = 760;
-        MinHeight = 560;
+        Width = Math.Min(916, SystemParameters.WorkArea.Width - 28);
+        Height = Math.Min(692, SystemParameters.WorkArea.Height - 28);
+        MinWidth = 728;
+        MinHeight = 458;
+        FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontSize = 13;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = WpfBrushes.Transparent;
+        SetResourceReference(ForegroundProperty, "EditorTextBrush");
         ResizeMode = ResizeMode.CanResizeWithGrip;
         ShowInTaskbar = false;
         Icon = WindowIconHelper.AppIcon;
@@ -80,7 +104,7 @@ public sealed class SettingsWindow : Window
                 Color = Colors.Black,
             },
         };
-        SetResource(root, Border.BackgroundProperty, "EditorPanelBackgroundBrush");
+        SetResource(root, Border.BackgroundProperty, "EditorPanelElevatedBrush");
         SetResource(root, Border.BorderBrushProperty, "EditorPanelBorderBrush");
 
         var layout = new DockPanel { LastChildFill = true };
@@ -94,13 +118,13 @@ public sealed class SettingsWindow : Window
         DockPanel.SetDock(buttonBar, Dock.Bottom);
         layout.Children.Add(buttonBar);
 
-        var contentLayout = new Grid { Margin = new Thickness(16, 12, 16, 14) };
-        contentLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
-        contentLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        var contentLayout = new Grid();
+        contentLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(186) });
+        contentLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
         contentLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var interfacePage = new StackPanel();
-        interfacePage.Children.Add(BuildPageHeader("界面", "主题、强调色与编辑器的视觉层级"));
+        interfacePage.Children.Add(BuildPageHeader("外观", "选择亮暗风格，直接预览画布、连线和属性面板。"));
         var windowPage = new StackPanel();
         windowPage.Children.Add(BuildPageHeader("窗口行为", "控制关闭窗口后的运行策略"));
         var shortcutPage = BuildShortcutPage();
@@ -110,9 +134,10 @@ public sealed class SettingsWindow : Window
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0, 0, 0, 0),
         };
-        SetResource(pageHost, Border.BackgroundProperty, "EditorPanelBackgroundBrush");
+        SetResource(pageHost, Border.BackgroundProperty, "EditorPanelElevatedBrush");
         var pageScroll = new ScrollViewer
         {
+            Padding = new Thickness(26, 19, 24, 20),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
@@ -125,37 +150,32 @@ public sealed class SettingsWindow : Window
         contentLayout.Children.Add(pageHost);
         layout.Children.Add(contentLayout);
 
-        var themeCard = BuildCard("主题", "选择编辑器的整体明暗风格，切换后立即预览。", out var themeCardBody);
-        var themeRows = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+        var themeRows = new Grid { Margin = new Thickness(0, 0, 0, 20) };
         themeRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         themeRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         themeRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _darkThemeRadio = new WpfRadioButton
-        {
-            Content = "暗色主题",
-            IsChecked = _draft.ThemeMode == AppThemeMode.Dark,
-            Visibility = Visibility.Collapsed,
-        };
-        AutomationProperties.SetName(_darkThemeRadio, "暗色主题");
-        _lightThemeRadio = new WpfRadioButton
-        {
-            Content = "亮色主题",
-            IsChecked = _draft.ThemeMode == AppThemeMode.Light,
-            Visibility = Visibility.Collapsed,
-        };
-        AutomationProperties.SetName(_lightThemeRadio, "亮色主题");
-        themeRows.Children.Add(_darkThemeRadio);
-        themeRows.Children.Add(_lightThemeRadio);
-        _darkThemeCard = BuildThemeChoiceCard("暗色", "石墨灰", "#17191C", "#292C30", "#54C9B8", _darkThemeRadio);
-        Grid.SetColumn(_darkThemeCard, 0);
-        themeRows.Children.Add(_darkThemeCard);
-        _lightThemeCard = BuildThemeChoiceCard("亮色", "雾灰白", "#F2F3F1", "#F7F8F6", "#2F6FEB", _lightThemeRadio);
+        _darkThemeRadio = new WpfRadioButton { GroupName = "Appearance", IsChecked = _draft.ThemeMode == AppThemeMode.Dark };
+        _lightThemeRadio = new WpfRadioButton { GroupName = "Appearance", IsChecked = _draft.ThemeMode == AppThemeMode.Light };
+        _darkThemeCard = BuildThemeChoiceCard("暗色", "夜幕", _darkSample, _darkThemeRadio);
+        _lightThemeCard = BuildThemeChoiceCard("亮色", "瓷白", _lightSample, _lightThemeRadio);
         Grid.SetColumn(_lightThemeCard, 2);
+        themeRows.Children.Add(_darkThemeCard);
         themeRows.Children.Add(_lightThemeCard);
-        themeCardBody.Children.Add(themeRows);
-        interfacePage.Children.Add(themeCard);
+        interfacePage.Children.Add(themeRows);
 
-        var accentCard = BuildCard("强调色", "用于选中态、焦点边框、提示和主要操作按钮。", out var accentCardBody);
+        var accentHead = new DockPanel();
+        _followAccent = new System.Windows.Controls.CheckBox
+        {
+            Content = "跟随主题", IsChecked = _draft.FollowThemeAccent, VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "暗色与亮色各用独立的默认强调色。输入颜色或点选色样可自定义。"
+        };
+        DockPanel.SetDock(_followAccent, Dock.Right);
+        accentHead.Children.Add(_followAccent);
+        accentHead.Children.Add(new TextBlock { Text = "强调色", FontWeight = FontWeights.SemiBold, FontSize = 15 });
+        interfacePage.Children.Add(accentHead);
+        var accentCardBody = new StackPanel();
+        interfacePage.Children.Add(accentCardBody);
+
         var accentGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
         accentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
         accentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -167,7 +187,7 @@ public sealed class SettingsWindow : Window
         _accentTextBox = new WpfTextBox
         {
             Text = _draft.AccentColor,
-            MinWidth = 180,
+            MinWidth = 96,
             Margin = new Thickness(0, 0, 10, 0),
         };
         AutomationProperties.SetName(_accentTextBox, "强调色颜色值");
@@ -217,14 +237,24 @@ public sealed class SettingsWindow : Window
         AutomationProperties.SetHelpText(resetButton, "恢复默认颜色和透明度");
         resetButton.Click += (_, _) =>
         {
-            _accentTextBox.Text = "#54C9B8";
+            SetFollowAccent(true);
             SetOpacityPercent(62);
             ApplyLivePreviewIfValid();
         };
         Grid.SetColumn(resetButton, 4);
         accentGrid.Children.Add(resetButton);
 
-        _accentTextBox.TextChanged += (_, _) => ApplyLivePreviewIfValid();
+        _accentTextBox.TextChanged += (_, _) =>
+        {
+            if (_changingColor) return;
+            SetFollowAccent(false);
+            ApplyLivePreviewIfValid();
+        };
+        _followAccent.Click += (_, _) =>
+        {
+            SetFollowAccent(_followAccent.IsChecked == true);
+            ApplyLivePreviewIfValid();
+        };
         accentCardBody.Children.Add(accentGrid);
 
         _accentValidationText = new TextBlock
@@ -242,7 +272,7 @@ public sealed class SettingsWindow : Window
         opacityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         opacityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         opacityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        opacityGrid.Children.Add(BuildLabel("透明度"));
+        opacityGrid.Children.Add(BuildLabel("选中强度"));
 
         _accentOpacityTextBox = new WpfTextBox
         {
@@ -266,29 +296,53 @@ public sealed class SettingsWindow : Window
         Grid.SetColumn(percentText, 2);
         opacityGrid.Children.Add(percentText);
 
-        var opacityHint = new TextBlock
+        _intensity = new System.Windows.Controls.Slider
         {
-            Text = "范围 18-100%，数值越低越柔和",
-            Margin = new Thickness(12, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
+            Minimum = 18, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true,
+            Value = _draft.AccentOpacity * 100, Margin = new Thickness(16, 0, 0, 0),
+            Style = (Style)FindResource("WorkbenchSlider"),
+            VerticalAlignment = WpfVerticalAlignment.Center,
         };
-        SetResource(opacityHint, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-        Grid.SetColumn(opacityHint, 3);
-        opacityGrid.Children.Add(opacityHint);
+        AutomationProperties.SetName(_intensity, "选中背景与光晕强度");
+        _intensity.ValueChanged += (_, _) =>
+        {
+            if (_syncStrength) return;
+            SetOpacityPercent(_intensity.Value);
+            // Update the miniatures immediately; coalesce expensive repaints
+            // of any large graphs behind this window while dragging.
+            ApplyLivePreviewIfValid(deferCanvas: true);
+        };
+        Grid.SetColumn(_intensity, 3);
+        opacityGrid.Children.Add(_intensity);
         accentCardBody.Children.Add(opacityGrid);
 
         var presetRow = new WrapPanel
         {
             Margin = new Thickness(0, 12, 0, 0),
         };
-        AddPresetButton(presetRow, "雾蓝", "#7C8DFF");
-        AddPresetButton(presetRow, "蓝", "#4FA3FF");
-        AddPresetButton(presetRow, "湖青", "#5FB7C8");
-        AddPresetButton(presetRow, "鼠尾草", "#7AA874");
-        AddPresetButton(presetRow, "柔紫", "#B8A7FF");
-        AddPresetButton(presetRow, "玫瑰", "#D98BA6");
-        accentCardBody.Children.Add(presetRow);
-        interfacePage.Children.Add(accentCard);
+        AddPresetButton(presetRow, "靛蓝", "#637FF1");
+        AddPresetButton(presetRow, "天青", "#429BE3");
+        AddPresetButton(presetRow, "薄荷", "#54C9B8");
+        AddPresetButton(presetRow, "青柠", "#87BE68");
+        AddPresetButton(presetRow, "琥珀", "#EBA74A");
+        AddPresetButton(presetRow, "珊瑚", "#F37D78");
+        AddPresetButton(presetRow, "藤紫", "#AD8AF1");
+        AddPresetButton(presetRow, "石墨", "#76849E");
+        accentCardBody.Children.Insert(0, presetRow);
+        var accentHelp = new TextBlock
+        {
+            Text = "强调色用于主操作、选中区域和焦点。过浅或过深的颜色会自动调整显示对比度。",
+            Margin = new Thickness(0, 14, 0, 0), FontSize = 12, TextWrapping = TextWrapping.Wrap,
+        };
+        SetResource(accentHelp, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
+        accentCardBody.Children.Add(accentHelp);
+
+        var canvas = new WrapPanel { Margin = new Thickness(0, 17, 0, 0) };
+        canvas.Children.Add(AppearanceChoice("画布背景", _draft.CanvasPattern,
+            selected => _draft.CanvasPattern = selected, "点阵", "细网格", "纯色"));
+        canvas.Children.Add(AppearanceChoice("节点色彩", _draft.NodeTint,
+            selected => _draft.NodeTint = selected, "柔和", "标准", "鲜明"));
+        interfacePage.Children.Add(canvas);
 
         var closeSection = BuildFlatSection("关闭窗口时", "选择点击右上角关闭按钮后的行为。", out var closeSectionBody);
         _closeMinimizeRadio = BuildOptionRadio(
@@ -316,16 +370,19 @@ public sealed class SettingsWindow : Window
         {
             for (var index = 0; index < categoryButtons.Count; index++)
                 KeyboardNavigation.SetTabIndex(categoryButtons[index], index + 1);
-            categoryButtons[0].Click += (_, _) => SelectCategory(0, categoryNavigation, interfacePage, windowPage, shortcutPage);
-            categoryButtons[1].Click += (_, _) => SelectCategory(1, categoryNavigation, interfacePage, windowPage, shortcutPage);
-            categoryButtons[2].Click += (_, _) => SelectCategory(2, categoryNavigation, interfacePage, windowPage, shortcutPage);
+            foreach (var (button, index) in categoryButtons.Select((item, i) => (item, i)))
+                button.Click += (_, _) =>
+                {
+                    SelectCategory(index, categoryNavigation, interfacePage, windowPage, shortcutPage);
+                    pageScroll.ScrollToTop();
+                };
         }
 
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
 
         Content = root;
-        _darkThemeRadio.Checked += (_, _) => ApplyLivePreviewIfValid();
-        _lightThemeRadio.Checked += (_, _) => ApplyLivePreviewIfValid();
+        _darkThemeRadio.Checked += (_, _) => SelectTheme();
+        _lightThemeRadio.Checked += (_, _) => SelectTheme();
         _closeMinimizeRadio.Checked += (_, _) => ApplyLivePreviewIfValid();
         _closeExitRadio.Checked += (_, _) => ApplyLivePreviewIfValid();
         _accentOpacityTextBox.LostFocus += (_, _) => CommitOpacityText();
@@ -473,96 +530,88 @@ public sealed class SettingsWindow : Window
         UpdateApplyButtonState();
     }
 
-    private Border BuildThemeChoiceCard(string title, string subtitle, string rootColor, string panelColor, string accentColor, WpfRadioButton targetRadio)
+    private Border BuildThemeChoiceCard(string title, string subtitle, WorkflowPreview preview, WpfRadioButton option)
     {
+        var content = new StackPanel();
         var card = new Border
         {
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12),
-            Cursor = WpfCursors.Hand,
+            CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1.5),
+            Padding = new Thickness(8), Cursor = WpfCursors.Hand, Child = content,
             ToolTip = $"切换到{title}主题",
         };
-        SetResource(card, Border.BackgroundProperty, "EditorFieldCardBrush");
-        SetResource(card, Border.BorderBrushProperty, "EditorPanelBorderBrush");
-        card.MouseLeftButtonDown += (_, _) =>
+        content.Children.Add(preview);
+        option.Content = $"{title}   ·   {subtitle}";
+        option.FontSize = 13;
+        option.FontWeight = FontWeights.SemiBold;
+        option.Margin = new Thickness(0, 9, 0, 2);
+        AutomationProperties.SetName(option, title + "主题");
+        content.Children.Add(option);
+        card.MouseLeftButtonUp += (_, e) =>
         {
-            targetRadio.IsChecked = true;
-            ApplyLivePreviewIfValid();
+            option.Focus();
+            option.IsChecked = true;
+            e.Handled = true;
         };
-
-        var stack = new StackPanel();
-        var header = new DockPanel { LastChildFill = true };
-        var check = new TextBlock
-        {
-            Text = "●",
-            FontSize = 14,
-            Margin = new Thickness(0, 0, 8, 0),
-            VerticalAlignment = WpfVerticalAlignment.Center,
-        };
-        SetResource(check, TextBlock.ForegroundProperty, "EditorSelectedAccentBrush");
-        header.Children.Add(check);
-        var titleText = new TextBlock
-        {
-            Text = title,
-            FontWeight = FontWeights.Bold,
-            FontSize = 14,
-        };
-        SetResource(titleText, TextBlock.ForegroundProperty, "EditorTextBrightBrush");
-        header.Children.Add(titleText);
-        stack.Children.Add(header);
-
-        var subtitleText = new TextBlock
-        {
-            Text = subtitle,
-            FontSize = 11,
-            Margin = new Thickness(22, 2, 0, 10),
-        };
-        SetResource(subtitleText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-        stack.Children.Add(subtitleText);
-
-        var preview = new Border
-        {
-            Height = 82,
-            CornerRadius = new CornerRadius(10),
-            Background = BrushFrom(rootColor),
-            Padding = new Thickness(10),
-        };
-        var previewGrid = new Grid();
-        previewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
-        previewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-        previewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        previewGrid.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            Background = BrushFrom(panelColor),
-        });
-
-        var lines = new StackPanel
-        {
-            VerticalAlignment = WpfVerticalAlignment.Center,
-        };
-        lines.Children.Add(new Border { Height = 8, Width = 72, CornerRadius = new CornerRadius(4), Background = BrushFrom(accentColor), HorizontalAlignment = WpfHorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) });
-        lines.Children.Add(new Border { Height = 6, Width = 120, CornerRadius = new CornerRadius(3), Background = BrushFrom("#9AA4B2"), HorizontalAlignment = WpfHorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 7) });
-        lines.Children.Add(new Border { Height = 6, Width = 92, CornerRadius = new CornerRadius(3), Background = BrushFrom("#C4CBD5"), HorizontalAlignment = WpfHorizontalAlignment.Left });
-        Grid.SetColumn(lines, 2);
-        previewGrid.Children.Add(lines);
-        preview.Child = previewGrid;
-        stack.Children.Add(preview);
-
-        card.Child = stack;
         return card;
+    }
+
+    private FrameworkElement AppearanceChoice<T>(string title, T current, Action<T> change, params string[] labels)
+        where T : struct, Enum
+    {
+        var group = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 22, 8),
+        };
+        var label = BuildLabel(title);
+        label.Width = 72;
+        group.Children.Add(label);
+        var options = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        var shell = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(3), Child = options };
+        SetResource(shell, Border.BackgroundProperty, "InputBackgroundBrush");
+        group.Children.Add(shell);
+        int index = 0;
+        foreach (var item in Enum.GetValues<T>())
+        {
+            var option = new WpfRadioButton
+            {
+                Style = (Style)FindResource("AppearanceSegment"), GroupName = typeof(T).Name, Tag = item,
+                Content = labels[index++], IsChecked = current.Equals(item),
+            };
+            AutomationProperties.SetName(option, $"{title}：{option.Content}");
+            option.Checked += (_, _) => { change(item); ApplyLivePreviewIfValid(); };
+            options.Children.Add(option);
+        }
+        return group;
+    }
+
+    private void SelectTheme()
+    {
+        _draft.ThemeMode = _lightThemeRadio.IsChecked == true ? AppThemeMode.Light : AppThemeMode.Dark;
+        if (_draft.FollowThemeAccent == true) SetFollowAccent(true);
+        ApplyLivePreviewIfValid();
+    }
+
+    private void SetFollowAccent(bool follow)
+    {
+        _draft.FollowThemeAccent = follow;
+        _followAccent.IsChecked = follow;
+        if (!follow) return;
+        _changingColor = true;
+        try { _accentTextBox.Text = AppThemeService.DefaultAccent(_draft.ThemeMode); }
+        finally { _changingColor = false; }
     }
 
     private Border BuildTitleBar()
     {
         var titleBar = new Border
         {
-            Padding = new Thickness(18, 14, 14, 12),
+            Padding = new Thickness(20, 10, 12, 10),
+            BorderThickness = new Thickness(0, 0, 0, 1),
             CornerRadius = new CornerRadius(14, 14, 0, 0),
         };
-        SetResource(titleBar, Border.BackgroundProperty, "EditorChromeBrush");
+        SetResource(titleBar, Border.BackgroundProperty, "EditorPanelElevatedBrush");
+        SetResource(titleBar, Border.BorderBrushProperty, "EditorPanelBorderBrush");
         titleBar.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ButtonState == MouseButtonState.Pressed)
@@ -573,26 +622,18 @@ public sealed class SettingsWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var titleStack = new StackPanel();
-        titleStack.Children.Add(new TextBlock
+        var title = new TextBlock
         {
-            Text = "设置",
-            FontSize = 20,
-            FontWeight = FontWeights.Bold,
-        });
-        titleStack.Children.Add(new TextBlock
-        {
-            Text = "主题、窗口行为与快捷键",
-            FontSize = 12,
-            Margin = new Thickness(0, 4, 0, 0),
-        });
-        SetResource(titleStack.Children[0], TextBlock.ForegroundProperty, "EditorTextBrightBrush");
-        SetResource(titleStack.Children[1], TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-        grid.Children.Add(titleStack);
+            Text = "工作台设置", FontSize = 16, FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        SetResource(title, TextBlock.ForegroundProperty, "EditorTextBrightBrush");
+        grid.Children.Add(title);
 
         var closeButton = new WpfButton
         {
             Content = "×",
+            Style = (Style)FindResource("PlainAction"),
             Width = 34,
             Height = 30,
             Padding = new Thickness(0),
@@ -616,8 +657,8 @@ public sealed class SettingsWindow : Window
             Padding = new Thickness(18, 10, 18, 14),
             BorderThickness = new Thickness(0, 1, 0, 0),
         };
-        SetResource(bar, Border.BackgroundProperty, "EditorChromeBrush");
-        SetResource(bar, Border.BorderBrushProperty, "EditorSectionHeaderBrush");
+        SetResource(bar, Border.BackgroundProperty, "EditorPanelElevatedBrush");
+        SetResource(bar, Border.BorderBrushProperty, "EditorPanelBorderBrush");
 
         var layout = new Grid();
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -626,7 +667,7 @@ public sealed class SettingsWindow : Window
         _settingsStatusText = new TextBlock
         {
             Text = "主题即时预览。应用后保存，直接关闭则还原。",
-            FontSize = 11,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
         SetResource(_settingsStatusText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
@@ -635,6 +676,7 @@ public sealed class SettingsWindow : Window
         var applyButton = new WpfButton
         {
             Content = "应用并关闭",
+            Style = (Style)FindResource("PrimaryAction"),
             MinWidth = 112,
             Height = 32,
             Margin = new Thickness(16, 0, 0, 0),
@@ -736,7 +778,7 @@ public sealed class SettingsWindow : Window
 
     private StackPanel BuildPageHeader(string title, string description)
     {
-        var header = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var header = new StackPanel { Margin = new Thickness(0, 0, 0, 17) };
         var titleText = new TextBlock
         {
             Text = title,
@@ -764,83 +806,35 @@ public sealed class SettingsWindow : Window
 
     private Border BuildCategoryNavigation()
     {
-        var border = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(4),
-        };
+        var border = new Border { BorderThickness = new Thickness(0, 0, 1, 0), Padding = new Thickness(12, 19, 12, 8) };
         SetResource(border, Border.BackgroundProperty, "EditorPanelBackgroundBrush");
         SetResource(border, Border.BorderBrushProperty, "EditorPanelBorderBrush");
-
         var navigation = new StackPanel();
-        var heading = new TextBlock
-        {
-            Text = "设置",
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(10, 8, 10, 8),
-            HorizontalAlignment = WpfHorizontalAlignment.Stretch,
-            TextAlignment = TextAlignment.Left,
-        };
-        SetResource(heading, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-        navigation.Children.Add(heading);
-        navigation.Children.Add(CreateCategoryButton("界面", "主题与颜色"));
-        navigation.Children.Add(CreateCategoryButton("窗口行为", "关闭与后台运行"));
-        navigation.Children.Add(CreateCategoryButton("快捷键", "查看、修改和检查占用"));
+        navigation.Children.Add(CreateCategoryButton("界面", "主题与颜色", "Sun"));
+        navigation.Children.Add(CreateCategoryButton("窗口行为", "关闭与后台运行", "Window"));
+        navigation.Children.Add(CreateCategoryButton("快捷键", "编辑和检查组合键", "Keys"));
         border.Child = navigation;
         return border;
     }
 
-    private WpfButton CreateCategoryButton(string title, string description)
+    private WpfButton CreateCategoryButton(string title, string description, string icon)
     {
-        var titleText = new TextBlock
-        {
-            Text = title,
-            FontWeight = FontWeights.SemiBold,
-            TextAlignment = TextAlignment.Left,
-            HorizontalAlignment = WpfHorizontalAlignment.Stretch,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap,
-        };
-        var descriptionText = new TextBlock
-        {
-            Text = description,
-            FontSize = 11,
-            Margin = new Thickness(0, 2, 0, 0),
-            TextAlignment = TextAlignment.Left,
-            HorizontalAlignment = WpfHorizontalAlignment.Stretch,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap,
-        };
-        SetResource(titleText, TextBlock.ForegroundProperty, "EditorTextBrush");
-        SetResource(descriptionText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
-
-        var text = new StackPanel
-        {
-            HorizontalAlignment = WpfHorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        text.Children.Add(titleText);
-        text.Children.Add(descriptionText);
-
-        var content = text;
+        var content = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
         var button = new WpfButton
         {
-            Content = content,
-            HorizontalContentAlignment = WpfHorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            BorderThickness = new Thickness(1),
-            MinHeight = 52,
-            Padding = new Thickness(12, 8, 12, 8),
-            Margin = new Thickness(0, 0, 0, 6),
-            Tag = title,
+            Content = content, Tag = title, ToolTip = description, HorizontalContentAlignment = WpfHorizontalAlignment.Left,
+            Padding = new Thickness(13, 8, 13, 8), Margin = new Thickness(0, 0, 0, 5),
+            FontSize = 13, MinHeight = 39, BorderThickness = new Thickness(0),
         };
-        button.HorizontalAlignment = WpfHorizontalAlignment.Stretch;
+        var art = new System.Windows.Shapes.Path { Data = (Geometry)FindResource("Glyph." + icon),
+            Style = (Style)FindResource("OutlineGlyph"), Width = 15, Height = 15 };
+        var caption = new TextBlock { Text = title == "界面" ? "外观" : title, Margin = new Thickness(10,0,0,0),
+            FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        art.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding("Foreground") { Source = button });
+        caption.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = button });
+        content.Children.Add(art);
+        content.Children.Add(caption);
         AutomationProperties.SetName(button, title);
-        AutomationProperties.SetHelpText(button, description);
-        SetResource(button, WpfButton.BackgroundProperty, "EditorPanelBackgroundBrush");
-        SetResource(button, WpfButton.BorderBrushProperty, "EditorPanelBorderBrush");
         return button;
     }
 
@@ -850,9 +844,11 @@ public sealed class SettingsWindow : Window
         for (int i = 0; i < buttons.Count; i++)
         {
             bool selected = i == index;
+            System.Windows.Controls.Primitives.Selector.SetIsSelected(buttons[i], selected);
             SetResource(buttons[i], WpfButton.BackgroundProperty, selected ? "EditorListSelectedBrush" : "EditorPanelBackgroundBrush");
             SetResource(buttons[i], WpfButton.BorderBrushProperty, selected ? "EditorSelectedBorderBrush" : "EditorPanelBorderBrush");
-            SetResource(buttons[i], WpfButton.ForegroundProperty, selected ? "EditorSelectionTextBrush" : "EditorTextBrush");
+            SetResource(buttons[i], WpfButton.ForegroundProperty, selected ? "EditorSelectedAccentBrush" : "EditorTextBrush");
+            buttons[i].FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
 
         }
 
@@ -966,19 +962,22 @@ public sealed class SettingsWindow : Window
 
     private void AddPresetButton(WpfPanel parent, string label, string color)
     {
+        var dot = new Ellipse { Width = 21, Height = 21, Fill = BrushFrom(color) };
         var button = new WpfButton
         {
-            Content = label,
-            MinWidth = 46,
-            Height = 28,
-            Margin = new Thickness(parent.Children.Count == 0 ? 0 : 8, 0, 0, 0),
-            ToolTip = color,
+            Content = dot,
+            Width = 36, Height = 36, Padding = new Thickness(2),
+            Margin = new Thickness(0, 0, 7, 0), Tag = color,
+            ToolTip = $"{label}  {color}",
         };
+        AutomationProperties.SetName(button, $"强调色：{label}");
         button.Click += (_, _) =>
         {
+            SetFollowAccent(false);
             _accentTextBox.Text = color;
-            RefreshAccentPreview();
+            ApplyLivePreviewIfValid();
         };
+        _presets.Add((button, color));
         parent.Children.Add(button);
     }
 
@@ -1003,14 +1002,17 @@ public sealed class SettingsWindow : Window
             ValidateShortcutDraft();
             return false;
         }
-        _accentTextBox.Text = _draft.AccentColor;
+        _changingColor = true;
+        try { _accentTextBox.Text = _draft.AccentColor; }
+        finally { _changingColor = false; }
         SetOpacityPercent(_draft.AccentOpacity * 100);
         _applied = _apply(_draft.Clone());
         return _applied;
     }
 
-    private void ApplyLivePreviewIfValid()
+    private void ApplyLivePreviewIfValid(bool deferCanvas = false)
     {
+        _previewTimer.Stop();
         RefreshAccentPreview();
         UpdateThemeCards();
         if (!AppThemeService.TryParseColor(_accentTextBox.Text, out var accent))
@@ -1027,7 +1029,8 @@ public sealed class SettingsWindow : Window
         _draft.WindowCloseAction = ReadWindowCloseAction();
         _draft.Normalize();
         _previewed = true;
-        AppThemeService.Apply(_draft);
+        if (deferCanvas) _previewTimer.Start();
+        else AppThemeService.Apply(_draft);
         ValidateShortcutDraft();
         UpdateApplyButtonState();
     }
@@ -1040,6 +1043,9 @@ public sealed class SettingsWindow : Window
         bool validColor = AppThemeService.TryParseColor(_accentTextBox.Text, out _);
         bool changed = validColor
             && (_draft.ThemeMode != _baselineSettings.ThemeMode
+                || _draft.NodeTint != _baselineSettings.NodeTint
+            || _draft.CanvasPattern != _baselineSettings.CanvasPattern
+            || _draft.FollowThemeAccent != _baselineSettings.FollowThemeAccent
                 || !string.Equals(_draft.AccentColor, _baselineSettings.AccentColor, StringComparison.OrdinalIgnoreCase)
                 || Math.Abs(_draft.AccentOpacity - _baselineSettings.AccentOpacity) > 0.0001
             || _draft.WindowCloseAction != _baselineSettings.WindowCloseAction
@@ -1076,8 +1082,18 @@ public sealed class SettingsWindow : Window
     {
         if (AppThemeService.TryParseColor(_accentTextBox.Text, out var color))
         {
-            byte alpha = (byte)Math.Round(255 * ReadAccentOpacity());
-            _accentPreview.Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(alpha, color.R, color.G, color.B));
+            string hex = AppThemeService.ToHex(color);
+            _accentPreview.Fill = BrushFrom(hex);
+            string? custom = _draft.FollowThemeAccent == true ? null : hex;
+            _darkSample.ShowTheme(AppThemeMode.Dark, custom, ReadAccentOpacity(), _draft.CanvasPattern, _draft.NodeTint);
+            _lightSample.ShowTheme(AppThemeMode.Light, custom, ReadAccentOpacity(), _draft.CanvasPattern, _draft.NodeTint);
+            foreach (var item in _presets)
+            {
+                bool active = item.Color == custom;
+                System.Windows.Controls.Primitives.Selector.SetIsSelected(item.Button, active);
+                SetResource(item.Button, WpfButton.BorderBrushProperty, active ? "EditorSelectedAccentBrush" : "EditorPanelBorderBrush");
+                SetResource(item.Button, WpfButton.BackgroundProperty, active ? "EditorListSelectedBrush" : "EditorPanelElevatedBrush");
+            }
         }
         else
         {
@@ -1116,7 +1132,7 @@ public sealed class SettingsWindow : Window
 
     private double ReadAccentOpacity()
     {
-        if (double.TryParse(_accentOpacityTextBox.Text.Trim(), out var textPercent))
+        if (double.TryParse(_accentOpacityTextBox.Text.Trim(), out var textPercent) && double.IsFinite(textPercent))
             return Math.Clamp(textPercent / 100.0, 0.18, 1.0);
 
         return Math.Clamp(_draft.AccentOpacity, 0.18, 1.0);
@@ -1133,11 +1149,14 @@ public sealed class SettingsWindow : Window
     {
         var clamped = Math.Clamp(percent, 18, 100);
         _accentOpacityTextBox.Text = Math.Round(clamped).ToString("0");
+        _syncStrength = true;
+        try { _intensity.Value = clamped; }
+        finally { _syncStrength = false; }
     }
 
     private void CommitOpacityText()
     {
-        if (!double.TryParse(_accentOpacityTextBox.Text.Trim(), out var percent))
+        if (!double.TryParse(_accentOpacityTextBox.Text.Trim(), out var percent) || !double.IsFinite(percent))
         {
             SetOpacityPercent(_draft.AccentOpacity * 100);
             RefreshAccentPreview();

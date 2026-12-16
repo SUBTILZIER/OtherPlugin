@@ -13,7 +13,7 @@ public partial class NumericUpDown : WpfUserControl
     public static readonly DependencyProperty MinimumProperty = DependencyProperty.Register(nameof(Minimum), typeof(double), typeof(NumericUpDown), new PropertyMetadata(double.MinValue));
     public static readonly DependencyProperty MaximumProperty = DependencyProperty.Register(nameof(Maximum), typeof(double), typeof(NumericUpDown), new PropertyMetadata(double.MaxValue));
     public static readonly DependencyProperty StepProperty = DependencyProperty.Register(nameof(Step), typeof(double), typeof(NumericUpDown), new PropertyMetadata(1d));
-    public static readonly DependencyProperty FormatProperty = DependencyProperty.Register(nameof(Format), typeof(string), typeof(NumericUpDown), new PropertyMetadata("0.##"));
+    public static readonly DependencyProperty FormatProperty = DependencyProperty.Register(nameof(Format), typeof(string), typeof(NumericUpDown), new PropertyMetadata("G", OnValueChanged));
     public static readonly DependencyProperty UnitProperty = DependencyProperty.Register(nameof(Unit), typeof(string), typeof(NumericUpDown), new PropertyMetadata(string.Empty));
     public static readonly DependencyProperty IsValidProperty = DependencyProperty.Register(nameof(IsValid), typeof(bool), typeof(NumericUpDown), new PropertyMetadata(true));
     public static readonly DependencyProperty ErrorMessageProperty = DependencyProperty.Register(nameof(ErrorMessage), typeof(string), typeof(NumericUpDown), new PropertyMetadata(string.Empty));
@@ -34,6 +34,7 @@ public partial class NumericUpDown : WpfUserControl
         set => SetValue(IntegerOnlyProperty, value);
     }
 
+    internal event Action<double>? ValueCommitted;
     private bool _refreshing;
     public NumericUpDown()
     {
@@ -97,8 +98,7 @@ public partial class NumericUpDown : WpfUserControl
     internal bool Commit()
     {
         if (!ValidateInput(out double value)) return false;
-        SetCurrentValue(ValueProperty, value);
-        RefreshText();
+        UpdateCommittedValue(value);
         return true;
     }
 
@@ -106,8 +106,18 @@ public partial class NumericUpDown : WpfUserControl
     {
         double basis = ValidateInput(out var pending) ? pending : Value;
         double step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 * Step : Step;
-        SetCurrentValue(ValueProperty, Math.Clamp(basis + direction * step, Minimum, Maximum));
+        double next = Math.Clamp(basis + direction * step, Minimum, Maximum);
+        if (Step > 0 && Step < 1 && Math.Abs(next) < 1e10)
+            next = Math.Round(next, 12, MidpointRounding.AwayFromZero);
+        UpdateCommittedValue(next);
+    }
+
+    private void UpdateCommittedValue(double next)
+    {
+        bool changed = Value != next;
+        SetCurrentValue(ValueProperty, next);
         RefreshText();
+        if (changed) ValueCommitted?.Invoke(next);
     }
 
     private void Up_Click(object sender, RoutedEventArgs e) => Nudge(1);

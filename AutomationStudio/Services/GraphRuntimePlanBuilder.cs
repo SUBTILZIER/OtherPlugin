@@ -92,7 +92,7 @@ internal sealed class GraphRuntimePlanBuilder
                 issues.Add(Error(graphLabel, $"连线目标引脚不存在：{connection.TargetNodeId}.{connection.TargetPinName}。"));
                 continue;
             }
-            if (sourcePin.Kind != targetPin.Kind && targetPin.Kind != PinKind.String)
+            if (!PinCompatibility.Accepts(sourcePin.Kind, targetPin.Kind))
             {
                 issues.Add(Error(
                     graphLabel,
@@ -112,7 +112,7 @@ internal sealed class GraphRuntimePlanBuilder
 
         GraphExecutionPlan? plan = issues.Any(issue => issue.Severity == GraphValidationSeverity.Error)
             ? null
-            : new GraphExecutionPlan(runtimeNodes, runtimeConnections) { GraphId = snapshot.Id };
+            : new GraphExecutionPlan(runtimeNodes, runtimeConnections) { GraphId = snapshot.Id, Variables = snapshot.Variables };
         return new GraphRuntimePlanBuildResult(plan, issues.AsReadOnly());
     }
 

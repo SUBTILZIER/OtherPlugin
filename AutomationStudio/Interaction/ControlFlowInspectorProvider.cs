@@ -23,7 +23,7 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
     ];
 
     public bool CanHandle(NodeBaseViewModel node) => node is
-        DelayNodeViewModel or IfNodeViewModel or ForLoopNodeViewModel or WhileLoopNodeViewModel or
+        DelayNodeViewModel or IfNodeViewModel or ForLoopNodeViewModel or WhileLoopNodeViewModel or IterationNodeViewModel or
         ScrollWheelNodeViewModel or PrintLogNodeViewModel;
 
     public void Load(NodeBaseViewModel node, InspectorViewModel inspector)
@@ -34,25 +34,55 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
         switch (node)
         {
             case DelayNodeViewModel delay:
-                inspector.AddField(values, "delay_ms", "延迟 (ms)", InspectorFieldKind.Number,
-                    delay.DelayMs.ToString());
+                bool duration = HasConnection(delay, "delay_ms");
+                inspector.AddField(values, "delay_ms", "等待时长", InspectorFieldKind.Number,
+                    delay.DelayMs.ToString(), isEnabled: !duration, unit: "ms",
+                    helpText: duration ? "来自连线 · 毫秒值四舍五入，断开后恢复默认时长。"
+                        : "可连接整数或浮点。0 表示不等待。");
                 break;
 
             case IfNodeViewModel branch:
                 AddBooleanInput(inspector, values, branch, "condition", "判断条件", branch.ConditionValue);
                 break;
 
+            case IterationNodeViewModel iteration:
+                if (iteration.NodeKind == NodeKind.ForRange)
+                {
+                    foreach (var arg in GraphCore.IterationCatalog.RangeInputs)
+                        inspector.AddField(values, arg.Name, arg.Label, InspectorFieldKind.Number,
+                            iteration.Bound(arg.Name).ToString(), isEnabled: !HasConnection(iteration, arg.Name),
+                            number: arg, helpText: arg.Name switch
+                            {
+                                "last_index" => "包含结束索引。遍历数组请接「数组末尾索引」，不是长度。",
+                                "step" => "正数递增，负数递减，不能为 0。方向不符时执行 0 次。",
+                                _ => null
+                            });
+                }
+                else if (iteration.IsEach)
+                    inspector.AddField(values, "items", "输入数组", InspectorFieldKind.Text, iteration.Items,
+                        isEnabled: !HasConnection(iteration, "items"), multiline: true,
+                        helpText: "进入时取快照。索引从 0 开始，空数组直接完成。");
+                if (iteration.IsLoop)
+                    AddBooleanInput(inspector, values, iteration, "end_condition", "结束条件（每轮开始前检查）", iteration.EndCondition);
+                else inspector.AddField(values, "help", "控制流", InspectorFieldKind.Text,
+                    GraphCore.IterationCatalog.Description(iteration.NodeKind), isEnabled: false, multiline: true);
+                break;
+
             case ForLoopNodeViewModel loop:
+                bool linkedCount = HasConnection(loop, "loop_count");
                 inspector.AddField(values, "loop_count", "循环次数", InspectorFieldKind.Number,
-                    loop.LoopCount.ToString());
+                    loop.LoopCount.ToString(), isEnabled: !linkedCount,
+                    helpText: linkedCount ? "从连线读取一次循环次数。" : "至少 1 次。索引从 0 开始。");
                 AddBooleanInput(inspector, values, loop, "end_condition", "结束条件", loop.EndConditionValue);
                 break;
 
             case WhileLoopNodeViewModel loop:
-                AddBooleanInput(inspector, values, loop, "condition", "循环条件", loop.ConditionValue);
+                AddBooleanInput(inspector, values, loop, "condition", "退出条件（为真时结束）", loop.ConditionValue);
                 inspector.AddEnumField(values, "loop_mode", "循环模式", WhileModes, loop.LoopMode.ToString());
                 inspector.AddField(values, "max_iterations", "最大次数", InspectorFieldKind.Number,
-                    loop.MaxIterations.ToString(), helpText: "有限循环生效；持续循环由停止执行控制。");
+                    loop.MaxIterations.ToString(), isEnabled: !HasConnection(loop, "max_iterations"),
+                    helpText: HasConnection(loop, "max_iterations") ? "上限来自连线，仅在有限循环中生效。"
+                        : "达到上限时停止并提示。持续模式忽略此值。");
                 break;
 
             case ScrollWheelNodeViewModel scroll:
@@ -82,7 +112,7 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
         switch (node)
         {
             case DelayNodeViewModel delay:
-                if (ReadInt(inspector, "delay_ms", out int delayMs))
+                if (!HasConnection(delay, "delay_ms") && ReadInt(inspector, "delay_ms", out int delayMs))
                     delay.DelayMs = delayMs;
                 break;
 
@@ -91,8 +121,19 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
                     branch.ConditionValue = branchCondition.BooleanValue;
                 break;
 
+            case IterationNodeViewModel iteration when iteration.IsLoop:
+                if (iteration.IsEach)
+                {
+                    if (!HasConnection(iteration, "items") && inspector.Find("items") is { } items) iteration.Items = items.Value;
+                }
+                else foreach (var arg in GraphCore.IterationCatalog.RangeInputs)
+                    if (ReadInt(inspector, arg.Name, out int n)) iteration.SetBound(arg.Name, n);
+                if (!HasConnection(iteration, "end_condition") && inspector.Find("end_condition") is { } flag)
+                    iteration.EndCondition = flag.BooleanValue;
+                break;
+
             case ForLoopNodeViewModel loop:
-                if (ReadInt(inspector, "loop_count", out int loopCount))
+                if (!HasConnection(loop, "loop_count") && ReadInt(inspector, "loop_count", out int loopCount))
                     loop.LoopCount = loopCount;
                 if (!HasConnection(loop, "end_condition") && inspector.Find("end_condition") is { } end)
                     loop.EndConditionValue = end.BooleanValue;
@@ -103,7 +144,7 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
                     loop.ConditionValue = whileCondition.BooleanValue;
                 if (Enum.TryParse(inspector.Find("loop_mode")?.SelectedOption, out WhileLoopMode mode))
                     loop.LoopMode = mode;
-                if (ReadInt(inspector, "max_iterations", out int maxIterations))
+                if (!HasConnection(loop, "max_iterations") && ReadInt(inspector, "max_iterations", out int maxIterations))
                     loop.MaxIterations = maxIterations;
                 break;
 

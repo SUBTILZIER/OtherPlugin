@@ -11,18 +11,31 @@ namespace AutomationStudioWpf.Services;
 public sealed class NodeClipboardService
 {
     private List<NodeFileModel> _clipboardNodes = [];
+    private List<GraphCommentFrame> _clipboardFrames = [];
+    internal Point Center { get; private set; }
+    internal IEnumerable<GraphCommentFrame> FramesAt(Point position) => _clipboardFrames.Select(frame =>
+        frame.Offset(position - Center) with { Id = Guid.NewGuid().ToString("N") });
     private List<ConnectionFileModel> _clipboardConnections = [];
 
     /// <summary>
     /// 复制选中的节点到剪贴板
     /// </summary>
-    public void CopySelectedNodes(ObservableCollection<NodeBaseViewModel> nodes, ObservableCollection<ConnectionViewModel> connections)
+    public void CopySelectedNodes(ObservableCollection<NodeBaseViewModel> nodes, ObservableCollection<ConnectionViewModel> connections,
+        IEnumerable<GraphCommentFrame>? frames = null, string? selectedFrame = null)
     {
-        var selectedNodes = nodes.Where(n => n.IsSelected && n.CanDelete).ToList();
-        if (selectedNodes.Count == 0)
+        var candidates = frames?.ToArray() ?? [];
+        var primary = candidates.FirstOrDefault(f => f.Id == selectedFrame);
+        var selectedNodes = nodes.Where(n => n.CanDelete && (n.IsSelected || primary?.Includes(n) == true)).ToList();
+        if (selectedNodes.Count == 0 && primary is null) return;
+        _clipboardFrames = candidates.Where(frame =>
         {
-            return;
-        }
+            if (primary is not null) return primary == frame || primary.Includes(frame);
+            var members = nodes.Where(frame.Includes).ToList();
+            return members.Count > 0 && members.All(n => n.IsSelected);
+        }).ToList();
+        Center = selectedNodes.Count > 0
+            ? new Point(selectedNodes.Average(n => n.X), selectedNodes.Average(n => n.Y))
+            : new Point(primary!.X + primary.Width / 2, primary.Y + primary.Height / 2);
 
         _clipboardNodes = selectedNodes.Select(NodeSerializer.ToFileModel).ToList();
         var selectedIds = selectedNodes.Select(n => n.Id).ToHashSet();
@@ -42,7 +55,7 @@ public sealed class NodeClipboardService
     /// <summary>
     /// 检查剪贴板是否有内容
     /// </summary>
-    public bool HasClipboardContent => _clipboardNodes.Count > 0;
+    public bool HasClipboardContent => _clipboardNodes.Count > 0 || _clipboardFrames.Count > 0;
 
     /// <summary>
     /// 获取剪贴板中的节点数量
@@ -142,6 +155,7 @@ public sealed class NodeClipboardService
     public void Clear()
     {
         _clipboardNodes.Clear();
+        _clipboardFrames.Clear();
         _clipboardConnections.Clear();
     }
 }

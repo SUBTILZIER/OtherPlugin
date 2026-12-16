@@ -150,9 +150,17 @@ public sealed class GraphListController
         RefreshSectionExpansion();
     }
 
+    private void SetActiveItem(GraphListItemViewModel? item)
+    {
+        if (ReferenceEquals(item, _activeItem)) return;
+        if (_activeItem is not null) _activeItem.IsCurrentGraph = false;
+        _activeItem = item;
+        if (item is not null) item.IsCurrentGraph = true;
+    }
+
     public void ClearActive()
     {
-        _activeItem = null;
+        SetActiveItem(null);
         _graphListBox.SelectedItem = null;
     }
 
@@ -509,7 +517,7 @@ public sealed class GraphListController
                 item.Graph.EntryRole = item.EntryRole;
             _editorService.LoadFromModel(item.Graph, selectedIds);
             _syncNodeFactorySequence();
-            _activeItem = item;
+            SetActiveItem(item);
             _graphListBox.SelectedItem = item;
         }
         finally
@@ -574,7 +582,7 @@ public sealed class GraphListController
 
             // GraphChanged is raised during LoadFromModel. Bind the target first so
             // auto-fit and session callbacks observe the graph actually being loaded.
-            _activeItem = item;
+            SetActiveItem(item);
             _graphListBox.SelectedItem = item;
             _editorService.LoadFromModel(item.Graph);
             _syncNodeFactorySequence();
@@ -586,7 +594,7 @@ public sealed class GraphListController
         }
         catch
         {
-            _activeItem = previousActiveItem;
+            SetActiveItem(previousActiveItem);
             _graphListBox.SelectedItem = previousSelectedItem;
             throw;
         }

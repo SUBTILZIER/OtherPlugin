@@ -45,7 +45,6 @@ public sealed partial class GraphRuntimeExecutor
         CancellationToken ct, ManualDebugSession? debug)
     {
         using IDisposable inputScope = _adapters.BeginExecutionInputScope();
-        Logger.Info("--------开始执行--------");
 
         GraphRuntimeNode? startNode = plan.Index.FirstNode(NodeKind.Start);
         if (startNode is null)
@@ -55,6 +54,8 @@ public sealed partial class GraphRuntimeExecutor
         }
 
         using var context = CreateRuntimeContext();
+        try { context.Variables.Initialize(plan.Variables); }
+        catch (FormatException e) { return GraphExecutionResult.Fatal(e.Message); }
         var state = new RuntimeExecutionState { Trace = Journal?.Begin(plan.GraphId), Debug = debug };
         GraphExecutionResult result;
         if (debug?.Launch.NodeId is { } startId)
@@ -70,7 +71,6 @@ public sealed partial class GraphRuntimeExecutor
             result = ExecuteChain(plan, startNode.Id, "exec_out", context, baseDirectory, assets, state, ct, out _);
         }
 
-        Logger.Info("--------执行结束--------");
         return result;
     }
 
@@ -147,7 +147,7 @@ public sealed partial class GraphRuntimeExecutor
                 if (result.ReturnAfterJump)
                 {
                     GraphExecutionResult jumpResult = ExecuteReturnJump(plan, currentNode, jumpTarget, context, baseDirectory, assets, state, ct);
-                    if (!jumpResult.ContinueExecution)
+                    if (!jumpResult.ContinueExecution || context.LoopSignal is not null)
                         return jumpResult;
 
                     if (result.NextPinName is null)
@@ -220,7 +220,7 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeExecutionState state,
         CancellationToken ct)
     {
-        bool shouldLog = ShouldLogExecutionNode(node);
+        context.BeginDataEvaluation();
         if (node.NodeKind == NodeKind.CustomEvent)
         {
             context.RemoveNodeOutputs(node.Id);
@@ -231,11 +231,10 @@ public sealed partial class GraphRuntimeExecutor
             context.RemoveNodeOutputs(node.Id);
         }
         var stopwatch = new Stopwatch();
-        IReadOnlyDictionary<string, object> outputsBefore = shouldLog
-            ? context.GetNodeOutputs(node.Id)
-            : new Dictionary<string, object>();
-        using var capture = Logger.BeginCapture();
+        using var messages = new Logger.NodeLogScope();
         var row = state.Trace?.Enter(plan, node);
+        using var inputs = state.Debug is not null && row is not null
+            ? new DebugInputCapture(context, node.Id) : null;
         NodeExecutionResult? result = null;
         try
         {
@@ -258,12 +257,13 @@ public sealed partial class GraphRuntimeExecutor
                 NodeKind.Start => NodeExecutionResult.Ok(string.Empty, "exec_out"),
                 NodeKind.Reroute => NodeExecutionResult.Ok(string.Empty, node.RoutedKind == PinKind.Execution ? "out" : null),
                 NodeKind.If => ExecuteIfNode(plan, node, context),
-                NodeKind.ForLoop => ExecuteForLoopNode(plan, node, context, baseDirectory, assets, state, ct),
-                NodeKind.WhileLoop => ExecuteWhileLoopNode(plan, node, context, baseDirectory, assets, state, ct),
+                NodeKind.ForLoop or NodeKind.WhileLoop or NodeKind.ForRange or NodeKind.ForEachLoop =>
+                    ExecuteLoop(plan, node, context, baseDirectory, assets, state, ct),
+                NodeKind.LoopBreak or NodeKind.LoopContinue => SignalLoop(node, context),
                 NodeKind.ToDo => ExecuteToDoNode(plan, node, context),
                 NodeKind.MultiThread => ExecuteMultiThreadNode(plan, node, context, baseDirectory, assets, state, ct),
                 NodeKind.FunctionEntry => NodeExecutionResult.Ok(string.Empty, "exec_out"),
-                NodeKind.FunctionReturn => NodeExecutionResult.Ok(string.Empty, null),
+                NodeKind.FunctionReturn => ExecuteFunctionReturn(plan, node, context),
                 NodeKind.FunctionCall => ExecuteFunctionCall(plan, node, context, baseDirectory, assets, state, ct),
                 NodeKind.CustomEvent => NodeExecutionResult.Ok(string.Empty, "exec_out"),
                 NodeKind.CustomEventCall => ExecuteCustomEventCall(plan, node, context, baseDirectory, assets, state, ct),
@@ -286,12 +286,8 @@ public sealed partial class GraphRuntimeExecutor
             if (result is not null)
                 StoreStandardExecutionOutputs(node, result, context);
             state.Trace?.Exit(row, result, stopwatch.Elapsed, ct.IsCancellationRequested,
-                state.Debug is null || row is null || result is null ? null : DebugValues.Capture(plan, node, context, before: false), node.Disabled);
-            if (shouldLog && result is not null)
-            {
-                WriteStructuredNodeLog(node, result, context, outputsBefore, stopwatch.Elapsed, capture.Entries);
-                capture.MarkSummarized();
-            }
+                inputs is null || result is null ? null : DebugValues.Capture(plan, node, context, before: false), node.Disabled);
+            if (result is not null) ReportNodeProblem(node, result, messages);
         }
     }
 
@@ -402,9 +398,7 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeExecutionState state,
         CancellationToken ct)
     {
-        int count = node.LoopCount > 0 ? node.LoopCount : 1;
-        if (node.LoopCount <= 0)
-            Logger.Warn($"For 循环节点：循环次数无效 ({node.LoopCount})，将使用默认值 1。");
+        int count = NumericEvaluator.ReadWhole(plan, node, context, "loop_count", Math.Max(1, node.LoopCount), 1);
 
         Logger.Info($"For 循环开始：{count} 次");
         int executedCount = 0;
@@ -412,6 +406,7 @@ public sealed partial class GraphRuntimeExecutor
         {
             ct.ThrowIfCancellationRequested();
 
+            context.BeginDataEvaluation();
             bool shouldEnd = node.ConditionValue;
             if (context.TryResolveBoolInput(plan, node, "end_condition", out bool endCondition))
                 shouldEnd = endCondition;
@@ -427,6 +422,7 @@ public sealed partial class GraphRuntimeExecutor
             if (!bodyResult.ContinueExecution)
                 return NodeExecutionResult.Fatal(bodyResult.Message);
             executedCount++;
+            if (ConsumeBreak(context)) break;
         }
 
         Logger.Info($"For 循环完成：{executedCount} 次");
@@ -443,7 +439,8 @@ public sealed partial class GraphRuntimeExecutor
         CancellationToken ct)
     {
         WhileLoopMode loopMode = node.WhileLoopMode;
-        int maxIterations = loopMode == WhileLoopMode.Infinite ? int.MaxValue : (node.MaxIterations > 0 ? node.MaxIterations : 10000);
+        int maxIterations = loopMode == WhileLoopMode.Infinite ? int.MaxValue :
+            NumericEvaluator.ReadWhole(plan, node, context, "max_iterations", node.MaxIterations > 0 ? node.MaxIterations : 10000, 1);
         string modeLabel = loopMode == WhileLoopMode.Infinite ? "无限" : $"最多 {maxIterations} 次";
         Logger.Info($"While 循环开始：{modeLabel}");
 
@@ -452,6 +449,7 @@ public sealed partial class GraphRuntimeExecutor
         {
             ct.ThrowIfCancellationRequested();
 
+            context.BeginDataEvaluation();
             bool exit = node.ConditionValue;
             if (context.TryResolveBoolInput(plan, node, "condition", out bool condition))
                 exit = condition;
@@ -465,6 +463,8 @@ public sealed partial class GraphRuntimeExecutor
                 return NodeExecutionResult.Fatal(bodyResult.Message);
 
             iteration++;
+            if (ConsumeBreak(context))
+                return NodeExecutionResult.Ok($"While 循环提前结束：{iteration} 次", "exec_completed");
         }
 
         if (loopMode != WhileLoopMode.Infinite && iteration >= maxIterations)
@@ -489,7 +489,7 @@ public sealed partial class GraphRuntimeExecutor
     private static string MakeToDoReturnJumpKey(GraphExecutionPlan plan, string sourceNodeId, string targetNodeId) =>
         $"{RuntimeHelpers.GetHashCode(plan)}:{sourceNodeId}->{targetNodeId}";
 
-    private RuntimeContext CreateRuntimeContext()
+    private static RuntimeContext CreateRuntimeContext()
     {
         return new RuntimeContext
         {
@@ -497,11 +497,15 @@ public sealed partial class GraphRuntimeExecutor
         };
     }
 
-    private bool EvaluatePureNode(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
+    private static bool EvaluatePureNode(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
     {
         context.RemoveNodeOutputs(node.Id);
         bool evaluated = node.NodeKind switch
         {
+            _ when GraphCore.ValueToolCatalog.Find(node.NodeKind, node.ArrayKind, node.ValueInputs?.Count ?? 0) is { } tool =>
+                ValueToolEvaluator.Evaluate(plan, node, context, tool),
+            _ when GraphCore.NumericCatalog.Find(node.NodeKind) is { } spec =>
+                NumericEvaluator.Evaluate(plan, node, context, spec),
             NodeKind.Compare => EvaluateComparePure(plan, node, context),
             NodeKind.BooleanAnd => EvaluateBooleanPure(plan, node, context, "and"),
             NodeKind.BooleanOr => EvaluateBooleanPure(plan, node, context, "or"),
@@ -538,10 +542,14 @@ public sealed partial class GraphRuntimeExecutor
 
     private static bool EvaluateComparePure(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
     {
-        string left = context.ResolveStringInput(plan, node, "left", node.Text);
-        string right = context.ResolveStringInput(plan, node, "right", node.Text2);
-        string op = string.IsNullOrWhiteSpace(node.Text3) ? "Equal" : node.Text3;
-        context.Set(node.Id, "result", CompareValues(left, right, op));
+        string Argument(string key, string? literal)
+        {
+            if (context.TryResolveStringInput(plan, node, key, out var value, out bool connected)) return value;
+            if (connected) throw new PureNodeEvaluationException($"「{node.Title}」的{(key == "left" ? "左值" : "右值")}已连接，但上游没有输出。");
+            return literal ?? string.Empty;
+        }
+        context.Set(node.Id, "result", GraphCore.ValueComparison.Evaluate(
+            Argument("left", node.Text), Argument("right", node.Text2), node.Text3));
         return true;
     }
 
@@ -645,29 +653,6 @@ public sealed partial class GraphRuntimeExecutor
             "left" => node.Flag,
             "right" => bool.TryParse(node.Text, out bool parsed) && parsed,
             _ => false,
-        };
-    }
-
-    private static bool CompareValues(string left, string right, string op)
-    {
-        if (double.TryParse(left, out double leftNumber) && double.TryParse(right, out double rightNumber))
-        {
-            return op.ToLowerInvariant() switch
-            {
-                "greaterthan" or ">" => leftNumber > rightNumber,
-                "lessthan" or "<" => leftNumber < rightNumber,
-                "greaterorequal" or ">=" => leftNumber >= rightNumber,
-                "lessorequal" or "<=" => leftNumber <= rightNumber,
-                "notequal" or "!=" => Math.Abs(leftNumber - rightNumber) > double.Epsilon,
-                _ => Math.Abs(leftNumber - rightNumber) <= double.Epsilon,
-            };
-        }
-
-        return op.ToLowerInvariant() switch
-        {
-            "contains" => left.Contains(right, StringComparison.OrdinalIgnoreCase),
-            "notequal" or "!=" => !string.Equals(left, right, StringComparison.OrdinalIgnoreCase),
-            _ => string.Equals(left, right, StringComparison.OrdinalIgnoreCase),
         };
     }
 

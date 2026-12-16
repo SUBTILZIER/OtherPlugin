@@ -16,8 +16,35 @@ public sealed class RuntimeContext : IDisposable
     private readonly ThreadLocal<HashSet<string>> _activePureNodes = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly ThreadLocal<HashSet<string>> _activeResolvedConnections = new(() => new HashSet<string>(StringComparer.Ordinal));
     private bool _disposed;
+    // Each execution context is owned by one chain; branches and function
+    // calls receive a different context. A diamond consuming one random node
+    // samples once per action, not once per incoming edge.
+    private HashSet<string>? _evaluated;
+
+    internal void BeginDataEvaluation()
+    {
+        _evaluated ??= new(StringComparer.Ordinal);
+        _evaluated.Clear();
+    }
+
+    internal bool WasEvaluated(string id) => _evaluated?.Contains(id) == true;
+    internal DebugInputCapture? Observation { get; set; }
 
     internal RuntimeVariables Variables { get; private init; } = new();
+    internal HashSet<string> ActiveLoops { get; } = new(StringComparer.Ordinal);
+    internal NodeKind? LoopSignal { get; set; }
+
+    // Only immutable literal lists are cached. Wired arrays (including reads
+    // of variables written by the loop body) are still resolved for each step.
+    private Dictionary<(PinKind Type, string Text), ArrayValue>? _arrays;
+    internal ArrayValue ArrayLiteral(PinKind type, string text)
+    {
+        _arrays ??= [];
+        if (_arrays.TryGetValue((type, text), out var value)) return value;
+        var parsed = ArrayValue.Parse(type, text);
+        if (_arrays.Count < 64) _arrays[(type, text)] = parsed;
+        return parsed;
+    }
 
     internal RuntimeContext CreateChild() => new()
     {
@@ -99,18 +126,29 @@ public sealed class RuntimeContext : IDisposable
         return fork;
     }
 
-    internal IReadOnlyDictionary<string, object> GetChangesSince(IReadOnlyDictionary<string, object> baseline)
+    internal IReadOnlyDictionary<string, object> GetChangesSince(
+        IReadOnlyDictionary<string, object> baseline, GraphExecutionPlan? branchPlan = null)
     {
+        // Evaluating an expression changes its scratch values, not shared program
+        // state. Two branches may legitimately read different random samples.
+        bool Transient(string key)
+        {
+            if (branchPlan is null) return false;
+            int separator = key.LastIndexOf(':');
+            return separator > 0 && branchPlan.Index.GetNode(key[..separator]) is { } node &&
+                   NodeTraits.IsPure(node.NodeKind);
+        }
         lock (_gate)
         {
             var changes = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var pair in _values)
             {
-                if (!baseline.TryGetValue(pair.Key, out object? before) || !Equals(before, pair.Value))
+                if ((!baseline.TryGetValue(pair.Key, out object? before) || !Equals(before, pair.Value))
+                    && !Transient(pair.Key))
                     changes[pair.Key] = pair.Value;
             }
 
-            foreach (string removedKey in baseline.Keys.Where(key => !_values.ContainsKey(key)))
+            foreach (string removedKey in baseline.Keys.Where(key => !_values.ContainsKey(key) && !Transient(key)))
                 changes[removedKey] = RemovedValueMarker;
 
             return changes;
@@ -205,11 +243,24 @@ public sealed class RuntimeContext : IDisposable
 
     public bool TryResolveConnectionRaw(GraphExecutionPlan plan, GraphRuntimeConnection connection, out object value)
     {
-        if (TryResolveRerouteConnectionRaw(plan, connection, out value))
-            return true;
-
-        EnsurePureSourceEvaluated(plan, connection);
-        return TryGetRaw(connection.SourceNodeId, connection.SourcePinName, out value);
+        if (plan.Index.GetNode(connection.SourceNodeId)?.NodeKind == NodeKind.Reroute)
+        {
+            if (!TryResolveRerouteConnectionRaw(plan, connection, out value)) return false;
+        }
+        else
+        {
+            EnsurePureSourceEvaluated(plan, connection);
+            if (!TryGetRaw(connection.SourceNodeId, connection.SourcePinName, out value)) return false;
+        }
+        if (connection.SourcePinKind == PinKind.Integer && connection.TargetPinKind == PinKind.Float)
+            value = value switch { int i => (double)i, long l => (double)l, _ => value };
+        if (ArrayKinds.IsTyped(connection.TargetPinKind) && connection.SourcePinKind == PinKind.Array)
+        {
+            try { value = ArrayValue.Require(connection.TargetPinKind, value); }
+            catch (FormatException e) { throw new PureNodeEvaluationException(e.Message); }
+        }
+        Observation?.Read(connection, value);
+        return true;
     }
 
     private bool TryResolveRerouteConnectionRaw(GraphExecutionPlan plan, GraphRuntimeConnection connection, out object value)
@@ -221,6 +272,7 @@ public sealed class RuntimeContext : IDisposable
 
         string guardKey = $"{connection.SourceNodeId}.{connection.SourcePinName}->{connection.TargetNodeId}.{connection.TargetPinName}";
         HashSet<string> activeConnections = _activeResolvedConnections.Value!;
+        if (activeConnections.Count >= 256) throw new PureNodeEvaluationException("数据转接链过深。");
         if (!activeConnections.Add(guardKey))
             throw new PureNodeEvaluationException($"数据转接点存在环路：{rerouteNode.Title}。");
 
@@ -327,7 +379,10 @@ public sealed class RuntimeContext : IDisposable
             return;
         if (!NodeTraits.IsPure(sourceNode.NodeKind))
             return;
+        if (WasEvaluated(sourceNode.Id)) return;
         HashSet<string> activePureNodes = _activePureNodes.Value!;
+        if (activePureNodes.Count >= 128)
+            throw new PureNodeEvaluationException($"纯运算依赖超过 128 层：{sourceNode.Title}。");
         if (!activePureNodes.Add(sourceNode.Id))
             throw new PureNodeEvaluationException($"纯运算节点存在数据环路：{sourceNode.Title}。");
 
@@ -335,6 +390,8 @@ public sealed class RuntimeContext : IDisposable
         {
             if (!PureNodeResolver(plan, sourceNode, this))
                 throw new PureNodeEvaluationException($"纯运算节点求值失败：{sourceNode.Title}。");
+            _evaluated?.Add(sourceNode.Id);
+            Observation?.Computed(sourceNode);
         }
         finally
         {

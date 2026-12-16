@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.Runtime;
+using AutomationStudioWpf.Services;
 using DragEventArgs = System.Windows.DragEventArgs;
 using DragDropEffects = System.Windows.DragDropEffects;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
@@ -17,13 +18,18 @@ public partial class EditorSurfaceControl
     private sealed record VariableRow(VariableBinding Binding)
     {
         public string Name => Binding.Name;
+        public System.Windows.Media.Brush Color => PinBrushes.ForKind(Binding.Type);
         public string Summary => $"{Binding.ScopeLabel} · {VariableBinding.TypeLabel(Binding.Type)}";
+        public string Marker => ArrayKinds.IsArray(Binding.Type) ? "[]" : "●";
+        public string Hint => $"{Name}  ·  {Summary}\n{(Binding.Literal.Length > 85 ? Binding.Literal[..85] + "…" : Binding.Literal)}\n双击编辑 · 拖动读取 · Ctrl 拖动写入";
     }
 
     private void InitializeVariables()
     {
         VariableTypeBox.ItemsSource = Enum.GetValues<PinKind>().Where(t => t != PinKind.Execution)
             .Select(t => new TypeChoice(t, VariableBinding.TypeLabel(t))).ToList();
+        ElementTypeBox.ItemsSource = ArrayKinds.Typed.Select(t =>
+            new TypeChoice(t, VariableBinding.TypeLabel(ArrayKinds.Element(t)))).ToList();
         Loaded += (_, _) => RefreshVariables();
         GraphSidebar.IsVisibleChanged += (_, _) => RefreshVariables();
     }
@@ -31,22 +37,21 @@ public partial class EditorSurfaceControl
     private IEnumerable<VariableBinding> Variables()
     {
         if (Session is null) yield break;
+        foreach (var v in Session.EditorService.Variables) yield return v;
+        foreach (var v in OtherVariables(true)) yield return v;
         foreach (var node in Session.Nodes.OfType<VariableNodeViewModel>().OrderByDescending(n => n.IsWrite))
             yield return node.Binding;
-        foreach (var graph in Session.GraphListItems.Concat(Session.FunctionListItems))
-        {
-            if (graph.Id == SurfaceContext?.ActiveAssetController?.ActiveItem?.Id) continue;
-            foreach (var node in graph.Graph.Nodes)
-                if (node.Variable is { Scope: VariableScope.Script } value) yield return value;
-        }
+        foreach (var v in OtherVariables()) yield return v;
     }
+
+    internal IEnumerable<VariableBinding> AvailableVariables() => Variables().Where(v => v.Name.Length > 0)
+        .DistinctBy(v => (v.Scope, v.Type, v.Name.ToUpperInvariant()));
 
     private void RefreshVariables()
     {
+        if (_displayed is IterationNodeViewModel) ResetLoopPreview();
         if (!IsLoaded || Session is null || !GraphSidebar.IsVisible) return;
-        var rows = Variables().Where(v => v.Name.Length > 0)
-            .DistinctBy(v => (v.Scope, v.Type, v.Name.ToUpperInvariant()))
-            .Select(v => new VariableRow(v)).ToList();
+        var rows = AvailableVariables().Select(v => new VariableRow(v)).ToList();
         VariableList.ItemsSource = rows;
         VariablesHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -56,17 +61,33 @@ public partial class EditorSurfaceControl
         VariableEditor.Visibility = node is VariableNodeViewModel ? Visibility.Visible : Visibility.Collapsed;
         if (node is not VariableNodeViewModel variable) return;
         var binding = variable.Binding;
+        var definition = DefinitionFor(binding);
+        bool defined = definition is not null;
         _syncVariable = true;
         try
         {
+            VariableName.IsReadOnly = defined;
+            VariableScopeBox.IsEnabled = !defined;
             VariableName.Text = binding.Name;
+            DefinitionAction.Content = defined ? "编辑定义" : "定义为变量";
+            DefinitionAction.IsEnabled = binding.Scope != VariableScope.Script || IsMain;
+            DefinitionAction.ToolTip = DefinitionAction.IsEnabled ? "在左侧变量表中管理名称和初始值" : "请在主事件图中编辑脚本变量。";
+            VariableTip.Text = defined ? "变量在左侧列表独立保存。修改初始值不会替换「设置变量」的写入值。"
+                : "当前是节点内引用。同名同作用域共享运行值。定义后可独立保存和管理。";
             VariableScopeBox.SelectedIndex = (int)binding.Scope;
             VariableTypeBox.SelectedItem = VariableTypeBox.Items.OfType<TypeChoice>().First(t => t.Kind == binding.Type);
-            VariableTypeBox.IsEnabled = variable.CanChangeType;
-            VariableTypeBox.ToolTip = variable.CanChangeType ? null : "先断开数据线再切换类型";
-            VariableLiteralLabel.Text = variable.IsWrite ? "写入值" : "未赋值时的默认值";
-            VariableLiteral.IsEnabled = variable.FindPin("input")?.HasConnection != true;
-            VariableLiteral.Text = VariableLiteral.IsEnabled ? binding.Literal : "前置输入";
+            VariableTypeBox.IsEnabled = !defined && variable.CanChangeType;
+            VariableTypeBox.ToolTip = defined ? "已定义的变量请通过「编辑定义」管理。" :
+                variable.CanChangeType ? null : "先断开数据线再切换类型";
+            bool linked = variable.FindPin("input")?.HasConnection == true;
+            VariableLiteralLabel.Text = variable.IsWrite ? "写入值" : defined ? "初始值 · 来自变量定义" : "未赋值时的默认值";
+            VariableLiteral.IsEnabled = !linked;
+            VariableLiteral.IsReadOnly = !variable.IsWrite && defined;
+            VariableLiteral.AcceptsReturn = ArrayKinds.IsArray(binding.Type) || binding.Type == PinKind.String;
+            VariableLiteral.Text = linked ? "来自连线" : !variable.IsWrite && defined ? definition!.Literal : binding.Literal;
+            EditVariableArray.Visibility = ArrayKinds.IsArray(binding.Type) && !linked ? Visibility.Visible : Visibility.Collapsed;
+            EditVariableArray.IsEnabled = variable.IsWrite || !defined || DefinitionAction.IsEnabled;
+            EditVariableArray.Content = !variable.IsWrite && defined ? "编辑数组初始值…" : "编辑数组元素…";
             ValidateVariable(variable);
         }
         finally { _syncVariable = false; }
@@ -79,7 +100,7 @@ public partial class EditorSurfaceControl
         try
         {
             RuntimeVariables.ValidateName(v);
-            if (VariableLiteral.IsEnabled) RuntimeVariables.Parse(v);
+            if (VariableLiteral.IsEnabled) RuntimeVariables.Parse(!node.IsWrite ? DefinitionFor(v) ?? v : v);
             if (Variables().Any(x => x.Scope == v.Scope && x.Type != v.Type && string.Equals(x.Name, v.Name, StringComparison.OrdinalIgnoreCase)))
                 throw new FormatException("同名变量的类型不一致。");
             VariableValidation.Text = "";
@@ -93,6 +114,8 @@ public partial class EditorSurfaceControl
             SurfaceContext is null || VariableTypeBox.SelectedItem is not TypeChoice choice) return;
         var binding = variable.Binding;
         bool typeChanged = choice.Kind != binding.Type;
+        if (VariableName.IsReadOnly && (!variable.IsWrite || typeChanged ||
+            sender == VariableName || sender == VariableScopeBox)) return;
         if (typeChanged && !variable.CanChangeType) { DisplayVariable(variable); return; }
         string literal = typeChanged ? VariableBinding.Default(choice.Kind) :
             VariableLiteral.IsEnabled ? VariableLiteral.Text : binding.Literal;
@@ -140,7 +163,14 @@ public partial class EditorSurfaceControl
         RefreshVariables();
     }
 
-    private void VariableRow_Down(object sender, MouseButtonEventArgs e) => _variableDown = e.GetPosition(this);
+    private void VariableRow_Down(object sender, MouseButtonEventArgs e)
+    {
+        _variableDown = e.GetPosition(this);
+        if (e.ClickCount != 2 || sender is not FrameworkElement { DataContext: VariableRow row }) return;
+        _variableDown = null;
+        e.Handled = true;
+        EditDefinition(row.Binding, true);
+    }
 
     private void VariableRow_Move(object sender, MouseEventArgs e)
     {

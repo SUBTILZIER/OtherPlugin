@@ -27,6 +27,19 @@ internal sealed class RuntimeVariables
         _local.Select(p => $"局部.{p.Key} = {DebugValues.Preview(p.Value.Value)}")
             .Concat(_script.Select(p => $"脚本.{p.Key} = {DebugValues.Preview(p.Value.Value)}")).Take(12).ToArray();
 
+    // A declaration is initialized once for its frame. Inherited script values
+    // must not be reset when a function/event is called for the second time.
+    internal void Initialize(IEnumerable<VariableBinding> declarations)
+    {
+        foreach (var variable in declarations)
+        {
+            ValidateName(variable);
+            var frame = Frame(variable);
+            if (frame.TryGetValue(variable.Name, out var existing)) CheckType(variable, existing);
+            else frame.Add(variable.Name, new Slot(variable.Type, Parse(variable)));
+        }
+    }
+
     internal object Read(VariableBinding variable)
     {
         ValidateName(variable);
@@ -64,9 +77,12 @@ internal sealed class RuntimeVariables
         (PinKind.String, _) => RuntimeContext.FormatValue(input),
         (PinKind.Integer, long or int) => Convert.ToInt64(input, CultureInfo.InvariantCulture),
         (PinKind.Float, double value) when double.IsFinite(value) => value,
+        (PinKind.Float, int or long) => Convert.ToDouble(input, CultureInfo.InvariantCulture),
+        (PinKind.Array, ArrayValue array) => array,
+        _ when ArrayKinds.IsTyped(type) => ArrayValue.Require(type, input),
         (PinKind.Boolean, bool) or (PinKind.Vector2D, Point) or (PinKind.Rect, Rectangle)
             or (PinKind.Color, Color) or (PinKind.DateTime, DateTimeOffset)
-            or (PinKind.Image or PinKind.Window, string) or (PinKind.Array, JsonElement) => input,
+            or (PinKind.Image or PinKind.Window, string) or (PinKind.Array, JsonElement { ValueKind: JsonValueKind.Array }) => input,
         (PinKind.Array, Point[] points) => points.ToArray(),
         _ => throw new FormatException($"输入不是有效的{VariableBinding.TypeLabel(type)}。"),
     };
@@ -74,7 +90,8 @@ internal sealed class RuntimeVariables
     internal static object Parse(VariableBinding variable)
     {
         var culture = CultureInfo.InvariantCulture;
-        string s = variable.Literal.Trim();
+        string s = variable.Literal?.Trim() ?? "";
+        if (ArrayKinds.IsTyped(variable.Type)) return ArrayValue.Parse(variable.Type, s);
         switch (variable.Type)
         {
             case PinKind.Boolean:
@@ -115,7 +132,7 @@ internal sealed class RuntimeVariables
                 break;
             case PinKind.Image:
             case PinKind.Window: return s;
-            case PinKind.String: return variable.Literal;
+            case PinKind.String: return variable.Literal ?? "";
         }
         throw Invalid();
 

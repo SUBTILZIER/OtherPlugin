@@ -1,4 +1,5 @@
 using System.IO;
+using AutomationStudioWpf.GraphCore;
 
 namespace AutomationStudioWpf.Graph;
 
@@ -143,7 +144,7 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
     {
         Description = NodeKind switch
         {
-            NodeKind.GetMousePosition => "输出 position(Vector2D)",
+            NodeKind.GetMousePosition => "读取指针坐标",
             NodeKind.KeyChord => string.IsNullOrWhiteSpace(Text) ? "未设置组合键" : Text,
             NodeKind.WaitImage => $"源：{ImageSourceLabel()}\n目标：{InputLabel("image_path", ImageLabel())}\n超时 {TimeoutLabel}",
             NodeKind.WaitImageDisappear => $"源：{ImageSourceLabel()}\n目标：{InputLabel("image_path", ImageLabel())}\n超时 {TimeoutLabel}",
@@ -155,18 +156,28 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
             NodeKind.WaitWindow => $"{InputLabel("process_name", Text)} / 超时 {TimeoutLabel}",
             NodeKind.CloseWindow => InputLabel("process_name", Text),
             NodeKind.WindowExists => InputLabel("process_name", Text),
-            NodeKind.GetForegroundWindow => "输出 process_name + window_title",
+            NodeKind.GetForegroundWindow => "读取前台窗口",
             NodeKind.SaveScreenshot => ScreenshotLabel(),
             NodeKind.ShowMessage => InputLabel("text", string.IsNullOrWhiteSpace(Text2) ? Truncate(Text) : Text2),
             _ => Truncate(Text),
         };
     }
 
-    public int TimeoutMs => Number >= 0 ? (int)Number : 5000;
+    public int TimeoutMs => WaitInputs.TimeoutOrDefault(Number);
 
-    public string TimeoutLabel => TimeoutMs == 0 ? "不超时" : $"{TimeoutMs}ms";
+    public string TimeoutLabel => FindPin(WaitInputs.Timeout)?.HasConnection == true ? "动态时长" :
+        TimeoutMs == 0 ? "不限" : $"{TimeoutMs}ms";
 
-    public int IntervalMs => Number2 > 0 ? (int)Number2 : 200;
+    public int IntervalMs => WaitInputs.IntervalOrDefault(NodeKind, Number2);
+
+    private void AddWaitPins()
+    {
+        AddInput(WaitInputs.Timeout, "超时", PinKind.Integer);
+        AddInput(WaitInputs.Interval, "间隔", PinKind.Integer);
+        if (NodeKind != NodeKind.WaitWindow)
+            AddInput(WaitInputs.Threshold, "阈值 %", PinKind.Float);
+        AddOutput(WaitInputs.Elapsed, "耗时 ms", PinKind.Float);
+    }
 
     private void ConfigurePins()
     {
@@ -190,11 +201,13 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
                 AddOutput("result", "结果", PinKind.Boolean);
                 AddOutput("center", "中心点", PinKind.Vector2D);
                 AddOutput("image_path", "查找目标", PinKind.String);
+                AddWaitPins();
                 SyncDynamicPins();
                 break;
             case NodeKind.WaitImageDisappear:
                 AddInput("image_path", "查找目标", PinKind.String);
                 AddOutput("result", "结果", PinKind.Boolean);
+                AddWaitPins();
                 SyncDynamicPins();
                 break;
             case NodeKind.Compare:
@@ -221,6 +234,7 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
                 AddInput("process_name", "进程名", PinKind.String);
                 AddOutput("process_name", "进程名", PinKind.String);
                 AddOutput("result", "结果", PinKind.Boolean);
+                if (NodeKind == NodeKind.WaitWindow) AddWaitPins();
                 break;
             case NodeKind.GetForegroundWindow:
                 AddOutput("process_name", "进程名", PinKind.String);
@@ -380,6 +394,9 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
             ? (bool.TryParse(value, out bool parsed) && parsed ? "True" : "False")
             : value;
 
+        if (_variadicInputDefaults.TryGetValue(pinName, out var current) &&
+            string.Equals(current, normalized, NodeKind is NodeKind.BooleanAnd or NodeKind.BooleanOr
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
         _variadicInputDefaults[pinName] = normalized;
         MirrorLegacyVariadicDefault(pinName, normalized);
         RefreshDescription();
@@ -483,7 +500,11 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
         name is "left" or "right" ||
         (name.StartsWith("value_", StringComparison.Ordinal) && int.TryParse(name[6..], out _));
 
-    private string OperatorLabel() => string.IsNullOrWhiteSpace(Text3) ? "Equal" : Text3;
+    private string OperatorLabel()
+    {
+        var operation = ValueComparison.Resolve(Text3);
+        return operation.Symbol.Length <= 2 ? operation.Symbol : operation.Label;
+    }
 
     private static string Truncate(string value)
     {

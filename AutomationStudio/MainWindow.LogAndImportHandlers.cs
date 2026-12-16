@@ -26,11 +26,13 @@ public partial class MainWindow
 
     private void Window_DragEnter(object sender, DragEventArgs e)
     {
-        if (!IsExecuting) _graphImportDropController.HandleDragEnter(e);
+        if (!IsExecuting && !_projectBusy) _graphImportDropController.HandleDragEnter(e);
+        else if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) { e.Effects = System.Windows.DragDropEffects.None; e.Handled = true; }
     }
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
-        if (!IsExecuting) _graphImportDropController.HandleDrop(e);
+        if (!IsExecuting && !_projectBusy) _graphImportDropController.HandleDrop(e);
+        else if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) { e.Effects = System.Windows.DragDropEffects.None; e.Handled = true; }
     }
 }

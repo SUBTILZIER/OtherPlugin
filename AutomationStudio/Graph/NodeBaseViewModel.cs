@@ -9,7 +9,7 @@ public abstract class NodeBaseViewModel : ObservableObject
 {
     public const double GridStep = 20;
     public const double NodeWidth = 280;
-    public const double HeaderHeight = 30;
+    public const double HeaderHeight = 36;
     public const double PinAreaTopPadding = 8;
     public const double PinAnchorInset = 14;
 
@@ -86,10 +86,10 @@ public abstract class NodeBaseViewModel : ObservableObject
 
     public virtual double Width => NodeKind switch
     {
-        NodeKind.Delay => 164,
+        NodeKind.Delay => 212,
         NodeKind.If => 208,
         NodeKind.PrintLog => 236,
-        NodeKind.FindImage => 252,
+        NodeKind.FindImage => 266,
         _ => NodeWidth,
     };
 
@@ -98,7 +98,7 @@ public abstract class NodeBaseViewModel : ObservableObject
         get
         {
             int rows = Math.Max(InputPins.Count, OutputPins.Count);
-            return HeaderHeight + PinAreaTopPadding + rows * PinViewModel.PinRowHeight + 16;
+            return HeaderHeight + PinAreaTopPadding + rows * PinViewModel.PinRowHeight + 12;
         }
     }
 

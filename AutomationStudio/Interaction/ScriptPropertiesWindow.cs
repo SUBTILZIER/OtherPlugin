@@ -17,31 +17,18 @@ using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Dock = System.Windows.Controls.Dock;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using Orientation = System.Windows.Controls.Orientation;
-using WpfBrush = System.Windows.Media.Brush;
 
 namespace AutomationStudioWpf.Interaction;
 
 public sealed class ScriptPropertiesWindow : Window
 {
-    private static WpfBrush WindowBackgroundBrush => ThemeResourceHelper.Brush("EditorPanelBackgroundBrush");
-    private static WpfBrush PanelBrush => ThemeResourceHelper.Brush("EditorPanelBackgroundBrush");
-    private static WpfBrush CardBrush => ThemeResourceHelper.Brush("EditorPanelCardBrush");
-    private static WpfBrush CardBorderBrush => ThemeResourceHelper.Brush("EditorPanelBorderBrush");
-    private static WpfBrush AccentBrush => ThemeResourceHelper.Brush("AccentBrush");
-    private static WpfBrush AccentHoverBrush => ThemeResourceHelper.Brush("AccentHoverBrush");
-    private static WpfBrush AccentForegroundBrush => ThemeResourceHelper.Brush("AccentForegroundBrush");
-    private static WpfBrush MutedTextBrush => ThemeResourceHelper.Brush("EditorMutedTextBrush");
-    private static WpfBrush InputBrush => ThemeResourceHelper.Brush("InputBackgroundBrush");
-    private static WpfBrush InputBorderBrush => ThemeResourceHelper.Brush("InputBorderBrush");
-    private static WpfBrush TextBrush => ThemeResourceHelper.Brush("EditorTextBrush");
-    private static WpfBrush BrightTextBrush => ThemeResourceHelper.Brush("EditorTextBrightBrush");
-    private static WpfBrush ErrorBrush => ThemeResourceHelper.Brush("LogErrorBrush");
-
-    private readonly ScriptRunSettings _settings;
+    private ScriptRunSettings _settings;
+    private readonly ScriptRunForm _form;
+    private readonly Func<ScriptRunSettings, bool>? _apply;
     private readonly HotkeyCaptureCoordinator _hotkeyCaptureCoordinator;
     private readonly RadioButton _countRadio = new() { Content = "按次数循环" };
-    private readonly RadioButton _untilStoppedRadio = new() { Content = "循环到按终止键为止" };
-    private readonly RadioButton _durationRadio = new() { Content = "循环一段时间" };
+    private readonly RadioButton _untilStoppedRadio = new() { Content = "持续运行至停止" };
+    private readonly RadioButton _durationRadio = new() { Content = "按时长运行" };
     private readonly TextBox _loopCountBox = CreateTextBox("1", 56);
     private readonly TextBox _hoursBox = CreateTextBox("0", 52);
     private readonly TextBox _minutesBox = CreateTextBox("0", 52);
@@ -59,22 +46,28 @@ public sealed class ScriptPropertiesWindow : Window
         Window owner,
         string assetName,
         ScriptRunSettings settings,
-        HotkeyCaptureCoordinator hotkeyCaptureCoordinator)
+        HotkeyCaptureCoordinator hotkeyCaptureCoordinator,
+        ScriptRunEdit? pending = null, Func<ScriptRunSettings, bool>? apply = null)
     {
         _hotkeyCaptureCoordinator = hotkeyCaptureCoordinator;
         Owner = owner;
         Title = $"脚本属性 - {assetName}";
-        Width = 840;
+        Width = 880;
         MinWidth = 820;
-        Height = 640;
+        Height = Math.Min(724, Math.Max(560, SystemParameters.WorkArea.Height - 24));
         MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = WindowBackgroundBrush;
-        Foreground = TextBrush;
+        SetResourceReference(BackgroundProperty, "EditorPanelBackgroundBrush");
+        SetResourceReference(ForegroundProperty, "EditorTextBrush");
         _settings = settings.Clone();
         _settings.Normalize();
         Content = BuildContent(assetName);
-        LoadSettings();
+        _apply = apply;
+        _form = new(_settings, _countRadio, _untilStoppedRadio, _durationRadio, _preventDuplicateCheck,
+            _startHotkeyText, _stopHotkeyText, _loopCountBox, _hoursBox, _minutesBox, _secondsBox,
+            _startPressCountBox, _startTriggerWindowBox, _stopPressCountBox, _stopTriggerWindowBox);
+        _form.Load(pending ?? ScriptRunEdit.From(_settings));
+        _form.Edited += draft => _errorText.Text = draft.Validate(_settings, out _) ?? "";
     }
 
     public ScriptRunSettings Result => _settings.Clone();
@@ -83,12 +76,12 @@ public sealed class ScriptPropertiesWindow : Window
     {
         var shell = new Border
         {
-            Background = PanelBrush,
-            BorderBrush = CardBorderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(16),
             Padding = new Thickness(22),
         };
+        shell.SetResourceReference(Border.BackgroundProperty, "EditorPanelBackgroundBrush");
+        shell.SetResourceReference(Border.BorderBrushProperty, "EditorPanelBorderBrush");
         var root = new DockPanel();
         shell.Child = root;
 
@@ -102,10 +95,11 @@ public sealed class ScriptPropertiesWindow : Window
         };
         var subtitle = new TextBlock
         {
-            Text = $"脚本：{assetName}",
+            Text = $"{assetName}  ·  试跑只执行一次，不受循环设置影响。",
+            TextTrimming = TextTrimming.CharacterEllipsis,
             FontSize = 12,
-            Foreground = MutedTextBrush,
         };
+        subtitle.SetResourceReference(TextBlock.ForegroundProperty, "EditorMutedTextBrush");
         header.Children.Add(title);
         header.Children.Add(subtitle);
         DockPanel.SetDock(header, Dock.Top);
@@ -118,12 +112,14 @@ public sealed class ScriptPropertiesWindow : Window
             Margin = new Thickness(0, 18, 0, 0),
         };
         DockPanel.SetDock(buttons, Dock.Bottom);
-        var save = CreateButton("保存设置", 96);
+        var save = CreateButton("应用设置", 96, primary: true);
+        save.ToolTip = "应用到当前工作区，保存全部后写入正式库。";
+        save.IsDefault = true;
         save.Click += (_, _) => SaveAndClose();
         var cancel = CreateButton("取消", 72);
-        cancel.Click += (_, _) => DialogResult = false;
-        buttons.Children.Add(save);
+        cancel.IsCancel = true;
         buttons.Children.Add(cancel);
+        buttons.Children.Add(save);
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(buttons);
 
@@ -163,72 +159,24 @@ public sealed class ScriptPropertiesWindow : Window
             HotkeyRow("终止热键", _settings.StopHotkey, _stopHotkeyText, _stopPressCountBox, _stopTriggerWindowBox,
                 () => CaptureHotkey(_settings.StopHotkey, _stopHotkeyText))));
 
-        _errorText.Foreground = ErrorBrush;
-        _errorText.Margin = new Thickness(0, 10, 0, 0);
-        panel.Children.Add(_errorText);
+        _errorText.SetResourceReference(TextBlock.ForegroundProperty, "LogErrorBrush");
+        _errorText.Margin = new Thickness(0, 6, 0, 0);
+        _errorText.TextWrapping = TextWrapping.Wrap;
+        DockPanel.SetDock(_errorText, Dock.Bottom);
+        root.Children.Insert(root.Children.Count - 1, _errorText);
         return shell;
-    }
-
-    private void LoadSettings()
-    {
-        _countRadio.IsChecked = _settings.LoopMode == ScriptLoopMode.Count;
-        _untilStoppedRadio.IsChecked = _settings.LoopMode == ScriptLoopMode.UntilStopped;
-        _durationRadio.IsChecked = _settings.LoopMode == ScriptLoopMode.Duration;
-        _loopCountBox.Text = _settings.LoopCount.ToString();
-        _hoursBox.Text = _settings.DurationHours.ToString();
-        _minutesBox.Text = _settings.DurationMinutes.ToString();
-        _secondsBox.Text = _settings.DurationSeconds.ToString();
-        _preventDuplicateCheck.IsChecked = _settings.PreventDuplicateRun;
-        _startPressCountBox.Text = Math.Max(1, _settings.StartHotkey.PressCount).ToString();
-        _stopPressCountBox.Text = Math.Max(1, _settings.StopHotkey.PressCount).ToString();
-        _startTriggerWindowBox.Text = _settings.StartHotkey.TriggerWindowMs.ToString();
-        _stopTriggerWindowBox.Text = _settings.StopHotkey.TriggerWindowMs.ToString();
-        RefreshHotkeyText(_settings.StartHotkey, _startHotkeyText);
-        RefreshHotkeyText(_settings.StopHotkey, _stopHotkeyText);
     }
 
     private void SaveAndClose()
     {
-        _errorText.Text = string.Empty;
-        _settings.LoopMode = _untilStoppedRadio.IsChecked == true
-            ? ScriptLoopMode.UntilStopped
-            : _durationRadio.IsChecked == true
-                ? ScriptLoopMode.Duration
-                : ScriptLoopMode.Count;
-        _settings.LoopCount = ParseInt(_loopCountBox.Text, 1);
-        _settings.DurationHours = ParseInt(_hoursBox.Text, 0);
-        _settings.DurationMinutes = ParseInt(_minutesBox.Text, 0);
-        _settings.DurationSeconds = ParseInt(_secondsBox.Text, 0);
-        _settings.PreventDuplicateRun = _preventDuplicateCheck.IsChecked == true;
-        _settings.StartHotkey.PressCount = ParseInt(_startPressCountBox.Text, 1);
-        _settings.StopHotkey.PressCount = ParseInt(_stopPressCountBox.Text, 1);
-        _settings.StartHotkey.TriggerWindowMs = ParseInt(_startTriggerWindowBox.Text, 1000);
-        _settings.StopHotkey.TriggerWindowMs = ParseInt(_stopTriggerWindowBox.Text, 1000);
-        _settings.Normalize();
-
-        if (_settings.LoopMode == ScriptLoopMode.Duration &&
-            _settings.DurationHours == 0 &&
-            _settings.DurationMinutes == 0 &&
-            _settings.DurationSeconds == 0)
+        if (_form.Read().Validate(_settings, out var proposed) is { } error)
         {
-            _errorText.Text = "循环时长不能为 0";
+            _errorText.Text = error;
             return;
         }
 
-        if (_settings.RequiresStopHotkey)
-        {
-            _errorText.Text = "循环到终止键模式必须配置终止热键";
-            return;
-        }
-
-        if (_settings.StartHotkey.IsConfigured &&
-            _settings.StopHotkey.IsConfigured &&
-            ScriptHotkeyService.SameHotkey(_settings.StartHotkey, _settings.StopHotkey))
-        {
-            _errorText.Text = "启动热键与终止热键不能相同";
-            return;
-        }
-
+        if (_apply is not null && !_apply(proposed)) return;
+        _settings = proposed;
         DialogResult = true;
     }
 
@@ -241,6 +189,7 @@ public sealed class ScriptPropertiesWindow : Window
         target.InputKind = result.InputKind;
         target.Key = result.Key;
         RefreshHotkeyText(target, label);
+        _form.NotifyChanged();
     }
 
     private static void RefreshHotkeyText(ScriptHotkeySettings settings, TextBlock label)
@@ -253,18 +202,12 @@ public sealed class ScriptPropertiesWindow : Window
         label.Text = settings.Key;
     }
 
-    private static int ParseInt(string text, int fallback) =>
-        int.TryParse(text, out var value) ? value : fallback;
-
     private static TextBox CreateTextBox(string text, double width) => new()
     {
         Text = text,
         Width = width,
         MinHeight = 30,
         Margin = new Thickness(5, 0, 6, 0),
-        Background = InputBrush,
-        Foreground = TextBrush,
-        BorderBrush = InputBorderBrush,
         Padding = new Thickness(8, 5, 8, 5),
         VerticalContentAlignment = VerticalAlignment.Center,
     };
@@ -277,8 +220,8 @@ public sealed class ScriptPropertiesWindow : Window
             FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
             Margin = new Thickness(0, 3, 4, 3),
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = MutedTextBrush,
         };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, "EditorMutedTextBrush");
         if (width.HasValue) tb.Width = width.Value;
         return tb;
     }
@@ -289,30 +232,21 @@ public sealed class ScriptPropertiesWindow : Window
         foreach (var child in children)
             body.Children.Add(child);
 
-        return new Border
+        var title = new TextBlock
         {
-            Background = CardBrush,
-            BorderBrush = CardBorderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16),
-            Margin = new Thickness(0, 0, 0, 14),
-            Child = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = text,
-                        FontWeight = FontWeights.Bold,
-                        FontSize = 14,
-                        Margin = new Thickness(0, 0, 0, 12),
-                        Foreground = BrightTextBrush,
-                    },
-                    body,
-                }
-            }
+            Text = text, FontWeight = FontWeights.Bold, FontSize = 14,
+            Margin = new Thickness(0, 0, 0, 12),
         };
+        title.SetResourceReference(TextBlock.ForegroundProperty, "EditorTextBrightBrush");
+        var card = new Border
+        {
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 11, 14, 10), Margin = new Thickness(0, 0, 0, 10),
+            Child = new StackPanel { Children = { title, body } }
+        };
+        card.SetResourceReference(Border.BackgroundProperty, "EditorPanelCardBrush");
+        card.SetResourceReference(Border.BorderBrushProperty, "EditorPanelBorderBrush");
+        return card;
     }
 
     private static StackPanel Row(params UIElement[] children)
@@ -323,7 +257,7 @@ public sealed class ScriptPropertiesWindow : Window
         return row;
     }
 
-    private static UIElement HotkeyRow(
+    private UIElement HotkeyRow(
         string title,
         ScriptHotkeySettings settings,
         TextBlock label,
@@ -331,23 +265,22 @@ public sealed class ScriptPropertiesWindow : Window
         TextBox triggerWindowBox,
         Action capture)
     {
-        label.Width = 170;
-        label.VerticalAlignment = VerticalAlignment.Center;
-        label.Foreground = TextBrush;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.SetResourceReference(TextBlock.ForegroundProperty, "EditorTextBrush");
         var keyBadge = new Border
         {
-            Background = InputBrush,
-            BorderBrush = InputBorderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12, 7, 12, 7),
-            Width = 196,
+            Margin = new Thickness(0, 0, 5, 0),
             Child = label,
             ToolTip = "当前绑定的键盘键或鼠标键。未设置时显示“无”。",
         };
 
-        var change = CreateButton("修改", 64);
+        keyBadge.SetResourceReference(Border.BackgroundProperty, "InputBackgroundBrush");
+        keyBadge.SetResourceReference(Border.BorderBrushProperty, "InputBorderBrush");
+        var change = CreateButton("修改", 60);
         change.ToolTip = "重新捕获启动/终止热键。支持键盘、鼠标按键、滚轮前滚/后滚。";
         change.Click += (_, _) => capture();
         var clear = CreateButton("清空", 60);
@@ -360,6 +293,7 @@ public sealed class ScriptPropertiesWindow : Window
             label.Text = "无";
             pressCountBox.Text = "1";
             triggerWindowBox.Text = "1000";
+            _form.NotifyChanged();
         };
 
         var titleLabel = Label(title, true);
@@ -388,7 +322,7 @@ public sealed class ScriptPropertiesWindow : Window
         var thresholdLabel = Label("触发时间阈值");
         thresholdLabel.ToolTip = "热键计数时间窗。例：1000ms 内按下 3 次才触发。";
         var msLabel = Label("ms");
-        triggerWindowBox.ToolTip = "毫秒值，默认 1000。有效范围会被限制在 100-10000。";
+        triggerWindowBox.ToolTip = "毫秒值，默认 1000。有效范围 100～10000。";
         AddToGrid(thresholdRow, thresholdLabel, 1, 2);
         AddToGrid(thresholdRow, triggerWindowBox, 3);
         AddToGrid(thresholdRow, msLabel, 4);
@@ -399,16 +333,18 @@ public sealed class ScriptPropertiesWindow : Window
         };
         wrapper.Children.Add(headerRow);
         wrapper.Children.Add(thresholdRow);
-        return new Border
+        wrapper.Margin = new Thickness(0);
+        var hotkey = new Border
         {
-            Background = ThemeResourceHelper.Brush("EditorFieldCardBrush"),
-            BorderBrush = InputBorderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(10, 8, 10, 4),
             Margin = new Thickness(0, 0, 0, 10),
             Child = wrapper,
         };
+        hotkey.SetResourceReference(Border.BackgroundProperty, "EditorFieldCardBrush");
+        hotkey.SetResourceReference(Border.BorderBrushProperty, "InputBorderBrush");
+        return hotkey;
     }
 
     private static Grid CreateHotkeyGrid()
@@ -422,7 +358,7 @@ public sealed class ScriptPropertiesWindow : Window
     {
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(204) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 78 });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(82) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
@@ -437,20 +373,16 @@ public sealed class ScriptPropertiesWindow : Window
         grid.Children.Add(child);
     }
 
-    private static Button CreateButton(string text, double width) => new()
+    private static Button CreateButton(string text, double width, bool primary = false)
     {
-        Content = text,
-        Width = width,
-        MinHeight = 32,
-        Margin = new Thickness(4, 0, 0, 0),
-        Padding = new Thickness(10, 5, 10, 5),
-        Background = AccentBrush,
-        Foreground = AccentForegroundBrush,
-        BorderBrush = AccentHoverBrush,
-        BorderThickness = new Thickness(1),
-        FontWeight = FontWeights.SemiBold,
-    };
-
+        var button = new Button
+        {
+            Content = text, Width = width, MinHeight = 32,
+            Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(8, 4, 8, 4),
+        };
+        if (primary) button.SetResourceReference(StyleProperty, "PrimaryAction");
+        return button;
+    }
 }
 
 internal sealed class ScriptHotkeyCaptureWindow : Window
@@ -465,8 +397,8 @@ internal sealed class ScriptHotkeyCaptureWindow : Window
         Width = 340;
         Height = 160;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemeResourceHelper.Brush("EditorPanelBackgroundBrush");
-        Foreground = ThemeResourceHelper.Brush("EditorTextBrush");
+        SetResourceReference(BackgroundProperty, "EditorPanelBackgroundBrush");
+        SetResourceReference(ForegroundProperty, "EditorTextBrush");
         Content = new TextBlock
         {
             Text = "按下键盘键或鼠标键作为热键。\n支持鼠标滚轮前滚/后滚。\nEsc 取消。",
