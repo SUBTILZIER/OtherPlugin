@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.5.2',
+    [string]$Version = '1.6.0',
     [string]$ArtifactsDirectory,
     [string]$CertificateThumbprint,
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
@@ -222,7 +222,7 @@ Invoke-Checked $pythonExe @(
     "import sys,cv2,numpy,PIL; assert sys.version_info[:3] == (3,14,6); assert cv2.__version__ == '4.13.0'; assert numpy.__version__ == '2.4.6'; assert PIL.__version__ == '12.2.0'")
 Remove-PythonCaches $runtimeDirectory
 
-$applicationExe = Join-Path $stageDirectory 'AutomationStudioWpf.exe'
+$applicationExe = Join-Path $stageDirectory 'NodeMeow.exe'
 if (-not (Test-Path -LiteralPath $applicationExe)) {
     throw "Published executable missing: $applicationExe"
 }
@@ -251,7 +251,7 @@ if (-not $SkipInstaller) {
     }
 
     $suffix = if ([string]::IsNullOrWhiteSpace($CertificateThumbprint)) { '-UNSIGNED' } else { '' }
-    $baseName = "AutomationStudio-$Version-win-x64$suffix"
+    $baseName = "NodeMeow-$Version-win-x64$suffix"
     Invoke-Checked $innoCompiler @(
         "/DMyAppVersion=$Version",
         "/DSourceDir=$stageDirectory",
@@ -289,7 +289,7 @@ $hashLines = foreach ($target in $hashTargets) {
 $buildManifest = [ordered]@{
     schemaVersion = 2
     releaseSelfTestSchema = 1
-    product = 'AutomationStudio'
+    product = 'NodeMeow'
     version = $Version
     runtimeIdentifier = 'win-x64'
     selfContained = $true

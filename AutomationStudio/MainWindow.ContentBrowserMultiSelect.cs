@@ -244,6 +244,8 @@ public partial class MainWindow
         bool hasSelection = selectedCount > 0;
         bool canRename = selectedCount == 1;
         var selectedAsset = contextTarget ?? selectedAssets.FirstOrDefault();
+        _menuLesson = canRename ? Help.Lessons.All.FirstOrDefault(l => l.AssetId == selectedAsset?.Id) : null;
+        LessonGuideItem.Visibility = LessonCopyItem.Visibility = _menuLesson is null ? WpfVisibility.Collapsed : WpfVisibility.Visible;
 
         ContentBrowserOpenMenuItem.Visibility = canRename ? WpfVisibility.Visible : WpfVisibility.Collapsed;
         ContentBrowserRenameMenuItem.Visibility = canRename ? WpfVisibility.Visible : WpfVisibility.Collapsed;

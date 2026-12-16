@@ -208,7 +208,7 @@ public sealed class CanvasPanZoomController
         Rect area = Rect.Empty;
         foreach (var node in _editorService.Nodes)
         {
-            double extra = node.Disabled || node.Breakpoint ? 32 : 0;
+            double extra = node.Breakpoint ? 32 : 0;
             area.Union(new Rect(node.X, node.Y-extra, node.Width, node.Height + extra));
         }
         foreach (var frame in GraphFrames.All(_editorService)) area.Union(frame.Bounds);

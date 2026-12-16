@@ -27,6 +27,7 @@ public sealed class GraphAnnotationLayer : PaletteDrawingElement
         if (_frames is not null) _frames.CollectionChanged += FramesChanged;
         _selected = null;
         _preview = null;
+        _paintPreview = null;
         if (_nodes is not null) _nodes.CollectionChanged -= CollectionChanged;
         _nodes = nodes;
         if (_nodes is not null) _nodes.CollectionChanged += CollectionChanged;
@@ -60,7 +61,7 @@ public sealed class GraphAnnotationLayer : PaletteDrawingElement
         if (e.PropertyName == nameof(NodeBaseViewModel.Annotation) ||
             (sender is NodeBaseViewModel { Annotation: not null } &&
              e.PropertyName is nameof(NodeBaseViewModel.X) or nameof(NodeBaseViewModel.Y) or nameof(NodeBaseViewModel.Height) or
-                 nameof(NodeBaseViewModel.Breakpoint) or nameof(NodeBaseViewModel.Disabled)))
+                 nameof(NodeBaseViewModel.Breakpoint)))
             ResetFrames();
     }
 
@@ -91,6 +92,19 @@ public sealed class GraphAnnotationLayer : PaletteDrawingElement
         set { _preview = value; InvalidateVisual(); }
     }
 
+    // Substitute only paint, at the original z-order. Never publish a slider drag to the graph.
+    private GraphCommentFrame? _paintPreview;
+    internal GraphCommentFrame? PaintPreview
+    {
+        get => _paintPreview;
+        set
+        {
+            if (_paintPreview == value) return;
+            _paintPreview = value;
+            InvalidateVisual();
+        }
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         if (_nodes is null) return;
@@ -101,18 +115,27 @@ public sealed class GraphAnnotationLayer : PaletteDrawingElement
         void Draw(GraphCommentFrame frame, bool active, bool preview)
         {
             var area = frame.Bounds;
-            var ink = (Brush)FindResource(GraphFrames.Brushes[Math.Clamp(frame.Tone,0,GraphFrames.Brushes.Length-1)]);
+            var paint = _paintPreview?.Id == frame.Id ? _paintPreview : frame;
+            var fill = FramePaint.BrushFor(paint, this);
+            var ink = fill;
+            if (paint.CustomColor is not null)
+            {
+                var canvas = (SolidColorBrush)FindResource("EditorCanvasGridBackgroundBrush");
+                var text = (SolidColorBrush)FindResource("EditorTextBrightBrush");
+                var edge = AppThemeService.Readable(fill.Color, canvas.Color, text.Color, 3.1);
+                if (edge != fill.Color) ink = new SolidColorBrush(edge);
+            }
             var background = (Brush)FindResource("EditorPanelElevatedBrush");
-            dc.PushOpacity(active ? .095 : .055);
-            dc.DrawRoundedRectangle(ink,null,area,10,10);
+            dc.PushOpacity(FramePaint.Opacity(paint, active));
+            dc.DrawRoundedRectangle(fill,null,area,10,10);
             dc.Pop();
 
             var header = new Rect(area.Left,area.Top,area.Width,GraphCommentFrame.Header);
             dc.DrawRoundedRectangle(background,null,header,9,9);
             dc.PushOpacity(active ? .17 : .1);
-            dc.DrawRoundedRectangle(ink,null,header,9,9);
+            dc.DrawRoundedRectangle(fill,null,header,9,9);
             dc.Pop();
-            dc.PushOpacity(active ? 1 : .70);
+            dc.PushOpacity(active || paint.CustomColor is not null ? 1 : .70);
             var pen = new Pen(ink,active ? 2 : 1.25);
             if (preview) pen.DashStyle=DashStyles.Dash;
             dc.DrawRoundedRectangle(null,pen,area,10,10);

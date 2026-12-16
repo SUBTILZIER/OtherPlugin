@@ -25,6 +25,7 @@ internal sealed class MousePickController : IDisposable
     private IReadOnlyList<PickWindowInfo> _windows = [];
     private Func<IReadOnlyList<ScreenPixelSampler>>? _capture;
     private Action<ScreenSelection>? _onPicked;
+    private TaskCompletionSource<ScreenPickSample?>? _colorRequest;
     private Point? _anchor;
     private Point? _pointer;
     private int _zoom = 9;
@@ -59,6 +60,22 @@ internal sealed class MousePickController : IDisposable
 
     internal void Start(Func<IReadOnlyList<ScreenPixelSampler>> capture) => Start(PickPurpose.Copy, null, capture);
 
+    // A floating editor must reappear after both a selection and every cancellation path.
+    internal async Task<ScreenPickSample?> PickColorAsync(CancellationToken token,
+        Func<IReadOnlyList<ScreenPixelSampler>>? capture = null)
+    {
+        if (token.IsCancellationRequested || IsActive || _disposed || _owner.Dispatcher.HasShutdownStarted)
+            return null;
+        var request = new TaskCompletionSource<ScreenPickSample?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _colorRequest = request;
+        using var registration = token.Register(() => _owner.Dispatcher.InvokeAsync(() =>
+        {
+            if (_colorRequest == request) Stop();
+        }));
+        Start(PickPurpose.Color, null, capture);
+        return await request.Task;
+    }
+
     internal void Start(PickPurpose purpose, Action<ScreenSelection>? onPicked,
         Func<IReadOnlyList<ScreenPixelSampler>>? capture = null)
     {
@@ -73,6 +90,7 @@ internal sealed class MousePickController : IDisposable
             if (purpose == PickPurpose.Window) _windows = PickWindowInfo.Snapshot();
             // Take every snapshot before presenting anything. No tooltip or dialog
             // can become part of the frozen image, including on a second monitor.
+            if (_colorRequest is not null && capture is null) DwmFlush();
             var frames = _capture();
             if (frames.Count == 0) throw new InvalidOperationException("未找到可拾取的屏幕。");
             foreach (var frame in frames)
@@ -173,7 +191,10 @@ internal sealed class MousePickController : IDisposable
     private void Finish(ScreenSelection selection)
     {
         var onPicked = _onPicked;
+        var colorRequest = _colorRequest;
+        _colorRequest = null;
         Stop();
+        colorRequest?.TrySetResult(selection.Sample);
         try { onPicked?.Invoke(selection); }
         catch (Exception ex)
         {
@@ -336,6 +357,8 @@ internal sealed class MousePickController : IDisposable
 
     public void Stop(string? status = null)
     {
+        _colorRequest?.TrySetResult(null);
+        _colorRequest = null;
         if (!IsActive && _surfaces.Count == 0 && _suspension is null) return;
         IsActive = false;
         _choiceOwner = null;

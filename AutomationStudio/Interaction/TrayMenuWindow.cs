@@ -56,14 +56,25 @@ public sealed class TrayMenuWindow : Window
         };
 
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock
+        var header = new StackPanel
         {
-            Text = "AutomationStudio",
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            Margin = new Thickness(8, 4, 8, 8),
+        };
+        header.Children.Add(new System.Windows.Controls.Image
+        {
+            Source = WindowIconHelper.AppIcon, Width = 20, Height = 20,
+            Margin = new Thickness(0, 0, 7, 0),
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = AppBrand.Name,
             Foreground = TextBrush,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(8, 4, 8, 8),
+            VerticalAlignment = VerticalAlignment.Center,
         });
+        panel.Children.Add(header);
         panel.Children.Add(new Border
         {
             Height = 1,
@@ -72,7 +83,7 @@ public sealed class TrayMenuWindow : Window
             Margin = new Thickness(4, 0, 4, 8),
         });
         panel.Children.Add(CreateMenuButton("打开面板", "恢复主窗口", openPanel));
-        panel.Children.Add(CreateMenuButton("退出程序", "关闭 AutomationStudio", exitApplication, isDanger: true));
+        panel.Children.Add(CreateMenuButton("退出程序", $"关闭 {AppBrand.Name}", exitApplication, isDanger: true));
         root.Child = panel;
         Content = root;
 

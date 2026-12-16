@@ -92,7 +92,7 @@ internal sealed class CrashReporter : IDisposable
                 .InformationalVersion ?? version;
 
             var report = new StringBuilder()
-                .AppendLine("AutomationStudio crash report")
+                .AppendLine($"{AppBrand.Name} crash report")
                 .AppendLine($"Source: {source}")
                 .AppendLine($"Fatal: {isFatal}")
                 .AppendLine($"LocalTime: {now:O}")

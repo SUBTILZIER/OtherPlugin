@@ -343,6 +343,33 @@ public sealed class SettingsWindow : Window
         canvas.Children.Add(AppearanceChoice("节点色彩", _draft.NodeTint,
             selected => _draft.NodeTint = selected, "柔和", "标准", "鲜明"));
         interfacePage.Children.Add(canvas);
+        var hideExamples = new System.Windows.Controls.CheckBox
+        {
+            Content = "在资产浏览器隐藏「演示案例」及其内容",
+            IsChecked = _draft.HideDemoFolder, Margin = new Thickness(0, 16, 0, 0)
+        };
+        hideExamples.Click += (_, _) =>
+        {
+            _draft.HideDemoFolder = hideExamples.IsChecked == true;
+            UpdateApplyButtonState();
+        };
+        interfacePage.Children.Add(hideExamples);
+        var restoreExamples = new WpfButton
+        {
+            Content = "恢复缺失的内置案例", Margin = new Thickness(0, 8, 0, 0),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+            ToolTip = "只补回缺失的内置案例，不覆盖现有内容"
+        };
+        restoreExamples.Click += (_, _) =>
+        {
+            if (Owner is MainWindow studio)
+            {
+                restoreExamples.Content = studio.RestoreLessons();
+                hideExamples.IsChecked = _draft.HideDemoFolder = false;
+                UpdateApplyButtonState();
+            }
+        };
+        interfacePage.Children.Add(restoreExamples);
 
         var closeSection = BuildFlatSection("关闭窗口时", "选择点击右上角关闭按钮后的行为。", out var closeSectionBody);
         _closeMinimizeRadio = BuildOptionRadio(
@@ -1043,6 +1070,7 @@ public sealed class SettingsWindow : Window
         bool validColor = AppThemeService.TryParseColor(_accentTextBox.Text, out _);
         bool changed = validColor
             && (_draft.ThemeMode != _baselineSettings.ThemeMode
+                || _draft.HideDemoFolder != _baselineSettings.HideDemoFolder
                 || _draft.NodeTint != _baselineSettings.NodeTint
             || _draft.CanvasPattern != _baselineSettings.CanvasPattern
             || _draft.FollowThemeAccent != _baselineSettings.FollowThemeAccent

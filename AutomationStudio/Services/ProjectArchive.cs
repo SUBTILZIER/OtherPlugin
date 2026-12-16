@@ -115,8 +115,13 @@ internal static class ProjectArchive
     public static ImportedProject Read(string path)
     {
         using var file = File.OpenRead(path);
+        return Read(file);
+    }
+
+    internal static ImportedProject Read(Stream file)
+    {
         if (file.Length > MaxBytes + MaxJson + 1024 * 1024) throw new InvalidDataException("项目包超过大小限制。");
-        using var zip = new ZipArchive(file, ZipArchiveMode.Read);
+        using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
         if (zip.Entries.Count is 0 or > MaxFiles + 1 || zip.GetEntry("project.json") is not { } header)
             throw new InvalidDataException("项目清单缺失或文件数量超限。");
         using var input = header.Open();

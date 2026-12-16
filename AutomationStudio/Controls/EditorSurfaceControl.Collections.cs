@@ -59,13 +59,11 @@ public partial class EditorSurfaceControl
     private void NewDefinition_Click(object sender, RoutedEventArgs e)
     {
         if (!CanEditVariables) return;
-        PinKind kind = sender is FrameworkElement { Tag: string tag } && Enum.TryParse(tag, out PinKind type)
-            ? type : PinKind.String;
-        string prefix = ArrayKinds.IsTyped(kind) ? "数组" : kind == PinKind.String ? "变量" : VariableBinding.TypeLabel(kind);
+        const string prefix = "变量";
         var used = Variables().Select(v => v.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int i = 1;
         while (used.Contains(prefix + i)) i++;
-        EditDefinition(new(prefix + i, Type: kind, Literal: VariableBinding.Default(kind)), false);
+        EditDefinition(new(prefix + i), false);
     }
 
     private void EditDefinition(VariableBinding source, bool existing)

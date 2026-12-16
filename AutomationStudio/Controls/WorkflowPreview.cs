@@ -21,14 +21,12 @@ public sealed class WorkflowPreview : PaletteDrawingElement
 
     private Dictionary<string, Brush>? _preview;
     private CanvasPattern _pattern;
-    private double _tint;
 
     internal void ShowTheme(AppThemeMode mode, string? accent, double strength,
         CanvasPattern pattern = CanvasPattern.Dots, NodeTint tint = NodeTint.Balanced)
     {
         _pattern = pattern;
-        _tint = AppThemeService.HeaderStrength(mode, tint);
-        _preview = AppThemeService.PaletteFor(mode, accent, strength)
+        _preview = AppThemeService.PaletteFor(mode, accent, strength, tint)
             .ToDictionary(p => p.Key, p => (Brush)new SolidColorBrush(p.Value));
         InvalidateVisual();
     }
@@ -94,23 +92,21 @@ public sealed class WorkflowPreview : PaletteDrawingElement
         Curve(dc, wire, x1 + width, y, x2, y, 1.3);
         Curve(dc, wire, x2 + width, y - 5, x3, y - 14, 1.3);
         Curve(dc, wire, x2 + width, y + 6, x3, y + 14, 1.3);
-        void Node(double x, double cy, string category, bool selected = false)
+        void Node(double x, double cy, string header, bool selected = false)
         {
             double height = selected ? 32 : 22;
             dc.DrawRoundedRectangle(Ink("EditorNodeBackgroundBrush"), new Pen(selected ? accent : ctrl, selected ? 1.6 : 1),
                 new Rect(x, cy - height / 2, width, height), 3, 3);
-            dc.PushOpacity(_tint);
-            Block(Ink(category), x + 1, cy - height / 2 + 1, width - 2, 8);
-            dc.Pop();
-            Block(Ink(category), x + 4, cy - height / 2 + 4, width * .5, 3);
+            Block(Ink(header), x + 1, cy - height / 2 + 1, width - 2, 8);
+            Block(System.Windows.Media.Brushes.White, x + 4, cy - height / 2 + 4, width * .5, 3);
             Block(neutral, x + 3, cy - height / 2 + 9, width - 6, 1);
             Block(text, x + 5, cy + 3, width * .58, 2);
             if (selected) Block(accent, x + 5, cy + 8, width * .39, 2);
         }
-        Node(x1, y, "NodeEntryBrush");
-        Node(x2, y, "NodeImageBrush", true);
-        Node(x3, y - 14, "NodeLogicBrush");
-        Node(x3, y + 14, "NodeLogBrush");
+        Node(x1, y, "HeaderEntryBrush");
+        Node(x2, y, "HeaderImageBrush", true);
+        Node(x3, y - 14, "HeaderFlowBrush");
+        Node(x3, y + 14, "HeaderDebugBrush");
     }
 
     private void DrawDiagram(DrawingContext dc, double w, double h)

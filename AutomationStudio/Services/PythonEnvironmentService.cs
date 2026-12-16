@@ -635,7 +635,7 @@ internal sealed class PythonEnvironmentService : IDisposable
 
     private void ShowRepairNotification(string reason)
     {
-        const string instructions = "安装包中的离线 Python 运行时缺失或损坏。请使用安装器执行修复，或重新安装 AutomationStudio。";
+        const string instructions = "安装包中的离线 Python 运行时缺失或损坏。请使用安装器执行修复，或重新安装 " + AppBrand.Name + "。";
         Logger.Error($"{instructions} {reason}");
         _notificationSink.Notify(
             "安装不完整",

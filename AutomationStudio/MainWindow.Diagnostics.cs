@@ -28,13 +28,16 @@ public partial class MainWindow
         if (ReferenceEquals(paused, _lastPause)) return;
         _lastPause = paused;
         if (paused is null) { SetStatus(message); return; }
-        if (_drawer != Drawer.Trace) OpenDrawer(Drawer.Trace);
-        ResetDiagnosticFilters();
-        if (DiagnosticsList.Items.OfType<ResultRow>().FirstOrDefault(r =>
-                r.Step?.State == StepState.Paused && r.NodeId == paused.NodeId && r.GraphId == paused.GraphId) is { } stopped)
+        if (!DrawerPinned && _drawer != Drawer.Trace) OpenDrawer(Drawer.Trace);
+        if (_drawer == Drawer.Trace)
         {
-            DiagnosticsList.SelectedItem = stopped;
-            DiagnosticsList.ScrollIntoView(stopped);
+            ResetDiagnosticFilters();
+            if (DiagnosticsList.Items.OfType<ResultRow>().FirstOrDefault(r =>
+                    r.Step?.State == StepState.Paused && r.NodeId == paused.NodeId && r.GraphId == paused.GraphId) is { } stopped)
+            {
+                DiagnosticsList.SelectedItem = stopped;
+                DiagnosticsList.ScrollIntoView(stopped);
+            }
         }
         SetStatus(message);
         if (_activeAssetController?.ActiveItem?.Id == paused.GraphId &&
@@ -84,7 +87,7 @@ public partial class MainWindow
         bool errors = issues.Any(i => i.Severity == GraphValidationSeverity.Error);
         IssuesTab.SetResourceReference(ForegroundProperty, errors ? "LogErrorBrush" :
             issues.Count > 0 ? "CompileDirtyBorderBrush" : "EditorTextBrightBrush");
-        if (reveal && errors && !_scriptRunManager.IsAnyHotkeyRunActive) OpenDrawer(Drawer.Issues);
+        if (reveal && errors && !DrawerPinned && !_scriptRunManager.IsAnyHotkeyRunActive) OpenDrawer(Drawer.Issues);
         else if (_drawer == Drawer.Issues) RefreshDiagnostics();
     }
 

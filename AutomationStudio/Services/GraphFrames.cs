@@ -35,8 +35,8 @@ internal static class GraphFrames
     {
         Rect bounds = Rect.Empty;
         foreach (var n in nodes)
-            bounds.Union(new Rect(n.X, n.Y - (n.Disabled || n.Breakpoint ? 32 : 0),
-                n.Width, n.Height + (n.Disabled || n.Breakpoint ? 32 : 0)));
+            bounds.Union(new Rect(n.X, n.Y - (n.Breakpoint ? 32 : 0),
+                n.Width, n.Height + (n.Breakpoint ? 32 : 0)));
         foreach (var f in frames) bounds.Union(f.Bounds);
         if (bounds.IsEmpty) return Rect.Empty;
         return new(bounds.X - 22, bounds.Y - 68, Math.Max(GraphCommentFrame.MinWidth, bounds.Width + 44),

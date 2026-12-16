@@ -122,7 +122,7 @@ public partial class MainWindow
     {
         var index = GetContentBrowserIndex();
         var previous = ContentBrowserListBox.SelectedItems.Cast<ContentAssetViewModel>().ToArray();
-        ContentVisibleItems.ReplaceAll(query.Find(index, _currentContentFolderId));
+        ContentVisibleItems.ReplaceAll(query.Find(index, _currentContentFolderId).Where(a => !HiddenLesson(a)));
         if (previous.Length > 0 && ContentBrowserListBox.SelectionMode != System.Windows.Controls.SelectionMode.Single)
         {
             var visible = ContentVisibleItems.ToHashSet();

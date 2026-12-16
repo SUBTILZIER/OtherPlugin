@@ -384,14 +384,16 @@ public partial class MainWindow
             _currentContentFolderId = null;
         }
 
+        if (_currentContentFolderId is { } folderId && assetById.TryGetValue(folderId, out var target) && HiddenLesson(target))
+            _currentContentFolderId = null;
         ExpandFolderPath(_currentContentFolderId, assetById);
         var folderChildrenByParent = BuildContentChildrenLookup(foldersOnly: true);
 
         _rootContentFolder.ViewDepth = 0;
         _rootContentFolder.IsTreeExpanded = true;
-        _rootContentFolder.HasFolderChildren = folderChildrenByParent[null].Any();
+        _rootContentFolder.HasFolderChildren = folderChildrenByParent[null].Any(item => !HiddenLesson(item));
         ContentFolderItems.ReplaceAll(new[] { _rootContentFolder }
-            .Concat(BuildFolderTree(null, 1, new HashSet<string>(), folderChildrenByParent)));
+            .Concat(BuildFolderTree(null, 1, new HashSet<string>(), folderChildrenByParent).Where(item => !HiddenLesson(item))));
         RefreshContentResults(CurrentContentQuery());
         UpdateContentBreadcrumb();
 

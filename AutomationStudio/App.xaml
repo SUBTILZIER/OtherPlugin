@@ -9,8 +9,8 @@
         <ResourceDictionary>
         <ResourceDictionary.MergedDictionaries>
             <services:StudioPaletteResources/>
-            <ResourceDictionary Source="/AutomationStudioWpf;component/Themes/WorkbenchIcons.xaml"/>
-            <ResourceDictionary Source="/AutomationStudioWpf;component/Themes/WorkbenchControls.xaml"/>
+            <ResourceDictionary Source="/NodeMeow;component/Themes/WorkbenchIcons.xaml"/>
+            <ResourceDictionary Source="/NodeMeow;component/Themes/WorkbenchControls.xaml"/>
         </ResourceDictionary.MergedDictionaries>
 
         <Style x:Key="EditorVerticalSplitterStyle" TargetType="{x:Type GridSplitter}">

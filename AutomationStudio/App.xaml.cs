@@ -134,7 +134,7 @@ public partial class App : System.Windows.Application
             ThemedDialog.Show(
                 MainWindow,
                 $"程序遇到无法恢复的错误，即将退出。\n\n{exception.Message}\n\n{reportHint}",
-                "AutomationStudio 已停止运行",
+                $"{AppBrand.Name} 已停止运行",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }

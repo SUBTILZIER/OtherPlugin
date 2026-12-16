@@ -8,6 +8,13 @@ namespace AutomationStudioWpf.Graph;
 public sealed record GraphCommentFrame(string Id, string Text, double X, double Y, double Width, double Height,
     int Tone = 0, bool MoveContents = true)
 {
+    // A null paint follows the theme's preset. Custom RGB is independent of fill opacity.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CustomColor { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FillOpacityPercent { get; init; }
+
     public const double MinWidth = 162;
     public const double MinHeight = 80;
     public const double Header = 34;

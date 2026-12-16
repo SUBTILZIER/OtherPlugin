@@ -148,6 +148,63 @@ public sealed class FrameAndFeedbackTests
     }
 
     [TestMethod]
+    public void CustomFramePaintIsOneUndoAndPreservesNestedFramesAndClipboard()
+    {
+        var (graph, inner, outer) = Nested();
+        var history = new GraphCommandService(graph, () => GraphAssetKind.EventGraph, () => { }, _ => { });
+        var custom = inner with { CustomColor = "#EF6046", FillOpacityPercent = 15 };
+        history.Execute("调色", () => GraphFrames.Put(graph, custom));
+        Assert.AreEqual(outer, GraphFrames.Find(graph, outer.Id));
+        Assert.AreEqual(.15, FramePaint.Opacity(custom, true));
+        Assert.AreEqual(.15, FramePaint.Opacity(custom, false));
+        Assert.IsTrue(history.Undo());
+        Assert.AreEqual(inner, GraphFrames.Find(graph, inner.Id));
+        Assert.IsTrue(history.Redo());
+        Assert.AreEqual(custom, GraphFrames.Find(graph, inner.Id));
+
+        var copy = new NodeClipboardService();
+        copy.CopySelectedNodes(graph.Nodes, graph.Connections, graph.Frames, outer.Id);
+        var pasted = copy.FramesAt(copy.Center + new Vector(300, 50)).Single(f => f.Text == inner.Text);
+        Assert.AreNotEqual(custom.Id, pasted.Id);
+        Assert.AreEqual(custom.CustomColor, pasted.CustomColor);
+        Assert.AreEqual(custom.FillOpacityPercent, pasted.FillOpacityPercent);
+        var preset = FramePaint.Preset(pasted, 5);
+        Assert.IsNull(preset.CustomColor);
+        Assert.IsNull(preset.FillOpacityPercent);
+        Assert.AreEqual(5, preset.Tone);
+    }
+
+    [TestMethod]
+    public void LegacyFrameColorsAndInvalidCustomValuesFallBackToPresets()
+    {
+        var original = GraphFrames.New(new Rect(0, 0, 180, 100), 3);
+        string json = JsonSerializer.Serialize(original);
+        Assert.IsFalse(json.Contains("CustomColor"));
+        Assert.IsFalse(json.Contains("FillOpacityPercent"));
+        Assert.AreEqual(original, FramePaint.Normalize(JsonSerializer.Deserialize<GraphCommentFrame>(json)!));
+        Assert.AreEqual(original, FramePaint.Normalize(original with { CustomColor = "#GG12EF", FillOpacityPercent = 80 }));
+        Assert.AreEqual(.055, FramePaint.Opacity(original, false));
+        Assert.AreEqual(.095, FramePaint.Opacity(original, true));
+        var valid = FramePaint.Normalize(original with { CustomColor = "00ccff", FillOpacityPercent = 122 });
+        Assert.AreEqual("#00CCFF", valid.CustomColor);
+        Assert.AreEqual(100, valid.FillOpacityPercent);
+        Assert.AreEqual(0, FramePaint.Normalize(valid with { FillOpacityPercent = -2 }).FillOpacityPercent);
+    }
+
+    [TestMethod]
+    public void HsvPreservesRgbAcrossHueBoundariesAndGrays()
+    {
+        foreach (var value in new[] { "#000000", "#FFFFFF", "#888888", "#FF0000", "#00FF00", "#0000FF", "#EF6046", "#FB09AE" })
+        {
+            Assert.IsTrue(FramePaint.TryRgb(value, out var color));
+            HsvColor.FromColor(color, out double h, out double s, out double v);
+            Assert.AreEqual(color, HsvColor.ToColor(h, s, v));
+        }
+        Assert.IsFalse(FramePaint.TryRgb("FF00", out _));
+        Assert.IsFalse(FramePaint.TryRgb("11223344", out _));
+    }
+
+    [TestMethod]
     public void HelpExistsForAllNodesAndUsesActualDynamicPins()
     {
         var registry = NodeRegistry.CreateDefault();

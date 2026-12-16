@@ -97,6 +97,22 @@ public sealed class ProjectRecoveryTests
     }
 
     [TestMethod]
+    public void ProjectArchiveRetainsCustomFrameColorAndTransparentFill()
+    {
+        var script = new ContentAssetViewModel { Kind = ContentAssetKind.Script, Name = "带注释框" };
+        var graph = GraphStructureNormalizer.CreateMainEventGraph("entry");
+        graph.Graph.Frames = [new GraphCommentFrame("custom", "备注", 10, 20, 300, 120, 2)
+            { CustomColor = "#72A3DE", FillOpacityPercent = 0 }];
+        script.EventGraphs.Add(graph);
+        var file = PathOf("color.aspack");
+        ProjectArchive.Write(file, ProjectArchive.Create([script], script), _test.FullName);
+        var copy = ProjectArchive.Materialize(ProjectArchive.Read(file), [script], null);
+        var frame = copy.RootClones.Single().EventGraphs.Single().Graph.Frames!.Single();
+        Assert.AreEqual("#72A3DE", frame.CustomColor);
+        Assert.AreEqual(0, frame.FillOpacityPercent);
+    }
+
+    [TestMethod]
     public void ProjectArchiveIsolatedCopyRemapsFunctionCallsAndExcludesOtherScripts()
     {
         var script = new ContentAssetViewModel { Kind = ContentAssetKind.Script, Name = "测试", IsScriptEnabled = true };

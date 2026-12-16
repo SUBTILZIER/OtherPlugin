@@ -373,6 +373,9 @@ public sealed class EditorSurfaceContext : IDisposable
 
     public void ApplyInspectorChanges() => InspectorController.ApplyChanges();
 
+    internal FrameColorPicker? CreateFramePicker(System.Windows.Media.Color initial, int opacity, FrameworkElement anchor) =>
+        _disposed ? null : _host?.CreateFramePicker(initial, opacity, anchor);
+
     internal void Pick(NodeBaseViewModel node, PickPurpose purpose) => _host?.PickParameter(this, node, purpose);
 
     internal void AttachImageAction(FindImageNodeViewModel find)

@@ -13,6 +13,7 @@ public enum AppThemeMode
 
 public enum CanvasPattern { Dots, Grid, Plain }
 public enum NodeTint { Subtle, Balanced, Vivid }
+public enum Drawer { None, Assets, Issues, Trace, Log, Split }
 
 public enum AppWindowCloseAction
 {
@@ -27,6 +28,7 @@ public sealed class AppSettings
     public AppThemeMode ThemeMode { get; set; } = AppThemeMode.Dark;
     public CanvasPattern CanvasPattern { get; set; } = CanvasPattern.Dots;
     public NodeTint NodeTint { get; set; } = NodeTint.Balanced;
+    public FramePickerSettings FramePicker { get; set; } = new();
 
     public string AccentColor { get; set; } = AppThemeService.DefaultAccent(AppThemeMode.Dark);
 
@@ -42,8 +44,12 @@ public sealed class AppSettings
     public double GraphSidebarWidth { get; set; } = 192;
     public double InspectorWidth { get; set; } = 336;
     public double LogPanelHeight { get; set; } = 220;
+    public Drawer PinnedDrawer { get; set; } = Drawer.None;
+    public double DrawerSplitFraction { get; set; } = .5;
     public double ContentTreeWidth { get; set; } = 180;
     public bool AssetListView { get; set; }
+    public bool HideDemoFolder { get; set; }
+    public List<string> CompletedLessons { get; set; } = [];
     public Dictionary<string, bool> InspectorSectionStates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> EditorShortcuts { get; set; } = Interaction.ShortcutBindingService.CreateDefaults();
     public List<string> RecentAssetIds { get; set; } = [];
@@ -58,6 +64,7 @@ public sealed class AppSettings
         ThemeMode = ThemeMode,
         CanvasPattern = CanvasPattern,
         NodeTint = NodeTint,
+        FramePicker = FramePicker?.Clone() ?? new(),
         RecentAssetIds = RecentAssetIds?.Take(6).ToList() ?? [],
         RecentNodes = RecentNodes?.Take(6).ToList() ?? [],
         FavoriteNodes = FavoriteNodes?.Take(100).ToList() ?? [],
@@ -69,8 +76,12 @@ public sealed class AppSettings
         GraphSidebarWidth = GraphSidebarWidth,
         InspectorWidth = InspectorWidth,
         LogPanelHeight = LogPanelHeight,
+        PinnedDrawer = PinnedDrawer,
+        DrawerSplitFraction = DrawerSplitFraction,
         ContentTreeWidth = ContentTreeWidth,
         AssetListView = AssetListView,
+        HideDemoFolder = HideDemoFolder,
+        CompletedLessons = CompletedLessons?.ToList() ?? [],
         InspectorSectionStates = InspectorSectionStates is null
             ? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, bool>(InspectorSectionStates, StringComparer.OrdinalIgnoreCase),
@@ -81,6 +92,7 @@ public sealed class AppSettings
 
     public void Normalize()
     {
+        CompletedLessons = (CompletedLessons ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().Take(500).ToList();
         RecentAssetIds = (RecentAssetIds ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(6).ToList();
         static List<string> NodeKeys(List<string>? keys, int count) => (keys ?? [])
             .Where(key => GraphCore.NodeDescriptorCatalog.TryFromTypeKey(key, out var kind) &&
@@ -96,6 +108,7 @@ public sealed class AppSettings
         if (!Enum.IsDefined(ThemeMode)) ThemeMode = AppThemeMode.Dark;
         if (!Enum.IsDefined(CanvasPattern)) CanvasPattern = CanvasPattern.Dots;
         if (!Enum.IsDefined(NodeTint)) NodeTint = NodeTint.Balanced;
+        (FramePicker ??= new()).Normalize();
         if (!AppThemeService.TryParseColor(AccentColor, out var parsed)) FollowThemeAccent = true;
         FollowThemeAccent ??= AppThemeService.ToHex(parsed) == "#54C9B8" ||
             AppThemeService.ToHex(parsed) == AppThemeService.DefaultAccent(AppThemeMode.Dark);
@@ -104,6 +117,8 @@ public sealed class AppSettings
         GraphSidebarWidth = Math.Clamp(GraphSidebarWidth, 168, 420);
         InspectorWidth = Math.Clamp(InspectorWidth, 300, 720);
         LogPanelHeight = Math.Clamp(LogPanelHeight, 150, 2000);
+        if (!Enum.IsDefined(PinnedDrawer)) PinnedDrawer = Drawer.None;
+        if (!double.IsFinite(DrawerSplitFraction) || DrawerSplitFraction is <= 0 or >= 1) DrawerSplitFraction = .5;
         ContentTreeWidth = Math.Clamp(ContentTreeWidth, 120, 420);
         InspectorSectionStates ??= new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         EditorShortcuts ??= Interaction.ShortcutBindingService.CreateDefaults();

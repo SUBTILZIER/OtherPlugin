@@ -106,11 +106,18 @@ public static class AppThemeService
         ["StudioBrandBrush"] = (Hex("5C79F0"), Hex("385AD6")),
         ["StudioChromeActiveBrush"] = (Hex("242B3C"), Hex("FFFFFF")),
         ["StudioCanvasBorderBrush"] = (Hex("363C4E"), Hex("D2DBEB")),
-        ["StudioNodeHeaderBrush"] = (Hex("2A3143"), Hex("F8FAFF")),
         ["StudioNodeStrokeBrush"] = (Hex("434E67"), Hex("BAC6DA")),
         ["StudioNodeDividerBrush"] = (Hex("363F55"), Hex("DCE4F0")),
         ["StudioNodeTextBrush"] = (Hex("E3E9F7"), Hex("203251")),
         ["StudioNodeMetaBrush"] = (Hex("B2BDD5"), Hex("546781")),
+        ["DisabledNodeHeaderBrush"] = (Hex("343D51"), Hex("E1E7F0")),
+        ["DisabledNodeSurfaceBrush"] = (Hex("272F40"), Hex("F8FAFD")),
+        ["DisabledNodeStrokeBrush"] = (Hex("526078"), Hex("ABB8CB")),
+        ["DisabledNodeStripeBrush"] = (Hex("454E61"), Hex("D8DFEB")),
+        ["DisabledNodeTitleBrush"] = (Hex("E3E7F2"), Hex("39465B")),
+        ["DisabledNodeSymbolBrush"] = (Hex("FF7A81"), Hex("D63244")),
+        ["DisabledNodeBadgeBrush"] = (Hex("522F3B"), Hex("FFE3E6")),
+        ["DisabledNodeLabelBrush"] = (Hex("FFAFB4"), Hex("AC1D31")),
         ["StudioFieldHoverBrush"] = (Hex("202638"), Hex("F1F5FC")),
         ["StudioSubtleBrush"] = (Hex("202637"), Hex("F4F6FC")),
         ["StudioEmphasisBrush"] = (Hex("B3C7FF"), Hex("294BBC")),
@@ -126,13 +133,40 @@ public static class AppThemeService
         ["StudioTransparentBrush"] = (Hex("00161B26"), Hex("00FFFFFF")),
     };
 
+    // Both themes share solid headers; they are independent of the icon/pin colors and the user's accent.
+    private static readonly Dictionary<string, WpfColor> NodeHeaders = new(StringComparer.Ordinal)
+    {
+        ["HeaderEntryBrush"] = Hex("087463"),
+        ["HeaderFlowBrush"] = Hex("2458B5"),
+        ["HeaderFunctionBrush"] = Hex("7041B6"),
+        ["HeaderDebugBrush"] = Hex("A34D0B"),
+        ["HeaderImageBrush"] = Hex("185798"),
+        ["HeaderActionBrush"] = Hex("07697B"),
+        ["HeaderMathBrush"] = Hex("AD431D"),
+        ["HeaderDataBrush"] = Hex("15743E"),
+        ["HeaderTextBrush"] = Hex("8C368C"),
+        ["HeaderLogicBrush"] = Hex("5B49AC"),
+    };
+
     internal static string DefaultAccent(AppThemeMode mode) => ToHex(
         mode == AppThemeMode.Light ? Roles["AccentBrush"].Light : Roles["AccentBrush"].Dark);
 
-    internal static Dictionary<string, WpfColor> PaletteFor(AppThemeMode mode, string? custom, double strength)
+    internal static Dictionary<string, WpfColor> PaletteFor(AppThemeMode mode, string? custom, double strength,
+        NodeTint tintMode = NodeTint.Balanced)
     {
         bool light = mode == AppThemeMode.Light;
         var colors = Roles.ToDictionary(p => p.Key, p => light ? p.Value.Light : p.Value.Dark, StringComparer.Ordinal);
+        var white = Hex("FFFFFF");
+        foreach (var (role, standard) in NodeHeaders)
+        {
+            var color = tintMode switch
+            {
+                NodeTint.Subtle => Blend(standard, Hex("63718A"), .48),
+                NodeTint.Vivid => Blend(standard, Hex("101830"), .15),
+                _ => standard,
+            };
+            colors[role] = Readable(color, white, Hex("101830"), 4.6);
+        }
         var accent = TryParseColor(custom, out var candidate)
             ? WpfColor.FromRgb(candidate.R, candidate.G, candidate.B) : colors["AccentBrush"];
         strength = double.IsFinite(strength) ? Math.Clamp(strength, 0.18, 1) : .62;
@@ -171,15 +205,6 @@ public static class AppThemeService
         return colors;
     }
 
-    internal static double HeaderStrength(AppThemeMode mode, NodeTint tint) => (mode, tint) switch
-    {
-        (_, NodeTint.Subtle) => .045,
-        (AppThemeMode.Light, NodeTint.Vivid) => .22,
-        (_, NodeTint.Vivid) => .23,
-        (AppThemeMode.Light, _) => .115,
-        _ => .14,
-    };
-
     private static Geometry PatternGeometry(CanvasPattern pattern)
     {
         Geometry shape = pattern switch
@@ -194,7 +219,7 @@ public static class AppThemeService
 
     internal static void Fill(ResourceDictionary resources, StudioPaletteResources.Appearance appearance)
     {
-        var colors = PaletteFor(appearance.Mode, appearance.Accent, appearance.Strength);
+        var colors = PaletteFor(appearance.Mode, appearance.Accent, appearance.Strength, appearance.Tint);
         if (appearance.Pattern == CanvasPattern.Grid)
             colors["EditorCanvasGridLineBrush"] = Blend(colors["EditorCanvasGridBackgroundBrush"],
                 colors["EditorCanvasGridLineBrush"], .43);
@@ -204,9 +229,17 @@ public static class AppThemeService
             brush.Freeze();
             resources.Add(key, brush);
         }
+        var stripes = new DrawingBrush(new GeometryDrawing(null, new System.Windows.Media.Pen(
+            (SolidColorBrush)resources["DisabledNodeStripeBrush"], 1.7), Geometry.Parse("M-1,1 L1,-1 M0,10 L10,0 M9,11 L11,9")))
+        {
+            Viewport = new Rect(0, 0, 10, 10), Viewbox = new Rect(0, 0, 10, 10),
+            ViewportUnits = BrushMappingMode.Absolute, ViewboxUnits = BrushMappingMode.Absolute,
+            TileMode = TileMode.Tile,
+        };
+        stripes.Freeze();
+        resources.Add("DisabledNodeHatch", stripes);
         resources.Add("StudioGridPattern", PatternGeometry(appearance.Pattern));
         resources.Add("StudioPatternMode", appearance.Pattern);
-        resources.Add("StudioNodeTintOpacity", HeaderStrength(appearance.Mode, appearance.Tint));
         resources.Add("EditorSelectionGlowColor", colors["AccentBrush"]);
     }
 
@@ -236,7 +269,7 @@ public static class AppThemeService
     }
 
     // Keep the chosen hue whenever possible, including near-white/black user colors.
-    private static WpfColor Readable(WpfColor color, WpfColor background, WpfColor ink, double minimum)
+    internal static WpfColor Readable(WpfColor color, WpfColor background, WpfColor ink, double minimum)
     {
         if (Ratio(color, background) >= minimum) return color;
         double lo = 0, hi = 1;

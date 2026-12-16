@@ -1,4 +1,4 @@
-AutomationStudio Third-Party Notices
+NodeMeow Third-Party Notices
 ====================================
 
 This distribution contains third-party software. The exact bundled versions and

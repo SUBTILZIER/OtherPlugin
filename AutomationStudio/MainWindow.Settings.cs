@@ -27,6 +27,9 @@ public partial class MainWindow
         QueueLayoutSave();
     }
 
+    internal Controls.FrameColorPicker CreateFramePicker(System.Windows.Media.Color initial, int opacity, FrameworkElement anchor) =>
+        new(initial, opacity, anchor, _appSettings.FramePicker, QueueLayoutSave, _mousePickController);
+
     private void QueueLayoutSave()
     {
         _layoutSaveTimer.Stop();
@@ -77,7 +80,7 @@ public partial class MainWindow
     {
         if (ReferenceEquals(sender, LogPanelSplitter)) _preferredDrawerHeight = LogRow.ActualHeight;
         if (ReferenceEquals(sender, ContentLogSplitter))
-            _splitFraction = AssetsColumn.ActualWidth / Math.Max(1, AssetsColumn.ActualWidth + LogColumn.ActualWidth);
+            _appSettings.DrawerSplitFraction = AssetsColumn.ActualWidth / Math.Max(1, AssetsColumn.ActualWidth + LogColumn.ActualWidth);
         NotifyLayoutChanged(_activeEditorSession?.SurfaceContext?.Surface);
     }
 
@@ -112,7 +115,9 @@ public partial class MainWindow
             settings.Normalize();
             AppThemeService.Apply(settings);
             _appSettingsService.Save(settings);
+            bool libraryChanged = _appSettings.HideDemoFolder != settings.HideDemoFolder;
             _appSettings = _layoutStateService.Normalize(settings);
+            if (libraryChanged) { RefreshContentBrowserViews(); RefreshRecentItems(); }
             foreach (var session in _editorSessions)
                 if (session.SurfaceContext is { IsConfigured: true } context)
                     context.NodeDragSelectionController.Router = _editorCommandRouter;

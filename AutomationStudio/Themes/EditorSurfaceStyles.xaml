@@ -207,6 +207,102 @@
         </Style.Triggers>
     </Style>
 
+    <Style x:Key="SolidNodeHeader" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource HeaderActionBrush}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Start">
+                <Setter Property="Background" Value="{DynamicResource HeaderEntryBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Event">
+                <Setter Property="Background" Value="{DynamicResource HeaderEntryBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Flow">
+                <Setter Property="Background" Value="{DynamicResource HeaderFlowBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Debug">
+                <Setter Property="Background" Value="{DynamicResource HeaderDebugBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Function">
+                <Setter Property="Background" Value="{DynamicResource HeaderFunctionBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Logic">
+                <Setter Property="Background" Value="{DynamicResource HeaderLogicBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Image">
+                <Setter Property="Background" Value="{DynamicResource HeaderImageBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Window">
+                <Setter Property="Background" Value="{DynamicResource HeaderImageBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Text">
+                <Setter Property="Background" Value="{DynamicResource HeaderTextBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Data">
+                <Setter Property="Background" Value="{DynamicResource HeaderDataBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Math">
+                <Setter Property="Background" Value="{DynamicResource HeaderMathBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Random">
+                <Setter Property="Background" Value="{DynamicResource HeaderMathBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PresentationKey}" Value="NodeHeader.Keyboard">
+                <Setter Property="Background" Value="{DynamicResource HeaderDebugBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="GetVariable">
+                <Setter Property="Background" Value="{DynamicResource HeaderDataBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="SetVariable">
+                <Setter Property="Background" Value="{DynamicResource HeaderDataBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="Delay">
+                <Setter Property="Background" Value="{DynamicResource HeaderActionBrush}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <ControlTemplate x:Key="SolidNodePinButton" TargetType="Button">
+        <Border x:Name="Surface" Background="#10FFFFFF" BorderBrush="#CFFFFFFF"
+                BorderThickness="1" CornerRadius="4">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                              TextElement.Foreground="White"/>
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="#35000000"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="#60000000"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Surface" Property="Opacity" Value=".55"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <!-- Paint only the body. Keep the execution and data pins above this layer. -->
+    <DataTemplate x:Key="DisabledNodeBanner">
+        <Grid>
+            <Border Background="{DynamicResource DisabledNodeHatch}" CornerRadius="0,0,8,8"/>
+            <Viewbox x:Name="Prohibition" Height="62" VerticalAlignment="Center">
+                <Grid Width="54" Height="54">
+                    <Ellipse Fill="{DynamicResource DisabledNodeSurfaceBrush}"/>
+                    <Ellipse Margin="4" Stroke="{DynamicResource DisabledNodeSymbolBrush}" StrokeThickness="5.5"/>
+                    <Path Data="M12,12 L42,42" StrokeThickness="5.5" Stroke="{DynamicResource DisabledNodeSymbolBrush}"/>
+                </Grid>
+            </Viewbox>
+        </Grid>
+        <DataTemplate.Triggers>
+            <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding InputPins.Count}" Value="1"/>
+                    <Condition Binding="{Binding OutputPins.Count}" Value="1"/>
+                </MultiDataTrigger.Conditions>
+                <Setter TargetName="Prohibition" Property="Height" Value="41"/>
+            </MultiDataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+
     <!-- Fixed anchor size; use one shape instead of two live shapes inside
          a Grid per pin. Both paths keep the connection centre at (6, 6). -->
     <EllipseGeometry x:Key="DataPinShape" Center="6,6" RadiusX="4.8" RadiusY="4.8"/>

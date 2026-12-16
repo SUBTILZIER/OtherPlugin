@@ -25,9 +25,9 @@ public sealed class EditorNavigationTests
         Assert.AreEqual(CanvasPattern.Grid, settings.CanvasPattern);
         foreach (var mode in Enum.GetValues<AppThemeMode>())
         {
-            double Strength(NodeTint tint) => AppThemeService.HeaderStrength(mode, tint);
-            Assert.IsTrue(Strength(NodeTint.Subtle) < Strength(NodeTint.Balanced));
-            Assert.IsTrue(Strength(NodeTint.Vivid) > Strength(NodeTint.Balanced));
+            var headers = Enum.GetValues<NodeTint>().Select(tint =>
+                AppThemeService.PaletteFor(mode, null, .62, tint)["HeaderFlowBrush"]);
+            Assert.AreEqual(3, headers.Distinct().Count());
         }
     }
 

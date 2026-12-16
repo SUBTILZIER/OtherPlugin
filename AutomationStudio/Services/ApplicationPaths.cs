@@ -95,7 +95,7 @@ internal static class ApplicationPaths
                 return candidate;
         }
 
-        throw new IOException("Unable to create a writable AutomationStudio local-data directory.");
+        throw new IOException($"未能创建可写的{AppBrand.Name}本地数据目录。");
     }
 
     private static string ResolveUserDataRoot()
@@ -140,7 +140,7 @@ internal static class ApplicationPaths
                 return candidate;
         }
 
-        throw new IOException("Unable to create a writable AutomationStudio user-data directory.");
+        throw new IOException($"未能创建可写的{AppBrand.Name}用户数据目录。");
     }
 
     private static bool TryEnsureWritableDirectory(string path)

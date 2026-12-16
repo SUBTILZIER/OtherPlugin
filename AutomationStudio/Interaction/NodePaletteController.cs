@@ -555,6 +555,17 @@ internal sealed partial class NodePaletteController
         CreateDefinition(kind);
     }
 
+    internal void AddFromHelp(NodeKind kind, Point center)
+    {
+        if (_getActiveGraphKind() is not { } graphKind || !GraphCore.NodeDescriptorCatalog.Get(kind).CanCreate ||
+            (kind == NodeKind.CustomEvent && graphKind != GraphAssetKind.EventGraph))
+            throw new InvalidOperationException("请在支持该节点的图表中添加。");
+        Close();
+        _snapshotActiveAsset();
+        _openViewportPoint = center;
+        CreateDefinition(kind);
+    }
+
     private void CreateDefinition(NodeKind kind, VariableBinding? variable = null)
     {
         var graphPoint = PlacementPoint();

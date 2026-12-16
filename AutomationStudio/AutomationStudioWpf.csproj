@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <AssemblyName>NodeMeow</AssemblyName>
+    <RootNamespace>AutomationStudioWpf</RootNamespace>
     <TargetFramework>net8.0-windows</TargetFramework>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <PlatformTarget>x64</PlatformTarget>
@@ -10,19 +12,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationIcon>Resources\AutomationStudio.ico</ApplicationIcon>
+    <ApplicationIcon>Resources\NodeMeow.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Product>AutomationStudio</Product>
-    <Title>AutomationStudio</Title>
-    <AssemblyTitle>AutomationStudio</AssemblyTitle>
+    <Product>节点喵</Product>
+    <Title>节点喵</Title>
+    <AssemblyTitle>节点喵</AssemblyTitle>
     <Company>SUBTILZIER</Company>
     <Authors>SUBTILZIER</Authors>
-    <Description>Visual automation graph editor and runtime.</Description>
+    <Description>节点喵 · 可视化自动化编辑器与运行器</Description>
     <Copyright>Copyright © SUBTILZIER</Copyright>
-    <VersionPrefix Condition="'$(VersionPrefix)' == ''">1.5.2</VersionPrefix>
+    <VersionPrefix Condition="'$(VersionPrefix)' == ''">1.6.0</VersionPrefix>
     <Version Condition="'$(Version)' == ''">$(VersionPrefix)</Version>
-    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.5.2.0</AssemblyVersion>
-    <FileVersion Condition="'$(FileVersion)' == ''">1.5.2.0</FileVersion>
+    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.6.0.0</AssemblyVersion>
+    <FileVersion Condition="'$(FileVersion)' == ''">1.6.0.0</FileVersion>
     <InformationalVersion Condition="'$(InformationalVersion)' == ''">$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
@@ -30,6 +32,9 @@
   <ItemGroup>
     <!-- Draw the highlight behind glyphs so opaque theme selection brushes keep text legible. -->
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Controls.Text.UseAdornerForTextboxSelectionRendering" Value="false" />
+    <EmbeddedResource Include="Resources\Lessons\*.aspack" LogicalName="NodeMeow.Lessons.%(Filename)" />
+    <EmbeddedResource Include="Resources\NodeMeow.ico" LogicalName="NodeMeow.ico" />
+    <EmbeddedResource Include="Resources\Tray.ico" LogicalName="Tray.ico" />
     <Content Include="Python\find_image.py">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

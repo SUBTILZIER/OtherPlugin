@@ -162,13 +162,13 @@ function Get-PrivatePythonProcess([string]$InstalledRoot) {
 }
 
 function Assert-NoExistingApplication() {
-    if (@(Get-Process -Name 'AutomationStudioWpf' -ErrorAction SilentlyContinue).Count -gt 0) {
-        Fail 'an AutomationStudio process is already running; release verification will not touch it'
+    if (@(Get-Process -Name 'NodeMeow','AutomationStudioWpf' -ErrorAction SilentlyContinue).Count -gt 0) {
+        Fail 'a NodeMeow or legacy AutomationStudio process is already running; release verification will not touch it'
     }
     try {
         $mutex = [Threading.Mutex]::OpenExisting('Local\SUBTILZIER.AutomationStudioWpf.SingleInstance')
         $mutex.Dispose()
-        Fail 'the AutomationStudio single-instance mutex is already held'
+        Fail 'the NodeMeow single-instance mutex is already held'
     }
     catch [Threading.WaitHandleCannotBeOpenedException] {
     }
@@ -211,7 +211,8 @@ function Assert-HashMapsEqual(
 }
 
 function Find-ProductionInstaller([string]$Root) {
-    $candidates = @(Get-ChildItem -LiteralPath $Root -Filter 'AutomationStudio-*.exe' -File |
+    $candidates = @(Get-ChildItem -LiteralPath $Root -Filter '*.exe' -File |
+        Where-Object { $_.Name -match '^(NodeMeow|AutomationStudio)-' } |
         Where-Object { $_.Name -notmatch '(?i)-VERIFY\.exe$' -and $_.Name -notmatch '^unins' } |
         Sort-Object Name -Descending)
     if ($candidates.Count -eq 0) {
@@ -283,8 +284,14 @@ function Install-Package([string]$InstallerPath, [string]$TargetDirectory, [stri
     Invoke-ProcessChecked $InstallerPath $arguments 'installer' 180 | Out-Null
 }
 
+function Resolve-InstalledExecutable([string]$InstalledRoot) {
+    $current = Join-Path $InstalledRoot 'NodeMeow.exe'
+    if (Test-Path -LiteralPath $current) { return $current }
+    return Join-Path $InstalledRoot 'AutomationStudioWpf.exe'
+}
+
 function Stop-InstalledApplication([string]$InstalledRoot) {
-    $exe = Join-Path $InstalledRoot 'AutomationStudioWpf.exe'
+    $exe = Resolve-InstalledExecutable $InstalledRoot
     if (@(Get-ProcessByExecutable $exe).Count -eq 0) {
         return
     }
@@ -313,7 +320,7 @@ function Write-Reports([object]$Manifest, [string]$InstallerPath) {
     $passed = $null -eq $failure -and @($checks | Where-Object status -eq 'Failed').Count -eq 0
     $report = [ordered]@{
         schemaVersion = 1
-        product = 'AutomationStudio'
+        product = 'NodeMeow'
         version = [string]$Manifest.version
         mode = $Mode
         runId = $runId
@@ -335,7 +342,7 @@ function Write-Reports([object]$Manifest, [string]$InstallerPath) {
         (New-Object Text.UTF8Encoding($false)))
 
     $lines = New-Object Collections.Generic.List[string]
-    $lines.Add("# AutomationStudio Windows Release Verification")
+    $lines.Add("# NodeMeow Windows Release Verification")
     $lines.Add('')
     $lines.Add("- Version: $($Manifest.version)")
     $lines.Add("- Mode: $Mode")
@@ -360,7 +367,7 @@ if ($Mode -eq 'Vm' -and -not $ConfirmDisposableVm) {
 }
 if ([string]::IsNullOrWhiteSpace($InstallDirectory)) {
     $unicodeDirectoryName = ([char]0x6D4B) + ([char]0x8BD5) + ' Path'
-    $InstallDirectory = Join-Path $testRoot ($unicodeDirectoryName + '\AutomationStudio')
+    $InstallDirectory = Join-Path $testRoot ($unicodeDirectoryName + '\NodeMeow')
 }
 $installRoot = [IO.Path]::GetFullPath($InstallDirectory)
 if ($Mode -eq 'Host') {
@@ -376,7 +383,7 @@ if (-not (Test-Path -LiteralPath $manifestPath)) {
 }
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $stageRoot = Join-Path $releaseRoot 'stage'
-$stageExe = Join-Path $stageRoot 'AutomationStudioWpf.exe'
+$stageExe = Join-Path $stageRoot 'NodeMeow.exe'
 $stagePython = Join-Path $stageRoot 'Runtime\Python\python.exe'
 $productionInstaller = Find-ProductionInstaller $releaseRoot
 if ($null -eq $productionInstaller) {
@@ -414,7 +421,7 @@ try {
             if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') { Fail "invalid SHA256SUMS line: $line" }
             $expectedHash = $matches[1].ToLowerInvariant()
             $name = $matches[2].Trim()
-            if ($name -eq 'AutomationStudioWpf.exe') { $target = $stageExe }
+            if ($name -eq 'NodeMeow.exe') { $target = $stageExe }
             elseif ($name -eq 'python.exe') { $target = $stagePython }
             else { $target = Join-Path $releaseRoot $name }
             if (-not (Test-Path -LiteralPath $target)) { Fail "hash target missing: $name" }
@@ -435,7 +442,7 @@ try {
     if ($Mode -eq 'Host') {
         $installerToTest = Invoke-Check 'verification-installer-build' {
             $output = Join-Path $testRoot 'Installer'
-            return Compile-VerificationInstaller $stageRoot ([string]$manifest.version) $output "AutomationStudio-$($manifest.version)-VERIFY"
+            return Compile-VerificationInstaller $stageRoot ([string]$manifest.version) $output "NodeMeow-$($manifest.version)-VERIFY"
         }
     }
 
@@ -446,7 +453,7 @@ try {
         $previousManifest = Get-Content -LiteralPath (Join-Path $previousRoot 'build-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($Mode -eq 'Host') {
             $previousInstaller = Invoke-Check 'previous-verification-installer-build' {
-                return Compile-VerificationInstaller (Join-Path $previousRoot 'stage') ([string]$previousManifest.version) (Join-Path $testRoot 'PreviousInstaller') "AutomationStudio-$($previousManifest.version)-VERIFY"
+                return Compile-VerificationInstaller (Join-Path $previousRoot 'stage') ([string]$previousManifest.version) (Join-Path $testRoot 'PreviousInstaller') "NodeMeow-$($previousManifest.version)-VERIFY"
             }
         }
         else {
@@ -464,14 +471,16 @@ try {
             $script:installed = $true
             New-Item -ItemType Directory -Path $expectedDataRoot -Force | Out-Null
             [IO.File]::WriteAllText((Join-Path $expectedDataRoot 'release-verify-preserve.txt'), $runId)
-            $oldExe = Join-Path $installRoot 'AutomationStudioWpf.exe'
+            $oldExe = Resolve-InstalledExecutable $installRoot
             $oldArgs = @()
             if ($Mode -eq 'Host') { $oldArgs = @('--release-test-root', (Quote-Argument $testRoot)) }
             Start-Process -FilePath $oldExe -ArgumentList $oldArgs | Out-Null
             if (-not (Wait-Until { @(Get-ProcessByExecutable $oldExe).Count -eq 1 } 20)) { Fail 'previous application did not start' }
             Install-Package $installerToTest $installRoot (Join-Path $testRoot 'upgrade-current.log')
             if (-not (Wait-Until { @(Get-ProcessByExecutable $oldExe).Count -eq 0 } 60)) { Fail 'upgrade left previous application running' }
-            if ((Get-Item $oldExe).VersionInfo.ProductVersion -notlike "$($manifest.version)*") { Fail 'upgrade did not install current version' }
+            $newExe = Join-Path $installRoot 'NodeMeow.exe'
+            if ($oldExe -ne $newExe -and (Test-Path -LiteralPath $oldExe)) { Fail 'upgrade left the legacy executable behind' }
+            if ((Get-Item $newExe).VersionInfo.ProductVersion -notlike "$($manifest.version)*") { Fail 'upgrade did not install current version' }
             if ((Get-Content -LiteralPath (Join-Path $expectedDataRoot 'release-verify-preserve.txt') -Raw) -ne $runId) { Fail 'upgrade lost user data' }
             return @{ previousVersion = [string]$previousManifest.version; currentVersion = [string]$manifest.version }
         } | Out-Null
@@ -496,7 +505,7 @@ try {
 
     $selfTestReport = Join-Path $testRoot 'self-test-report.json'
     Invoke-Check 'installed-runtime-self-test' {
-        $exe = Join-Path $installRoot 'AutomationStudioWpf.exe'
+        $exe = Join-Path $installRoot 'NodeMeow.exe'
         Invoke-ProcessChecked $exe @(
             '--release-self-test',
             '--release-test-root', (Quote-Argument $testRoot),
@@ -510,7 +519,7 @@ try {
     } | Out-Null
 
     Invoke-Check 'single-instance-and-shutdown' {
-        $exe = Join-Path $installRoot 'AutomationStudioWpf.exe'
+        $exe = Join-Path $installRoot 'NodeMeow.exe'
         $normalArgs = @()
         if ($Mode -eq 'Host') { $normalArgs = @('--release-test-root', (Quote-Argument $testRoot)) }
         Start-Process -FilePath $exe -ArgumentList $normalArgs | Out-Null

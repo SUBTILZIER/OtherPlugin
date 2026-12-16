@@ -16,7 +16,7 @@ namespace AutomationStudioWpf.Services;
 internal sealed class ReleaseVerificationReport
 {
     public int SchemaVersion { get; init; } = 1;
-    public string Product { get; init; } = "AutomationStudio";
+    public string Product { get; init; } = AppBrand.Name;
     public string Version { get; init; } = string.Empty;
     public string OsDescription { get; init; } = RuntimeInformation.OSDescription;
     public string Architecture { get; init; } = RuntimeInformation.ProcessArchitecture.ToString();
@@ -70,6 +70,16 @@ internal static class ReleaseSelfTestRunner
             await RunCheckAsync(report, "editor-palettes", () =>
             {
                 ValidateEditorPalettes();
+                return Task.CompletedTask;
+            });
+            await RunCheckAsync(report, "offline-lessons", () =>
+            {
+                var items = Help.DemoLibrary.Missing([]);
+                var scripts = items.Where(a => a.Kind == ContentAssetKind.Script).ToArray();
+                if (scripts.Length != Help.Lessons.All.Length ||
+                    scripts.Any(a => a.IsScriptEnabled || a.RunSettings.StartHotkey.IsConfigured || a.RunSettings.StopHotkey.IsConfigured) ||
+                    Help.DemoLibrary.Missing(items).Count != 0)
+                    throw new InvalidDataException("演示案例缺失、重复或意外启用。");
                 return Task.CompletedTask;
             });
             await RunCheckAsync(report, "numeric-data-flow", () =>

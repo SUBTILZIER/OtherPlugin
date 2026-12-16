@@ -72,6 +72,46 @@ public sealed class StudioThemeTests
     }
 
     [TestMethod]
+    public void SolidHeadersKeepTheirCategoryAndWhiteTextContrast()
+    {
+        var palette = AppThemeService.PaletteFor(AppThemeMode.Light, null, .62);
+        Assert.AreEqual("#FF087463", palette["HeaderEntryBrush"].ToString());
+        Assert.AreEqual("#FF2458B5", palette["HeaderFlowBrush"].ToString());
+        Assert.AreEqual("#FF7041B6", palette["HeaderFunctionBrush"].ToString());
+        Assert.AreEqual("#FFA34D0B", palette["HeaderDebugBrush"].ToString());
+        foreach (var tint in Enum.GetValues<NodeTint>())
+        {
+            var colors = AppThemeService.PaletteFor(AppThemeMode.Light, "#ffffff", .92, tint);
+            var dark = AppThemeService.PaletteFor(AppThemeMode.Dark, "#00ff44", .24, tint);
+            Assert.AreNotEqual(colors["EditorNodeBackgroundBrush"], dark["EditorNodeBackgroundBrush"]);
+            foreach (var (key, color) in colors.Where(p => p.Key.StartsWith("Header", StringComparison.Ordinal)))
+            {
+                Assert.AreEqual(color, dark[key], key);
+                Assert.AreEqual((byte)255, color.A, key);
+                Assert.IsGreaterThanOrEqualTo(4.5, AppThemeService.Ratio(System.Windows.Media.Colors.White, color), key);
+            }
+        }
+    }
+
+    [STATestMethod]
+    public void DisabledNodeHasThemeAwareContrastAndSharedHatching()
+    {
+        foreach (var mode in Enum.GetValues<AppThemeMode>())
+        {
+            var colors = AppThemeService.PaletteFor(mode, null, .62);
+            var surface = colors["DisabledNodeSurfaceBrush"];
+            Assert.IsGreaterThanOrEqualTo(4.5, AppThemeService.Ratio(colors["DisabledNodeLabelBrush"], colors["DisabledNodeBadgeBrush"]));
+            Assert.IsGreaterThanOrEqualTo(4.5, AppThemeService.Ratio(colors["DisabledNodeTitleBrush"], surface));
+            Assert.IsGreaterThanOrEqualTo(3.0, AppThemeService.Ratio(colors["DisabledNodeSymbolBrush"], surface));
+
+            var resources = new StudioPaletteResources(new(mode, AppThemeService.DefaultAccent(mode), .62, CanvasPattern.Dots, NodeTint.Balanced));
+            var hatch = (System.Windows.Media.DrawingBrush)resources["DisabledNodeHatch"];
+            Assert.IsTrue(hatch.IsFrozen);
+            Assert.AreEqual(System.Windows.Media.TileMode.Tile, hatch.TileMode);
+        }
+    }
+
+    [TestMethod]
     public void InvalidSettingsReturnToAnOpaqueReadableColor()
     {
         var settings = new AppSettings { ThemeMode = (AppThemeMode)99, AccentColor = "bad", AccentOpacity = double.NaN };
@@ -98,7 +138,7 @@ public sealed class StudioThemeTests
     {
         var resources = new System.Windows.ResourceDictionary
         {
-            Source = new Uri("/AutomationStudioWpf;component/Themes/WorkbenchControls.xaml", UriKind.Relative)
+            Source = new Uri("/NodeMeow;component/Themes/WorkbenchControls.xaml", UriKind.Relative)
         };
         var list = new System.Windows.Controls.ListBox
         {
@@ -132,7 +172,7 @@ public sealed class StudioThemeTests
     {
         var templates = new System.Windows.ResourceDictionary
         {
-            Source = new Uri("/AutomationStudioWpf;component/Themes/WorkbenchControls.xaml", UriKind.Relative)
+            Source = new Uri("/NodeMeow;component/Themes/WorkbenchControls.xaml", UriKind.Relative)
         };
         var button = new System.Windows.Controls.Button
         {

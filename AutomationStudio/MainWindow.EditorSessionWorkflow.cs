@@ -18,6 +18,7 @@ public partial class MainWindow
             ContentBrowserItems.Add(item);
         }
 
+        InstallLessons(organizeLegacy: true);
         _currentContentFolderId = null;
         RefreshContentBrowserViews();
         InitializeDrafts();

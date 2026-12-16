@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using AutomationStudioWpf.GraphCore;
 using AutomationStudioWpf.Runtime;
+using AutomationStudioWpf.Services;
 using Brush = System.Windows.Media.Brush;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 

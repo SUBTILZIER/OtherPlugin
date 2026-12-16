@@ -196,6 +196,7 @@ public partial class EditorSurfaceControl
                     (active is not null && (active.Includes(f) || f.Includes(active))))
                 .OrderBy(f => f.Width * f.Height).ToArray();
             var frame = active ?? choices.FirstOrDefault();
+            if (!Equals(AnnotationTitle.Tag, frame?.Id)) CloseFrameColorPicker();
             AnnotationCanvas.Selected = active?.Id;
             AnnotationTools.Visibility = frame is null ? Visibility.Collapsed : Visibility.Visible;
             AnnotationTitle.Tag = frame?.Id;
@@ -206,7 +207,7 @@ public partial class EditorSurfaceControl
             FrameOptions.Visibility = active is null ? Visibility.Collapsed : Visibility.Visible;
             if (frame is null) return;
             FrameSize.Text = $"{frame.Width:0} × {frame.Height:0}";
-            FrameColor.SetResourceReference(ForegroundProperty, GraphFrames.Brushes[frame.Tone]);
+            ShowFrameSwatch(AnnotationCanvas.PaintPreview ?? frame);
             CarryGroup.IsChecked = frame.MoveContents;
             var nodes = graph.Nodes.Count(frame.Includes);
             var frames = all.Count(frame.Includes);
@@ -238,19 +239,100 @@ public partial class EditorSurfaceControl
         DisplayFrameInfo(_displayed);
     }
 
+    private FrameColorPicker? _frameColorPicker;
+
+    private void ShowFrameSwatch(GraphCommentFrame frame)
+    {
+        if (frame.CustomColor is null)
+            FrameColorSwatch.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, GraphFrames.Brushes[frame.Tone]);
+        else
+            FrameColorSwatch.Background = FramePaint.BrushFor(frame, this);
+    }
+
     private void FrameColor_Click(object sender, RoutedEventArgs e)
     {
-        if (IsExecutionFrozen || Session is null || AnnotationTitle.Tag is not string id) return;
+        if (AnnotationTitle.Tag is string id) ShowFrameColors(id);
+    }
+
+    private void ShowFrameColors(string id)
+    {
+        if (IsExecutionFrozen || !FrameColor.IsVisible || Session is null || !Equals(AnnotationTitle.Tag, id) ||
+            GraphFrames.Find(Session.EditorService, id) is not { } frame) return;
+
         var menu = NewMenu(FrameColor);
         for (int index = 0; index < GraphFrames.Colors.Length; index++)
         {
             int i = index;
-            var option = Option(menu, GraphFrames.Colors[i], () => EditFrame(id, "设置注释颜色", frame => frame with { Tone = i }));
+            var option = Option(menu, GraphFrames.Colors[i],
+                () => EditFrame(id, "设置注释颜色", current => FramePaint.Preset(current, i)));
             var glyph = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12 };
             glyph.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, GraphFrames.Brushes[i]);
             option.Icon = glyph;
+            option.IsChecked = frame.CustomColor is null && frame.Tone == i;
         }
+        menu.Items.Add(new System.Windows.Controls.Separator());
+        var custom = Option(menu, "自定义颜色…", () =>
+            Dispatcher.InvokeAsync(() => OpenFrameColorPicker(id), System.Windows.Threading.DispatcherPriority.Input));
+        custom.IsChecked = frame.CustomColor is not null;
+        custom.Icon = new System.Windows.Shapes.Ellipse
+        {
+            Width = 14, Height = 14, StrokeThickness = 4,
+            Stroke = frame.CustomColor is null
+                ? new System.Windows.Media.LinearGradientBrush(
+                    System.Windows.Media.Color.FromRgb(255, 120, 85), System.Windows.Media.Color.FromRgb(75, 100, 240), 45)
+                : FramePaint.BrushFor(frame, this),
+        };
         menu.IsOpen = true;
+    }
+
+    private void CloseFrameColorPicker()
+    {
+        _frameColorPicker?.Close();
+    }
+
+    private void OpenFrameColorPicker(string id)
+    {
+        if (IsExecutionFrozen || !FrameColor.IsVisible || Session is null || !Equals(AnnotationTitle.Tag, id) ||
+            GraphFrames.Find(Session.EditorService, id) is not { } frame) return;
+        CloseFrameColorPicker();
+        var graph = Session.EditorService;
+        int fill = (int)Math.Round(FramePaint.Opacity(frame, AnnotationCanvas.Selected == id) * 100);
+        var picker = SurfaceContext?.CreateFramePicker(FramePaint.BrushFor(frame, this).Color, fill, FrameColor);
+        if (picker is null) return;
+        _frameColorPicker = picker;
+        GraphCommentFrame Draft(GraphCommentFrame current) => picker.IsOriginal ? current : current with
+        {
+            CustomColor = AppThemeService.ToHex(picker.SelectedColor),
+            FillOpacityPercent = picker.FillPercent
+        };
+
+        picker.PreviewChanged += () =>
+        {
+            if (_frameColorPicker != picker) return;
+            var draft = Draft(frame);
+            AnnotationCanvas.PaintPreview = picker.IsOriginal ? null : draft;
+            ShowFrameSwatch(draft);
+        };
+        picker.Dismissed += back =>
+        {
+            picker.Close();
+            if (back) Dispatcher.InvokeAsync(() => ShowFrameColors(id));
+        };
+        picker.Applied += () =>
+        {
+            picker.Close();
+            if (Session?.EditorService == graph && Equals(AnnotationTitle.Tag, id))
+                EditFrame(id, "自定义注释颜色", Draft);
+        };
+        picker.Closed += (_, _) =>
+        {
+            if (_frameColorPicker != picker) return;
+            _frameColorPicker = null;
+            AnnotationCanvas.PaintPreview = null;
+            if (Session?.EditorService == graph && Equals(AnnotationTitle.Tag, id) &&
+                GraphFrames.Find(graph, id) is { } current) ShowFrameSwatch(current);
+        };
+        picker.Show();
     }
 
     private void CarryGroup_Click(object sender, RoutedEventArgs e)

@@ -146,6 +146,7 @@ public partial class MainWindow
                     item.IsDirty = item.IsCompileDirty = true;
                 ContentBrowserItems.Add(asset);
             }
+            InstallLessons(organizeLegacy: false);
             _restoredWorkspace = true;
             ShowDraftStatus("已恢复 · 未保存");
             _currentContentFolderId = null;

@@ -200,7 +200,7 @@ public sealed class GraphEditorService
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var frame in frames)
                 if (frame is { Valid:true } && seen.Add(frame.Id))
-                    Frames.Add(frame with { Text = frame.Text ?? "注释", Tone = Math.Clamp(frame.Tone,0,GraphFrames.Brushes.Length-1) });
+                    Frames.Add(FramePaint.Normalize(frame with { Text = frame.Text ?? "注释" }));
         }
         if (file.Variables is { } definitions)
             Variables.AddRange(definitions.Select(v => v is null

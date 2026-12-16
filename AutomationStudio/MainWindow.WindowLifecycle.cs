@@ -29,7 +29,7 @@ public partial class MainWindow
         _notifyIcon = new WinFormsNotifyIcon
         {
             Icon = WindowIconHelper.TrayIcon,
-            Text = "AutomationStudio",
+            Text = AppBrand.Name,
             Visible = true,
         };
 
@@ -195,7 +195,9 @@ public partial class MainWindow
         if (_notifyIcon is not null)
         {
             _notifyIcon.Visible = false;
+            var trayIcon = _notifyIcon.Icon;
             _notifyIcon.Dispose();
+            trayIcon?.Dispose();
             _notifyIcon = null;
         }
     }

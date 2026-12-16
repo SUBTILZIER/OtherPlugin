@@ -55,7 +55,7 @@ public partial class MainWindow
             if (!ReviewProject("导出项目包", model, files, export: true)) return;
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
-                Filter = "AutomationStudio 项目包 (*.aspack)|*.aspack", AddExtension = true,
+                Filter = AppBrand.ProjectFilter, AddExtension = true,
                 DefaultExt = ".aspack", FileName = string.Concat(script.Name.Split(Path.GetInvalidFileNameChars())),
                 OverwritePrompt = true,
             };
@@ -75,7 +75,7 @@ public partial class MainWindow
     private async void ImportProject_Click(object sender, RoutedEventArgs e)
     {
         if (IsExecuting || _projectBusy) return;
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "AutomationStudio 项目包 (*.aspack)|*.aspack" };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = AppBrand.ProjectFilter };
         if (dialog.ShowDialog(this) != true) return;
         await ImportProjectAsync(dialog.FileName);
     }

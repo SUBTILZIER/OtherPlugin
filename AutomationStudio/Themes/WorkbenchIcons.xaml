@@ -22,6 +22,8 @@
     <Geometry x:Key="Glyph.Issues">M10,2 L19,18 H1 Z M10,8 V11 M10,14 V14.5</Geometry>
     <Geometry x:Key="Glyph.Trace">M1,11 H5 L8,3 L12,17 L15,9 H19</Geometry>
     <Geometry x:Key="Glyph.Log">M3,3 H17 V17 H3 Z M6,7 L9,10 L6,13 M11,13 H14</Geometry>
+    <Geometry x:Key="Glyph.Pin">M5,2 H15 M7,2 V8 L4,12 H16 L13,8 V2 M10,12 V19</Geometry>
+    <Geometry x:Key="Glyph.PinTilted">M12,1 L19,8 M13.5,2.5 L9,7 L4,8 L12,16 L13,11 L17.5,6.5 M8,12 L1.5,18.5</Geometry>
     <Geometry x:Key="Glyph.Split">M1,3 H19 V17 H1 Z M10,3 V17 M1,7 H19</Geometry>
     <Geometry x:Key="Glyph.Import">M3,9 V17 H17 V9 M10,2 V12 M6,8 L10,12 L14,8</Geometry>
     <Geometry x:Key="Glyph.Done">M2,10 L8,16 L18,4</Geometry>

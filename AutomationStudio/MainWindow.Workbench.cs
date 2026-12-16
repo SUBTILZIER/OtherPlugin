@@ -13,13 +13,13 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private enum Drawer { None, Assets, Issues, Trace, Log, Split }
+    private bool DrawerPinned => _appSettings.PinnedDrawer != Drawer.None;
+    private Drawer _lastOpenDrawer = Drawer.Assets;
     private Drawer _drawer = Drawer.None;
     private Drawer _beforeFocus;
     private bool _focusMode;
     private bool _hasOpenEditor;
     private double _preferredDrawerHeight = 220;
-    private double _splitFraction = .5;
     private EditorSessionViewModel? _observedSession;
 
     private IEnumerable<WpfButton> WorkbenchButtons() =>
@@ -42,6 +42,7 @@ public partial class MainWindow
         RefreshRecentItems();
         ApplyAssetView();
         WorkspaceBody.SizeChanged += (_, _) => SizeDrawer();
+        if (DrawerPinned) _drawer = _lastOpenDrawer = _appSettings.PinnedDrawer;
         RenderDrawer();
         UpdateEditorToolbarVisibility();
     }
@@ -141,7 +142,9 @@ public partial class MainWindow
         _appSettings.InspectorWidth = defaults.InspectorWidth;
         _appSettings.LogPanelHeight = defaults.LogPanelHeight;
         _appSettings.ContentTreeWidth = defaults.ContentTreeWidth;
-        _splitFraction = 0.5;
+        _appSettings.PinnedDrawer = Drawer.None;
+        _appSettings.DrawerSplitFraction = defaults.DrawerSplitFraction;
+        _lastOpenDrawer = Drawer.Assets;
         ApplyMainLayoutSettings();
         foreach (var session in _editorSessions)
             session.Surface?.ResetPanels(_appSettings);
@@ -151,88 +154,11 @@ public partial class MainWindow
     }
 
     private void QuickScript_Click(object sender, RoutedEventArgs e) => CreateAndOpenScript(sample: false);
-    private void Sample_Click(object sender, RoutedEventArgs e) => CreateAndOpenScript(sample: true);
-
-    private void ValueStarter_Click(object sender, RoutedEventArgs e) =>
-        CreateValueExample("随机延迟", StarterGraph.CreateDataFlow, Graph.NodeKind.RandomInteger,
-            "试跑一次：随机等待 200～800 毫秒，并打印这一次使用的时长。");
-
-    private void FormatStarter_Click(object sender, RoutedEventArgs e) =>
-        CreateValueExample("格式化文本", StarterGraph.CreateFormat, Graph.NodeKind.FormatText,
-            "示例使用固定文本和坐标。按 F5 试跑，在日志查看两行结果。");
-
-    private void RangeStarter_Click(object sender, RoutedEventArgs e) =>
-        CreateValueExample("按范围取值", StarterGraph.CreateIndexedArray, Graph.NodeKind.ForRange,
-            "从索引 1 开始，步长为 2。按 F5 将打印第 1、3 项。双击左侧变量可修改数组。");
-
-    private void EachStarter_Click(object sender, RoutedEventArgs e) =>
-        CreateValueExample("遍历坐标数组", StarterGraph.CreatePointArray, Graph.NodeKind.ForEachLoop,
-            "遍历坐标数组，按索引和 X、Y 分量打印。示例不移动鼠标。");
-
-    private void SumStarter_Click(object sender, RoutedEventArgs e) =>
-        CreateValueExample("数组累计求和", StarterGraph.CreateAccumulator, Graph.NodeKind.IntegerAdd,
-            "每轮将元素加入总分，循环完成后打印总分。变量在下次运行时重新初始化。");
-
-    private void CastStarter_Click(object sender, RoutedEventArgs e) =>
-        CreateValueExample("整数和浮点转换", StarterGraph.CreateConversion, Graph.NodeKind.MathTruncate,
-            "浮点转整数默认向零取整。试跑可查看原值、整数和再转为浮点的值。");
-
-    private void CreateValueExample(string title, Func<string, Graph.GraphFileModel> create,
-        Graph.NodeKind selected, string message)
-    {
-        if (IsExecuting || _isClosing) return;
-        var asset = CreateContentAsset(ContentAssetKind.Script, CreateUniqueContentName(title, _currentContentFolderId));
-        asset.ParentFolderId = _currentContentFolderId;
-        var item = asset.EventGraphs[0];
-        item.Graph = create(item.Name);
-        item.IsCompileDirty = item.IsDirty = true;
-        ContentBrowserItems.Add(asset);
-        RefreshContentBrowserViews();
-        OpenContentAsset(asset);
-        if (_activeEditorSession is { SurfaceContext: { } context } session)
-        {
-            context.SelectNode(session.Nodes.FirstOrDefault(n => n.NodeKind == selected));
-            SetSideVisibility(context.Surface, item.Graph.Variables?.Count > 0, true);
-            context.FitGraphToView();
-        }
-        if (selected == Graph.NodeKind.FormatText || item.Graph.Variables?.Count > 0) OpenDrawer(Drawer.Log);
-        if (TryCheckpointWorkspace(showPrompt: true)) SetStatus(message);
-    }
 
     private void HomeAssets_Click(object sender, RoutedEventArgs e)
     {
         OpenDrawer(Drawer.Assets);
         ContentBrowserListBox.Focus();
-    }
-
-    private void VisionStarter_Click(object sender, RoutedEventArgs e)
-    {
-        if (IsExecuting || _isClosing) return;
-        var asset = CreateContentAsset(ContentAssetKind.Script, CreateUniqueContentName("屏幕找图", _currentContentFolderId));
-        asset.ParentFolderId = _currentContentFolderId;
-        var item = asset.EventGraphs[0];
-        var graph = new GraphEditorService();
-        var factory = new NodeFactory();
-        var start = factory.CreateStartNode();
-        var find = factory.CreateFindImageNode();
-        find.X = start.X + start.Width + 90;
-        find.Y = start.Y;
-        graph.AddNode(start);
-        graph.AddNode(find);
-        graph.CreateConnection(start.FindPin("exec_out")!, find.FindPin("exec_in")!);
-        item.Graph = graph.ExportGraphModel(item.Name);
-        item.IsDirty = item.IsCompileDirty = true;
-        ContentBrowserItems.Add(asset);
-        RefreshContentBrowserViews();
-        OpenContentAsset(asset);
-        if (_activeEditorSession is { SurfaceContext: { } context } session &&
-            session.Nodes.OfType<Graph.FindImageNodeViewModel>().FirstOrDefault() is { } selected)
-        {
-            context.SelectNode(selected);
-            SetSideVisibility(context.Surface, false, true);
-            context.FitGraphToView();
-        }
-        if (TryCheckpointWorkspace(showPrompt: true)) SetStatus("先在右侧点击「屏幕框选」，选取目标后单独测试识别。");
     }
 
     private void CreateAndOpenScript(bool sample)
@@ -268,7 +194,7 @@ public partial class MainWindow
     {
         RecentItems.Children.Clear();
         var items = _appSettings.RecentAssetIds.Select(id => ContentBrowserItems.FirstOrDefault(a => a.Id == id))
-            .OfType<ContentAssetViewModel>().Where(a => !a.IsFolder).Take(6);
+            .OfType<ContentAssetViewModel>().Where(a => !a.IsFolder && !HiddenLesson(a)).Take(6);
         foreach (var asset in items)
         {
             var line = new DockPanel();
@@ -317,7 +243,48 @@ public partial class MainWindow
             ToggleDrawer(drawer);
     }
 
-    private void ToggleDrawer(Drawer drawer) => OpenDrawer(_drawer == drawer ? Drawer.None : drawer);
+    private void PinDrawer_Click(object sender, RoutedEventArgs e)
+    {
+        if (DrawerPinned)
+            _appSettings.PinnedDrawer = Drawer.None;
+        else
+        {
+            if (_focusMode) ToggleFocusMode();
+            if (_drawer == Drawer.None) OpenDrawer(_lastOpenDrawer);
+            _appSettings.PinnedDrawer = _drawer;
+        }
+        UpdateDrawerPin();
+        QueueLayoutSave();
+        SetStatus(DrawerPinned ? "底部面板已固定，打开或关闭脚本时保持展开。" : "已取消固定，底部面板恢复自动收起。");
+    }
+
+    private void UpdateDrawerPin()
+    {
+        bool pinned = DrawerPinned;
+        SetButtonActive(PinDrawerButton, pinned);
+        PinDrawerButton.CommandParameter = FindResource(pinned ? "Glyph.Pin" : "Glyph.PinTilted");
+        PinDrawerButton.Content = pinned ? "已固定" : "固定";
+        PinDrawerButton.ToolTip = pinned ? "取消固定底部面板" : "固定底部面板，切换脚本时保持展开";
+        System.Windows.Automation.AutomationProperties.SetName(PinDrawerButton, pinned ? "取消固定底部面板" : "固定底部面板");
+
+        string suffix = pinned ? " · 已固定" : " · 再点收起";
+        AssetsTab.ToolTip = "单独显示资产" + suffix;
+        IssuesTab.ToolTip = "查看编译和运行前检查结果" + suffix;
+        TraceTab.ToolTip = "查看每一步的输入、输出和耗时" + suffix;
+        LogTab.ToolTip = "单独显示日志" + suffix;
+        SplitTab.ToolTip = "左侧资产、右侧日志" + suffix;
+        string close = pinned ? "取消固定并收起面板" : "收起面板";
+        CloseDiagnosticsButton.ToolTip = close;
+        CloseAssetsButton.ToolTip = pinned && _drawer != Drawer.Split ? close : "收起资产";
+        CloseLogButton.ToolTip = pinned && _drawer != Drawer.Split ? close : "收起日志";
+    }
+
+    private void ToggleDrawer(Drawer drawer)
+    {
+        if (_drawer == drawer && DrawerPinned) return;
+        OpenDrawer(_drawer == drawer ? Drawer.None : drawer);
+    }
+
     private void CloseDrawer_Click(object sender, RoutedEventArgs e) => OpenDrawer(Drawer.None);
 
     private void ClosePane_Click(object sender, RoutedEventArgs e)
@@ -333,12 +300,21 @@ public partial class MainWindow
         if (drawer != Drawer.None && _focusMode) ToggleFocusMode();
         if (drawer != _drawer && DrawerBody.IsKeyboardFocusWithin)
             TryGetActiveEditorSurface()?.GraphViewport.Focus();
+        // Explicit tab changes move the pin; an explicit close releases it.
+        // Focus mode only changes the visible drawer, not the saved preference.
+        if (drawer != Drawer.None) _lastOpenDrawer = drawer;
+        if (DrawerPinned && drawer != _appSettings.PinnedDrawer)
+        {
+            _appSettings.PinnedDrawer = drawer;
+            QueueLayoutSave();
+        }
         _drawer = drawer;
         RenderDrawer();
     }
 
     private void RenderDrawer()
     {
+        UpdateDrawerPin();
         bool split = _drawer == Drawer.Split;
         bool assets = split || _drawer == Drawer.Assets;
         bool logs = split || _drawer == Drawer.Log;
@@ -352,9 +328,10 @@ public partial class MainWindow
         DiagnosticsPanel.Visibility = diagnostics ? Visibility.Visible : Visibility.Collapsed;
         AssetsColumn.MinWidth = assets ? 370 : 0;
         LogColumn.MinWidth = logs ? 410 : 0;
-        AssetsColumn.Width = assets || diagnostics ? new GridLength(split ? _splitFraction : 1, GridUnitType.Star) : new GridLength(0);
+        double fraction = _appSettings.DrawerSplitFraction;
+        AssetsColumn.Width = assets || diagnostics ? new GridLength(split ? fraction : 1, GridUnitType.Star) : new GridLength(0);
         DrawerSplitColumn.Width = new GridLength(split ? 7 : 0);
-        LogColumn.Width = logs ? new GridLength(split ? 1 - _splitFraction : 1, GridUnitType.Star) : new GridLength(0);
+        LogColumn.Width = logs ? new GridLength(split ? 1 - fraction : 1, GridUnitType.Star) : new GridLength(0);
         // The bottom bar selects a layout, not every pane visible in it.
         Selector.SetIsSelected(AssetsTab, _drawer == Drawer.Assets);
         Selector.SetIsSelected(LogTab, _drawer == Drawer.Log);
@@ -414,7 +391,7 @@ public partial class MainWindow
                 if (_focusMode) ToggleFocusMode();
                 RefreshRecentItems();
             }
-            OpenDrawer(hasEditor ? Drawer.None : Drawer.Assets);
+            if (!DrawerPinned) OpenDrawer(hasEditor ? Drawer.None : Drawer.Assets);
         }
         var session = _activeEditorSession;
         if (ReferenceEquals(session, _observedSession)) return;

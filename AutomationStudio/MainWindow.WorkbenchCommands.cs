@@ -25,6 +25,12 @@ public partial class MainWindow
             return;
         }
         var modifiers = Keyboard.Modifiers;
+        if (key == Key.F1 && modifiers == ModifierKeys.None && _editorCommandRouter.Resolve(key, modifiers, false) is null)
+        {
+            if (!e.IsRepeat) ShowHelpForSelection();
+            e.Handled = true;
+            return;
+        }
         var surface = TryGetActiveEditorSurface();
         var focus = Keyboard.FocusedElement as DependencyObject;
 
