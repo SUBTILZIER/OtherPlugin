@@ -242,7 +242,6 @@ public partial class MainWindow
         RemoveHandler(WpfUIElement.PreviewMouseLeftButtonDownEvent, new WpfMouseButtonEventHandler(GraphCallableNode_PreviewMouseLeftButtonDown));
         ContentSearchInput.TextChanged -= ContentSearchInput_TextChanged;
         ContentTypeFilter.SelectionChanged -= ContentTypeFilter_SelectionChanged;
-        ContentBrowserHeaderBar.SizeChanged -= ContentBrowserHeaderBar_SizeChanged;
         _navigationFeaturesInstalled = false;
     }
 
@@ -358,7 +357,10 @@ public partial class MainWindow
     private IEnumerable<ContentAssetViewModel> EnumerateCallableSearchAssets()
     {
         if (_activeContentAsset is not null)
+        {
             yield return _activeContentAsset;
+            if (_activeContentAsset.IsPractice) yield break;
+        }
 
         foreach (var asset in ContentBrowserItems)
         {

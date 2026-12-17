@@ -7,6 +7,8 @@ using AutomationStudioWpf.Interaction;
 using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
 using Button = System.Windows.Controls.Button;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
+using TextBoxBase = System.Windows.Controls.Primitives.TextBoxBase;
 using ContextMenu = System.Windows.Controls.ContextMenu;
 using MenuItem = System.Windows.Controls.MenuItem;
 using Separator = System.Windows.Controls.Separator;
@@ -199,25 +201,6 @@ public partial class EditorSurfaceControl
         Option(menu, definition is null ? "将此引用定义为变量…" : "编辑变量与初始值…",
             () => EditDefinition(current, true), canManage, canManage ? null : "请在主事件图编辑脚本变量。");
         var references = VariableDefinitions.References(graph, current).ToArray();
-        if (ArrayKinds.IsTyped(current.Type))
-        {
-            menu.Items.Add(new Separator());
-            foreach (var (key, label) in new[]
-            {
-                ("each", "遍历并打印"), ("range", "按范围取值并打印"), ("get","按索引取值"),
-                ("add","添加元素并写回"), ("set","替换元素并写回"), ("remove","移除元素并写回")
-            })
-            {
-                Option(menu, label, () =>
-                {
-                    if (!CanEditVariables || SurfaceContext != ctx) return;
-                    NodeBaseViewModel? primary = null;
-                    ctx.CommandService.Execute(label, () => graph.RunBatchedEdit(() =>
-                        primary = ArrayBlueprints.FromVariable(graph, ctx.Session.NodeFactory, current, key)));
-                    if (primary is not null) RevealExpansion(primary, key == "get");
-                }).Tag = key;
-            }
-        }
         if (references.Length > 0)
         {
             menu.Items.Add(new Separator());
@@ -244,42 +227,54 @@ public partial class EditorSurfaceControl
         return menu;
     }
 
-    private void RevealExpansion(NodeBaseViewModel node, bool pure)
+    private void NodeCard_RightButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (SurfaceContext is not { } ctx) return;
-        ctx.SelectNode(node);
-        if (!InspectorOpen) SetPanel(false, true);
-        ctx.FitGraphToView();
-        var execution = node as IterationNodeViewModel ??
-            (NodeBaseViewModel?)ctx.Session.EditorService.Connections.FirstOrDefault(w =>
-                w.SourcePin.Owner == node && w.TargetPin.Owner is VariableNodeViewModel { IsWrite: true })?.TargetPin.Owner;
-        bool linked = execution?.FindPin("exec_in")?.HasConnection == true;
-        ctx.ShowStatus(pure ? "已连接数组，请设置索引并使用输出。" :
-            linked ? "已连接执行入口。可先修改参数，再按 F5 试跑。" : "保留了已有执行线。请把新节点的执行输入接到流程中。");
+        if (e.Handled || sender is not FrameworkElement { DataContext: NodeBaseViewModel node } card ||
+            SurfaceContext is not { } ctx || ctx.PinConnectionController.IsConnecting) return;
+        for (var p = e.OriginalSource as DependencyObject; p is not null && p != card; p = VisualTreeUtility.GetParent(p))
+            if (p is ButtonBase or TextBoxBase || p is FrameworkElement { DataContext: PinViewModel }) return;
+        if (ConversionMenu(card, node) is not { } menu) return;
+        if (!node.IsSelected) ctx.SelectNode(node);
+        menu.Placement = PlacementMode.MousePoint;
+        menu.IsOpen = true;
+        e.Handled = true;
     }
 
-    private void ConvertLoop_Click(object sender, RoutedEventArgs e)
+    // Refactor only on explicit request. Never generate a downstream workflow
+    // simply because a node can produce an array, text or a numeric input.
+    internal ContextMenu? ConversionMenu(FrameworkElement target, NodeBaseViewModel node)
     {
-        if (!CanEditVariables || SurfaceContext is not { } ctx || _displayed is not ForLoopNodeViewModel count) return;
-        ctx.ApplyInspectorChanges();
-        IterationNodeViewModel? result = null;
-        ctx.CommandService.Execute("转为范围循环", () =>
-            result = ArrayBlueprints.ConvertCount(ctx.Session.EditorService, ctx.Session.NodeFactory, count));
-        if (result is null) return;
-        ctx.SelectNode(result);
-        ctx.FitGraphToView();
-        ctx.ShowStatus("已保留原连线，范围为 0 到次数减 1。可用 Ctrl+Z 撤销。");
-    }
+        if (IsExecutionFrozen || SurfaceContext is not { } ctx ||
+            ctx.ActiveAssetController?.ActiveItem is not { } graph || !ctx.Session.Nodes.Contains(node)) return null;
+        string? caption = node switch
+        {
+            CommonNodeViewModel { NodeKind: NodeKind.StringConcat } => "转为格式化文本",
+            ForLoopNodeViewModel => "转为 For 范围循环",
+            _ => null
+        };
+        if (caption is null) return null;
 
-    private void ExpandLoop_Click(object sender, RoutedEventArgs e)
-    {
-        if (!CanEditVariables || SurfaceContext is not { } ctx || _displayed is not { } node ||
-            ArrayBlueprints.Output(node) is not { } output) return;
-        bool range = ReferenceEquals(sender, RangeAction);
-        IterationNodeViewModel? loop = null;
-        ctx.CommandService.Execute(range ? "按范围遍历数组" : "逐项遍历数组", () =>
-            loop = ArrayBlueprints.Loop(ctx.Session.EditorService, ctx.Session.NodeFactory, output, range));
-        if (loop is not null) RevealExpansion(loop, false);
+        var menu = NewMenu(target);
+        bool fits = node is not CommonNodeViewModel concat || concat.VariadicInputCount <= GraphCore.TextPattern.MaxArguments;
+        Option(menu, caption, () =>
+        {
+            if (!fits || IsExecutionFrozen || !IsLoaded || SurfaceContext != ctx || ctx.IsDisposed ||
+                ctx.ActiveAssetController?.ActiveItem != graph || !ctx.Session.Nodes.Contains(node)) return;
+            ctx.ApplyInspectorChanges();
+            var editor = ctx.Session.EditorService;
+            NodeBaseViewModel? result = null;
+            ctx.CommandService.Execute(caption, () => result = node switch
+            {
+                ForLoopNodeViewModel loop => ArrayBlueprints.ConvertCount(editor, ctx.Session.NodeFactory, loop),
+                CommonNodeViewModel text => FormatActions.ConvertConcat(editor, text),
+                _ => null
+            });
+            if (result is null) return;
+            ctx.SelectNode(result);
+            if (result is ValueToolNodeViewModel) FocusPattern();
+            ctx.ShowStatus($"已{caption}，可撤销。");
+        }, fits, fits ? "保留原有连线，可撤销。" : $"最多支持 {GraphCore.TextPattern.MaxArguments} 个参数。");
+        return menu;
     }
 
     private async void LoopSample_Click(object sender, RoutedEventArgs args)
@@ -320,15 +315,11 @@ public partial class EditorSurfaceControl
         {
             var type = ArrayPinInference.Kind(node);
             bool loop = node is IterationNodeViewModel { IsLoop: true } or ForLoopNodeViewModel;
-            ConvertLoop.Visibility = node is ForLoopNodeViewModel ? Visibility.Visible : Visibility.Collapsed;
             LoopSampleBar.Visibility = node is IterationNodeViewModel { IsLoop: true } ? Visibility.Visible : Visibility.Collapsed;
             ResetLoopPreview();
-            bool output = node is not null && ArrayBlueprints.Output(node) is { } pin &&
-                (ArrayKinds.IsTyped(pin.Kind) || ArrayKinds.IsTyped(ArrayKinds.Hint(pin)));
             ArrayFields.Children.Clear();
             KindPanel.Visibility = type.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            ArrayActions.Visibility = output ? Visibility.Visible : Visibility.Collapsed;
-            CollectionPanel.Visibility = type.HasValue || loop || output ? Visibility.Visible : Visibility.Collapsed;
+            CollectionPanel.Visibility = type.HasValue || loop ? Visibility.Visible : Visibility.Collapsed;
             IterationHint.Text = "";
             if (node is null) return;
             if (type is { } current)
@@ -345,13 +336,8 @@ public partial class EditorSurfaceControl
                             field.Kind, t.Default(field.Name), text => t.SetDefault(field.Name, text));
                 }
             }
-            IterationHint.Visibility = Visibility.Collapsed;
-            if (loop || output)
-            {
-                IterationHint.Visibility = Visibility.Visible;
-                IterationHint.Text = loop ? GraphCore.IterationCatalog.Description(node.NodeKind) :
-                    "生成可编辑的循环与日志，保留已有执行连线。";
-            }
+            IterationHint.Visibility = loop ? Visibility.Visible : Visibility.Collapsed;
+            if (loop) IterationHint.Text = GraphCore.IterationCatalog.Description(node.NodeKind);
         }
         finally { _syncCollection = false; }
     }

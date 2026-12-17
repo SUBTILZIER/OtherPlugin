@@ -5,6 +5,13 @@ namespace AutomationStudioWpf.GraphCore;
 
 internal sealed class GraphWorkspaceReadModel
 {
+    // A configured start receives a fresh immutable model. Repeated iterations of
+    // that start can share the plans, never a RuntimeContext or execution result.
+    private readonly ConcurrentDictionary<string, GraphExecutionPreflightResult> _configured = new(StringComparer.Ordinal);
+
+    internal GraphExecutionPreflightResult ConfiguredPlan(string assetId) =>
+        _configured.GetOrAdd(assetId, static (id, model) => new GraphExecutionPreflightService().Prepare(model, id), this);
+
     private readonly ConcurrentDictionary<string, GraphReachabilityResult> _mainEventReachabilityByAssetId = new(StringComparer.Ordinal);
 
     private GraphWorkspaceReadModel(

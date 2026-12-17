@@ -21,14 +21,15 @@ public partial class MainWindow
         try
         {
             CommitInspectorAndSnapshotAllSessions();
-            var assets = ContentBrowserItems.Select(GraphLibraryMapper.ToContentAssetModel)
+            var assets = DiagnosticAssets().Select(GraphLibraryMapper.ToContentAssetModel)
                 .Select(GraphLibraryMapper.ToContentAssetViewModel).ToList();
             int count = assets.SelectMany(a => a.EventGraphs.Concat(a.Functions)).Sum(g => GraphResources.Images(g.Graph).Count());
             SetStatus($"正在检查 {count} 项图片引用与外部程序…");
             var issues = await Task.Run(() => GraphResources.Inspect(assets, Environment.CurrentDirectory));
             if (_isClosing) return;
             ShowIssues(issues, "资源检查");
-            OpenDrawer(Drawer.Issues);
+            OpenDrawer(Drawer.Issues, peek: true);
+            ResetIssueFilters();
             SetStatus($"资源检查完成 · {count} 项静态图片引用 · {issues.Count} 项异常");
         }
         catch (Exception ex) { SetStatus($"资源检查失败：{ex.Message}"); }
@@ -47,7 +48,7 @@ public partial class MainWindow
         try
         {
             CommitInspectorAndSnapshotAllSessions();
-            var model = ProjectArchive.Create(ContentBrowserItems, script);
+            var model = ProjectArchive.Create(script.IsPractice ? new[] { script } : ContentBrowserItems, script);
             var paths = model.References().Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var files = paths.Select(p => ImageAssetStore.TryGetName(p, out var name)
@@ -92,6 +93,7 @@ public partial class MainWindow
             if (!ReviewProject("导入项目包", project.Manifest, images, export: false) || IsExecuting) return;
             var result = ProjectArchive.Materialize(project, ContentBrowserItems, _currentContentFolderId);
             foreach (var asset in result.AllClones) ContentBrowserItems.Add(asset);
+            RememberAdded(result.AllClones, "导入项目包");
             RefreshContentBrowserViews();
             OpenContentAsset(result.RootClones[0]);
             if (TryCheckpointWorkspace(showPrompt: true))
@@ -149,13 +151,29 @@ public partial class MainWindow
         return dialog.ShowDialog() == true;
     }
 
-    private void OpenRunner_Click(object sender, RoutedEventArgs e)
+    private void OpenRunner_Click(object sender, RoutedEventArgs e) => ShowSavedRunner();
+
+    internal void ShowSavedRunner()
     {
-        if (IsExecuting || _isClosing || _restoredWorkspace) { SetStatus("请先停止运行并保存工作区。"); return; }
+        if (_isClosing) return;
+        if (OwnedWindows.OfType<RunnerWindow>().FirstOrDefault() is { } active)
+        {
+            if (active.WindowState == WindowState.Minimized) active.WindowState = WindowState.Normal;
+            active.Activate();
+            return;
+        }
+        if (!IsVisible || WindowState == WindowState.Minimized) ActivateFromSecondInstance();
+        if (IsExecuting || _restoredWorkspace || _recoveryPending || _projectBusy || _mousePickController.IsActive ||
+            !IsEnabled || OwnedWindows.OfType<Window>().Any(w => w.IsVisible && w.IsActive && w is not Help.HelpCenter))
+        {
+            SetStatus("请先停止运行、结束当前操作并保存工作区。");
+            return;
+        }
+        var enabled = _published.Bindings(ContentBrowserItems).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
         using var suspension = _scriptHotkeyService.SuspendTriggers();
         try
         {
-            new RunnerWindow { Owner = this, ShowInTaskbar = false,
+            new RunnerWindow(enabled) { Owner = this, ShowInTaskbar = false,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner }.ShowDialog();
         }
         catch (Exception ex) { SetStatus($"打开运行器失败：{ex.Message}"); }

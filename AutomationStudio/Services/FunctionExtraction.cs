@@ -119,22 +119,7 @@ internal sealed record FunctionExtraction(GraphListItemViewModel Function, Funct
 
     private static GraphParameterDefinition Parameter(PinViewModel pin, int number, string prefix)
     {
-        var type = pin.Kind switch
-        {
-            PinKind.Boolean => GraphParameterType.Boolean,
-            PinKind.Vector2D => GraphParameterType.Vector2D,
-            PinKind.Integer => GraphParameterType.Integer,
-            PinKind.Float => GraphParameterType.Real,
-            PinKind.String => GraphParameterType.String,
-            PinKind.Array => GraphParameterType.Array,
-            PinKind.StringArray => GraphParameterType.StringArray,
-            PinKind.IntegerArray => GraphParameterType.IntegerArray,
-            PinKind.FloatArray => GraphParameterType.FloatArray,
-            PinKind.BooleanArray => GraphParameterType.BooleanArray,
-            PinKind.PointArray => GraphParameterType.PointArray,
-            PinKind.ColorArray => GraphParameterType.ColorArray,
-            _ => throw new InvalidOperationException($"函数边界暂不支持 {pin.KindLabel}，请把关联节点一起选中。"),
-        };
+        var type = GraphParameterDefinition.ForPin(pin.Kind);
         return new GraphParameterDefinition
         {
             Name = $"{prefix}{number}_{pin.DisplayName}",

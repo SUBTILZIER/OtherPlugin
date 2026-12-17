@@ -16,6 +16,7 @@ public partial class FrameColorPicker : Window
 {
     private readonly Color _initial;
     private readonly int _opacity;
+    private readonly bool _withOpacity;
     private double _hue, _saturation, _value;
     private bool _sync = true;
     private bool _dragging;
@@ -27,7 +28,7 @@ public partial class FrameColorPicker : Window
     internal int FillPercent => (int)Math.Round(Alpha.Value);
     internal bool IsOriginal => SelectedColor == _initial && FillPercent == _opacity;
 
-    internal FrameColorPicker(Color initial, int opacity, FrameworkElement anchor, FramePickerSettings settings,
+    internal FrameColorPicker(Color initial, int? opacity, FrameworkElement anchor, FramePickerSettings settings,
         Action savePreferences, MousePickController screenPicker)
     {
         _anchor = anchor;
@@ -36,6 +37,12 @@ public partial class FrameColorPicker : Window
         _screenPicker = screenPicker;
         Owner = Window.GetWindow(anchor);
         InitializeComponent();
+        _withOpacity = opacity.HasValue;
+        if (!_withOpacity)
+        {
+            Title = PickerHeading.Text = "选择颜色";
+            BackButton.Visibility = FillHeading.Visibility = Alpha.Visibility = Visibility.Collapsed;
+        }
         PopulateSlots();
         Loaded += (_, _) =>
         {
@@ -44,7 +51,7 @@ public partial class FrameColorPicker : Window
         };
         DpiChanged += (_, _) => Dispatcher.InvokeAsync(PlaceWindow, System.Windows.Threading.DispatcherPriority.Loaded);
         _initial = initial;
-        _opacity = opacity;
+        _opacity = opacity ?? 100;
         Original.Background = new SolidColorBrush(initial);
         Restore();
     }

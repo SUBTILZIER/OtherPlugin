@@ -189,6 +189,9 @@ public enum GraphParameterType
     BooleanArray,
     PointArray,
     ColorArray,
+    // Append-only: legacy Float/ImageAsset remain text contracts.
+    Color, Rect, Image, Window, DateTime,
+    RectArray, ImageArray, WindowArray, DateTimeArray,
 }
 
 public enum PinDirection
@@ -217,6 +220,7 @@ public enum PinKind
     BooleanArray,
     PointArray,
     ColorArray,
+    RectArray, ImageArray, WindowArray, DateTimeArray,
 }
 
 public enum VariableScope { Local, Script }

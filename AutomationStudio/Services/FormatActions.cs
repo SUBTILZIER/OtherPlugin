@@ -35,23 +35,6 @@ internal static class FormatActions
         return format;
     }
 
-    internal static ValueToolNodeViewModel? ForLog(GraphEditorService editor, NodeFactory factory, PrintLogNodeViewModel log)
-    {
-        if (!editor.Nodes.Contains(log) || NumericSourceBuilder.Source(editor, log, "message") is not null ||
-            log.Message.Length > TextPattern.MaxLength) return null;
-        var tool = (ValueToolNodeViewModel)factory.CreateNode(NodeKind.FormatText,
-            Math.Max(0, log.X - 406), log.Y + log.Height + 64);
-        if (log.Message.Length > 0) tool.ChangePattern(log.Message);
-        tool.Y = NumericSourceBuilder.FreeRow(editor, tool, tool.Y);
-        editor.RunBatchedEdit(() =>
-        {
-            editor.AddNode(tool);
-            editor.CreateConnection(tool.FindPin("value")!, log.FindPin("message")!);
-            editor.UpdatePinConnectionStates();
-        });
-        return tool;
-    }
-
     // Convert a concat in place without changing the resulting string. Preserve the
     // original per-pin defaults, identity, annotations, reroutes and every consumer.
     internal static ValueToolNodeViewModel? ConvertConcat(GraphEditorService editor, CommonNodeViewModel concat)

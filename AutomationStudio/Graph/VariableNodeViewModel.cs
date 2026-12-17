@@ -26,6 +26,10 @@ public sealed record VariableBinding(
         PinKind.BooleanArray => "布尔数组",
         PinKind.PointArray => "坐标数组",
         PinKind.ColorArray => "颜色数组",
+        PinKind.RectArray => "矩形数组",
+        PinKind.ImageArray => "图片路径数组",
+        PinKind.WindowArray => "窗口进程数组",
+        PinKind.DateTimeArray => "日期时间数组",
         PinKind.DateTime => "日期时间",
         _ => type.ToString(),
     };
@@ -74,6 +78,26 @@ public sealed class VariableNodeViewModel : NodeBaseViewModel
     public override NodeKind NodeKind { get; }
     public override string NodeTypeKey => IsWrite ? "variable_write" : "variable_read";
     public bool IsWrite => NodeKind == NodeKind.SetVariable;
+    // The same geometry drives rendering, preview, marquee selection, and
+    // connection routing before WPF reports the first measured pin anchors.
+    public override double Width => IsWrite ? 222 : 200;
+    public override double Height => IsWrite ? 90 : 40;
+    public string VariableLabel => string.IsNullOrWhiteSpace(Binding.Name) ? "未命名变量" : Binding.Name;
+
+    internal void CenterAt(System.Windows.Point center)
+    {
+        X = center.X - Width / 2;
+        Y = center.Y - Height / 2;
+    }
+
+    public override System.Windows.Point GetPinAnchor(PinViewModel pin)
+    {
+        if (pin.AnchorPoint != default) return pin.AnchorPoint;
+        double x = pin.IsInput ? PinAnchorInset : Width - PinAnchorInset;
+        double y = IsWrite ? 46 + (pin.IsExecution ? 0 : PinViewModel.PinRowHeight) : Height / 2;
+        return new(x, y);
+    }
+
     public bool CanChangeType => !InputPins.Concat(OutputPins).Any(p => p.IsData && p.HasConnection);
 
     public VariableBinding Binding
@@ -87,7 +111,9 @@ public sealed class VariableNodeViewModel : NodeBaseViewModel
                 throw new InvalidOperationException("先断开变量数据引脚再更改类型。");
             if (next == _binding) return;
             _arrayHint = null;
+            bool renamed = next.Name != _binding.Name;
             SetProperty(ref _binding, next);
+            if (renamed) OnPropertyChanged(nameof(VariableLabel));
             if (changedType) MakeValuePins();
             RefreshDescription();
         }

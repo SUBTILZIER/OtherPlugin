@@ -14,7 +14,7 @@ public sealed class LearningCenterTests
     [TestMethod]
     public void HandbookAndCasesHaveWorkingReferences()
     {
-        Assert.HasCount(14, Handbook.Chapters);
+        Assert.HasCount(16, Handbook.Chapters);
         Assert.HasCount(26, Lessons.All);
         Assert.HasCount(24, typeof(Lessons).Assembly.GetManifestResourceNames().Where(n => n.StartsWith("NodeMeow.Lessons.")).ToArray());
         Assert.AreEqual(Lessons.All.Length, Lessons.All.Select(l => l.AssetId).Distinct().Count());
@@ -53,26 +53,23 @@ public sealed class LearningCenterTests
     }
 
     [TestMethod]
-    public void RepairKeepsRenamedExamplesAndNeverAdoptsSameNameByAccident()
+    public void OpeningIndependentPracticeDoesNotRepopulatePersonalFolders()
     {
         var user = new ContentAssetViewModel { Name = "演示案例", Kind = ContentAssetKind.Folder };
-        var current = Lessons.All.Select(l => new ContentAssetViewModel
-        {
-            Id = l.AssetId, Kind = ContentAssetKind.Script, Name = "保留我的改动"
-        }).ToList();
-        current.Add(user);
-        var folders = DemoLibrary.Missing(current);
-        Assert.HasCount(9, folders);
-        Assert.AreNotEqual(user.Name, folders.Single(a => a.Id == DemoLibrary.RootId).Name);
-        current.AddRange(folders);
-        Assert.IsEmpty(DemoLibrary.Missing(current));
-        current.RemoveAll(a => a.Id == Lessons.All[25].AssetId);
-        var repaired = DemoLibrary.Missing(current).Single();
-        Assert.AreEqual(Lessons.All[25].AssetId, repaired.Id);
-        Assert.IsFalse(repaired.IsScriptEnabled);
-        Assert.IsFalse(repaired.RunSettings.StartHotkey.IsConfigured);
-        Assert.HasCount(1, repaired.Functions);
-        Assert.AreEqual(repaired.Functions[0].Id, repaired.EventGraphs[0].Graph.Nodes.Single(n => n.NodeTypeKey == "function_call").FunctionId);
+        var personal = new List<ContentAssetViewModel> { user };
+        var lesson = Lessons.All.Single(l => l.Number == 25);
+        var first = DemoLibrary.Practice(lesson);
+        first.Name = "保留我的改动";
+        var second = DemoLibrary.Practice(lesson);
+        LessonUpgrade.Separate(personal, null);
+        Assert.AreSame(user, personal.Single());
+        Assert.AreNotEqual(first.Id, second.Id);
+        Assert.AreEqual("保留我的改动", first.Name);
+        Assert.IsTrue(second.IsPractice);
+        Assert.IsFalse(second.IsScriptEnabled);
+        Assert.IsFalse(second.RunSettings.StartHotkey.IsConfigured);
+        Assert.HasCount(1, second.Functions);
+        Assert.AreEqual(second.Functions[0].Id, second.EventGraphs[0].Graph.Nodes.Single(n => n.NodeTypeKey == "function_call").FunctionId);
     }
 
     [TestMethod]
@@ -80,14 +77,28 @@ public sealed class LearningCenterTests
     {
         var script = new ContentAssetViewModel { Kind = ContentAssetKind.Script, Name = "屏幕找图1" };
         script.EventGraphs.Add(GraphStructureNormalizer.CreateMainEventGraph("主事件图"));
-        string file = Path.GetTempFileName();
-        try
-        {
-            Assert.AreEqual(0, DemoLibrary.ArchiveLegacy(new List<ContentAssetViewModel> { script }, file));
-            Assert.IsNull(script.ParentFolderId);
-            Assert.IsFalse(File.Exists(file + ".pre-1.6.0.bak"));
-        }
-        finally { File.Delete(file); }
+        var assets = new List<ContentAssetViewModel> { script };
+        Assert.AreEqual(0, LessonUpgrade.Separate(assets, null));
+        Assert.AreSame(script, assets.Single());
+        Assert.IsNull(script.ParentFolderId);
+    }
+
+    [TestMethod]
+    public void LegacyFolderIsRemovedOnlyIfItIsTheEmptyGeneratedOne()
+    {
+        var system = new ContentAssetViewModel { Kind = ContentAssetKind.Folder,
+            Id = DemoLibrary.RootId + ".legacy", Name = "旧版保留" };
+        var personal = new ContentAssetViewModel { Kind = ContentAssetKind.Folder, Name = system.Name };
+        var script = new ContentAssetViewModel { Kind = ContentAssetKind.Script, Name = "演示脚本",
+            ParentFolderId = system.Id };
+        var assets = new List<ContentAssetViewModel> { system, personal, script };
+        LessonUpgrade.Separate(assets, null);
+        Assert.HasCount(3, assets);
+        assets.Remove(script);
+        LessonUpgrade.Separate(assets, null);
+        Assert.AreSame(personal, assets.Single());
+        LessonUpgrade.Separate(assets, null);
+        Assert.AreSame(personal, assets.Single());
     }
 
     [TestMethod]

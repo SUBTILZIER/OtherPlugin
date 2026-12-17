@@ -19,7 +19,7 @@ public partial class MainWindow
     private Drawer _beforeFocus;
     private bool _focusMode;
     private bool _hasOpenEditor;
-    private double _preferredDrawerHeight = 220;
+    private double _preferredDrawerHeight = 332;
     private EditorSessionViewModel? _observedSession;
 
     private IEnumerable<WpfButton> WorkbenchButtons() =>
@@ -31,6 +31,8 @@ public partial class MainWindow
     private void InitializeWorkbench()
     {
         _journalTimer.Tick += JournalTimer_Tick;
+        _assetHistory.Changed += RefreshAssetUndo;
+        RefreshAssetUndo();
         Activated += (_, _) =>
         {
             if (!IsExecuting && _activeEditorSession?.DockMode == EditorDockMode.Detached &&
@@ -41,6 +43,8 @@ public partial class MainWindow
         RefreshThemeSwitch();
         RefreshRecentItems();
         ApplyAssetView();
+        InitializeDocking();
+        RefreshShelfVisibility();
         WorkspaceBody.SizeChanged += (_, _) => SizeDrawer();
         if (DrawerPinned) _drawer = _lastOpenDrawer = _appSettings.PinnedDrawer;
         RenderDrawer();
@@ -137,18 +141,25 @@ public partial class MainWindow
     private void ResetWorkspace_Click(object sender, RoutedEventArgs e)
     {
         if (_focusMode) ToggleFocusMode();
+        SetAssetsMaximized(false);
         var defaults = new AppSettings();
         _appSettings.GraphSidebarWidth = defaults.GraphSidebarWidth;
         _appSettings.InspectorWidth = defaults.InspectorWidth;
         _appSettings.LogPanelHeight = defaults.LogPanelHeight;
         _appSettings.ContentTreeWidth = defaults.ContentTreeWidth;
-        _appSettings.PinnedDrawer = Drawer.None;
+        _appSettings.PinnedDrawer = Drawer.Assets;
+        _appSettings.AssetListView = false;
+        _appSettings.CanvasPattern = defaults.CanvasPattern;
+        AppThemeService.Apply(_appSettings);
+        ApplyAssetView();
+        _appSettings.SplitPanels = defaults.SplitPanels;
         _appSettings.DrawerSplitFraction = defaults.DrawerSplitFraction;
         _lastOpenDrawer = Drawer.Assets;
         ApplyMainLayoutSettings();
         foreach (var session in _editorSessions)
             session.Surface?.ResetPanels(_appSettings);
-        OpenDrawer(_activeEditorSession is null ? Drawer.Assets : Drawer.None);
+        ShowPersonalAssets();
+        Solo(Drawer.Assets);
         QueueLayoutSave();
         SetStatus("已恢复默认布局。");
     }
@@ -174,6 +185,7 @@ public partial class MainWindow
         }
 
         ContentBrowserItems.Add(asset);
+        RememberAdded([asset], "新建脚本");
         RefreshContentBrowserViews();
         OpenContentAsset(asset);
         if (!TryCheckpointWorkspace(showPrompt: true)) return;
@@ -182,7 +194,7 @@ public partial class MainWindow
 
     private void RememberRecent(ContentAssetViewModel asset)
     {
-        if (_appSettings.RecentAssetIds.FirstOrDefault() == asset.Id) return;
+        if (asset.IsPractice || _appSettings.RecentAssetIds.FirstOrDefault() == asset.Id) return;
         var ids = _appSettings.RecentAssetIds;
         ids.Remove(asset.Id);
         ids.Insert(0, asset.Id);
@@ -194,7 +206,7 @@ public partial class MainWindow
     {
         RecentItems.Children.Clear();
         var items = _appSettings.RecentAssetIds.Select(id => ContentBrowserItems.FirstOrDefault(a => a.Id == id))
-            .OfType<ContentAssetViewModel>().Where(a => !a.IsFolder && !HiddenLesson(a)).Take(6);
+            .OfType<ContentAssetViewModel>().Where(a => !a.IsFolder).Take(6);
         foreach (var asset in items)
         {
             var line = new DockPanel();
@@ -245,6 +257,12 @@ public partial class MainWindow
 
     private void PinDrawer_Click(object sender, RoutedEventArgs e)
     {
+        SetAssetsMaximized(false);
+        if (IsDrawerPreview)
+        {
+            OpenDrawer(_appSettings.PinnedDrawer, peek: true);
+            return;
+        }
         if (DrawerPinned)
             _appSettings.PinnedDrawer = Drawer.None;
         else
@@ -262,48 +280,90 @@ public partial class MainWindow
     {
         bool pinned = DrawerPinned;
         SetButtonActive(PinDrawerButton, pinned);
+        SetButtonActive(BrowserPin, pinned);
         PinDrawerButton.CommandParameter = FindResource(pinned ? "Glyph.Pin" : "Glyph.PinTilted");
-        PinDrawerButton.Content = pinned ? "已固定" : "固定";
-        PinDrawerButton.ToolTip = pinned ? "取消固定底部面板" : "固定底部面板，切换脚本时保持展开";
-        System.Windows.Automation.AutomationProperties.SetName(PinDrawerButton, pinned ? "取消固定底部面板" : "固定底部面板");
+        PinDrawerButton.Content = IsDrawerPreview ? "返回固定" : pinned ? "已固定" : "固定";
+        PinDrawerButton.ToolTip = IsDrawerPreview ? "返回原来固定的面板" : pinned ? "取消固定底部面板" : "固定底部面板，切换脚本时保持展开";
+        BrowserPin.CommandParameter = PinDrawerButton.CommandParameter;
+        BrowserPin.ToolTip = PinDrawerButton.ToolTip;
+        System.Windows.Automation.AutomationProperties.SetName(PinDrawerButton, PinDrawerButton.ToolTip.ToString());
 
         string suffix = pinned ? " · 已固定" : " · 再点收起";
-        AssetsTab.ToolTip = "单独显示资产" + suffix;
+        AssetsTab.ToolTip = "资产 · 可拖动停靠" + suffix;
         IssuesTab.ToolTip = "查看编译和运行前检查结果" + suffix;
         TraceTab.ToolTip = "查看每一步的输入、输出和耗时" + suffix;
-        LogTab.ToolTip = "单独显示日志" + suffix;
-        SplitTab.ToolTip = "左侧资产、右侧日志" + suffix;
-        string close = pinned ? "取消固定并收起面板" : "收起面板";
-        CloseDiagnosticsButton.ToolTip = close;
-        CloseAssetsButton.ToolTip = pinned && _drawer != Drawer.Split ? close : "收起资产";
-        CloseLogButton.ToolTip = pinned && _drawer != Drawer.Split ? close : "收起日志";
+        LogTab.ToolTip = "日志 · 可拖动停靠" + suffix;
+        SplitTab.ToolTip = SplitVisible ? "合并为单栏 · 保留当前栏" :
+            $"并排：{PanelName(Pair.Left)} + {PanelName(Pair.Right)} · 拖动标签可自定义";
+        string close = SplitVisible ? "关闭此栏，保留另一栏" : IsDrawerPreview ? "返回原来固定的面板" :
+            pinned ? "取消固定并收起面板" : "收起面板";
+        CloseAssetsButton.ToolTip = CloseShelf.ToolTip = CloseLogButton.ToolTip =
+            CloseIssuesButton.ToolTip = CloseDiagnosticsButton.ToolTip = close;
     }
 
     private void ToggleDrawer(Drawer drawer)
     {
+        if (AssetsMaximized)
+        {
+            SetAssetsMaximized(false);
+            if ((drawer == Drawer.Assets && Showing(drawer)) || (drawer == Drawer.Split && SplitVisible)) return;
+        }
+        if (SplitVisible && drawer == Drawer.Split)
+        {
+            Solo(_rightActive ? Pair.Right : Pair.Left);
+            return;
+        }
         if (_drawer == drawer && DrawerPinned) return;
         OpenDrawer(_drawer == drawer ? Drawer.None : drawer);
     }
 
-    private void CloseDrawer_Click(object sender, RoutedEventArgs e) => OpenDrawer(Drawer.None);
+    private bool IsDrawerPreview => DrawerPinned && _drawer is Drawer.Issues or Drawer.Trace && _drawer != _appSettings.PinnedDrawer;
 
     private void ClosePane_Click(object sender, RoutedEventArgs e)
     {
-        if (_drawer == Drawer.Split)
-            OpenDrawer(sender == CloseAssetsButton ? Drawer.Log : Drawer.Assets);
-        else
-            OpenDrawer(Drawer.None);
+        if (AssetsMaximized) SetAssetsMaximized(false);
+        if (SplitVisible)
+        {
+            var closing = sender == CloseLogButton ? Drawer.Log : sender == CloseIssuesButton ? Drawer.Issues :
+                sender == CloseDiagnosticsButton ? Drawer.Trace : Drawer.Assets;
+            Solo(Pair.Left == closing ? Pair.Right : Pair.Left);
+        }
+        else if (IsDrawerPreview) OpenDrawer(_appSettings.PinnedDrawer, peek: true);
+        else OpenDrawer(Drawer.None);
     }
 
-    private void OpenDrawer(Drawer drawer)
+    private void OpenDrawer(Drawer drawer, bool peek = false, bool single = false)
     {
+        CancelDockDrag();
+        if (AssetsMaximized && drawer != Drawer.Assets) SetAssetsMaximized(false);
         if (drawer != Drawer.None && _focusMode) ToggleFocusMode();
+        if (drawer == Drawer.Assets && !peek && !single)
+        {
+            ShowPersonalAssets();
+            if (AssetsMaximized) return;
+        }
+        if (SplitVisible && !single && DrawerPair.IsPanel(drawer))
+        {
+            if (Pair.Contains(drawer))
+            {
+                _rightActive = Pair.Right == drawer;
+                if (drawer == Drawer.Issues) ClearNotice(NoticeKind.Issues);
+                return;
+            }
+            // A temporary report must never overwrite a pinned pair.
+            if (!peek || !DrawerPinned)
+            {
+                ChooseDockPanel(drawer, _rightActive);
+                return;
+            }
+        }
+        if (drawer == Drawer.Issues) ClearNotice(NoticeKind.Issues);
         if (drawer != _drawer && DrawerBody.IsKeyboardFocusWithin)
             TryGetActiveEditorSurface()?.GraphViewport.Focus();
         // Explicit tab changes move the pin; an explicit close releases it.
         // Focus mode only changes the visible drawer, not the saved preference.
-        if (drawer != Drawer.None) _lastOpenDrawer = drawer;
-        if (DrawerPinned && drawer != _appSettings.PinnedDrawer)
+        if (drawer != Drawer.None && (!peek || !DrawerPinned)) _lastOpenDrawer = drawer;
+        if (!peek && DrawerPinned && drawer != _appSettings.PinnedDrawer)
         {
             _appSettings.PinnedDrawer = drawer;
             QueueLayoutSave();
@@ -315,31 +375,11 @@ public partial class MainWindow
     private void RenderDrawer()
     {
         UpdateDrawerPin();
-        bool split = _drawer == Drawer.Split;
-        bool assets = split || _drawer == Drawer.Assets;
-        bool logs = split || _drawer == Drawer.Log;
-        bool diagnostics = _drawer is Drawer.Issues or Drawer.Trace;
-        bool open = _drawer != Drawer.None;
-        DrawerHandleRow.Height = new GridLength(open ? 7 : 0);
-        DrawerBody.Visibility = LogPanelSplitter.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        AssetsPanel.Visibility = assets ? Visibility.Visible : Visibility.Collapsed;
-        LogPanel.Visibility = logs ? Visibility.Visible : Visibility.Collapsed;
-        ContentLogSplitter.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
-        DiagnosticsPanel.Visibility = diagnostics ? Visibility.Visible : Visibility.Collapsed;
-        AssetsColumn.MinWidth = assets ? 370 : 0;
-        LogColumn.MinWidth = logs ? 410 : 0;
-        double fraction = _appSettings.DrawerSplitFraction;
-        AssetsColumn.Width = assets || diagnostics ? new GridLength(split ? fraction : 1, GridUnitType.Star) : new GridLength(0);
-        DrawerSplitColumn.Width = new GridLength(split ? 7 : 0);
-        LogColumn.Width = logs ? new GridLength(split ? 1 - fraction : 1, GridUnitType.Star) : new GridLength(0);
-        // The bottom bar selects a layout, not every pane visible in it.
-        Selector.SetIsSelected(AssetsTab, _drawer == Drawer.Assets);
-        Selector.SetIsSelected(LogTab, _drawer == Drawer.Log);
-        Selector.SetIsSelected(SplitTab, split);
-        Selector.SetIsSelected(TraceTab, _drawer == Drawer.Trace);
-        Selector.SetIsSelected(IssuesTab, _drawer == Drawer.Issues);
+        LayoutDockPanels();
         SizeDrawer();
-        if (diagnostics) RefreshDiagnostics();
+        if (!Showing(Drawer.Trace)) _traceRows = [];
+        else RefreshDiagnostics();
+        if (Showing(Drawer.Issues)) RefreshIssues();
     }
 
     private void SizeDrawer()
@@ -349,7 +389,7 @@ public partial class MainWindow
         LogRow.MinHeight = open ? 150 : 0;
         LogRow.MaxHeight = max;
         LogRow.Height = new GridLength(open ? Math.Clamp(_preferredDrawerHeight, 150, max) : 0);
-        DiagnosticDetailPanel.Width = Math.Clamp(ActualWidth * .287, 250, 460);
+        SwapDrawerButton.Style = (Style)FindResource(ActualWidth < 1050 ? "WorkbenchIcon" : "WorkbenchTool");
         PositionText.Visibility = ActualWidth < 1020 ? Visibility.Collapsed : Visibility.Visible;
         PositionText.MaxWidth = Math.Max(100, ActualWidth * 0.25);
         PositionText.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -363,6 +403,8 @@ public partial class MainWindow
 
     private void ToggleFocusMode()
     {
+        CancelDockDrag();
+        SetAssetsMaximized(false);
         if (_activeEditorSession is null && !_focusMode) return;
         _focusMode = !_focusMode;
         if (_focusMode) _beforeFocus = _drawer;

@@ -1,3 +1,5 @@
+using AutomationStudioWpf.Interaction;
+
 namespace AutomationStudioWpf.Services;
 
 /// <summary>
@@ -9,20 +11,23 @@ internal sealed class WorkspacePersistenceService
     private readonly GraphLibraryService _repository;
     private readonly Func<IEnumerable<ContentAssetViewModel>> _getAssets;
     private readonly Func<string?> _getSelectedAssetId;
-    private readonly Action _refreshHotkeys;
+    private readonly Action _afterCommit;
+    private readonly Func<Dictionary<string, ScriptRunEdit>>? _pending;
     internal WorkspaceRecoveryStore Recovery { get; }
 
     public WorkspacePersistenceService(
         GraphLibraryService repository,
         Func<IEnumerable<ContentAssetViewModel>> getAssets,
         Func<string?> getSelectedAssetId,
-        Action refreshHotkeys)
+        Action refreshHotkeys,
+        Func<Dictionary<string, ScriptRunEdit>>? pending = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         Recovery = new WorkspaceRecoveryStore(repository.LibraryPath);
         _getAssets = getAssets ?? throw new ArgumentNullException(nameof(getAssets));
         _getSelectedAssetId = getSelectedAssetId ?? throw new ArgumentNullException(nameof(getSelectedAssetId));
-        _refreshHotkeys = refreshHotkeys ?? throw new ArgumentNullException(nameof(refreshHotkeys));
+        _pending = pending;
+        _afterCommit = refreshHotkeys ?? throw new ArgumentNullException(nameof(refreshHotkeys));
     }
 
     // Map on the UI thread: all mutable graph DTOs, settings and collections
@@ -33,7 +38,10 @@ internal sealed class WorkspacePersistenceService
         ContentAssets = _getAssets().Select(GraphLibraryMapper.ToContentAssetModel).ToList(),
     };
 
-    internal Task WriteDraftAsync() => Recovery.WriteAsync(Snapshot());
+    internal void Checkpoint(bool beforeCompile, bool beforeDelete = false) =>
+        Recovery.Checkpoint(Snapshot(), _pending?.Invoke(), beforeCompile, beforeDelete);
+
+    internal Task WriteDraftAsync() => Recovery.WriteAsync(Snapshot(), _pending?.Invoke());
 
     public bool TryPersist(bool commit, out Exception? error)
     {
@@ -44,9 +52,12 @@ internal sealed class WorkspacePersistenceService
                 _repository.SaveContentLibrary(_getAssets(), _getSelectedAssetId());
                 Recovery.OnCommitted();
             }
-            else Recovery.Write(Snapshot());
-            try { _refreshHotkeys(); }
-            catch (Exception ex) { Logging.Logger.Warn($"刷新脚本热键失败：{ex.Message}"); }
+            else Recovery.Write(Snapshot(), _pending?.Invoke());
+            if (commit)
+            {
+                try { _afterCommit(); }
+                catch (Exception ex) { Logging.Logger.Warn($"刷新正式版本和热键失败：{ex.Message}"); }
+            }
             error = null;
             return true;
         }

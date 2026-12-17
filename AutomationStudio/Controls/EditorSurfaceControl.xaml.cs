@@ -28,8 +28,11 @@ public partial class EditorSurfaceControl : WpfUserControl
                 if (view.IsExecutionFrozen)
                 {
                     view.CloseFrameColorPicker();
+                    view.CloseNodeColors();
                     view.CancelFrameGesture();
+                    view.CancelVariableDrag();
                 }
+                view.RefreshColors();
                 view.UpdateExecutionPreview();
             }));
 
@@ -61,6 +64,7 @@ public partial class EditorSurfaceControl : WpfUserControl
         {
             CloseFrameColorPicker();
             CancelFrameGesture();
+            CancelVariableDrag();
         };
         SizeChanged += (_, _) => ApplyPanelVisibility();
         GraphViewport.SizeChanged += (_, e) =>
@@ -103,6 +107,7 @@ public partial class EditorSurfaceControl : WpfUserControl
 
     internal void Detach()
     {
+        CancelVariableDrag();
         CloseFrameColorPicker();
         CancelFrameGesture();
         EditorSurfaceHostController.DetachFromCurrentParent(this);

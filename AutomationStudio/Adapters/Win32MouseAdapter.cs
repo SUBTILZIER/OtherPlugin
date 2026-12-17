@@ -218,7 +218,7 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
     [DllImport("user32.dll")]
     private static extern bool SetCursorPos(int x, int y);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetCursorPos(out POINT lpPoint);
 
     private static void SendMouseInput(uint flags, uint data)

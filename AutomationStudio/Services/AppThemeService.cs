@@ -13,6 +13,8 @@ public static class AppThemeService
     // Paired roles feed both App.xaml startup resources and live theme switches.
     private static readonly Dictionary<string, (WpfColor Dark, WpfColor Light)> Roles = new(StringComparer.Ordinal)
     {
+        ["ResponseTrackOnBrush"] = (Hex("168961"), Hex("087B58")),
+        ["ResponseTrackOffBrush"] = (Hex("65696E"), Hex("747A80")),
         ["NodeEntryBrush"] = (Hex("56DDB9"), Hex("00664F")),
         ["NodeImageBrush"] = (Hex("88BDFF"), Hex("1B63C6")),
         ["NodeLogicBrush"] = (Hex("BFABFF"), Hex("7043C1")),
@@ -21,46 +23,46 @@ public static class AppThemeService
         ["NodeNoticeBrush"] = (Hex("FF8A99"), Hex("B52843")),
         ["NodeMathBrush"] = (Hex("FFAE83"), Hex("B7471D")),
         ["NodeVariableBrush"] = (Hex("80D5A1"), Hex("15743E")),
-        ["AppBackgroundBrush"] = (Hex("10121A"), Hex("EFF2F7")),
-        ["PanelBackgroundBrush"] = (Hex("1B1E29"), Hex("FFFFFF")),
-        ["PanelAltBackgroundBrush"] = (Hex("282D3C"), Hex("F0F3F8")),
-        ["BorderBrushDark"] = (Hex("3A4155"), Hex("D5DCE7")),
-        ["ForegroundPrimaryBrush"] = (Hex("E2E7F2"), Hex("202B42")),
-        ["ForegroundSecondaryBrush"] = (Hex("A5AEC3"), Hex("59677F")),
-        ["AccentBrush"] = (Hex("8DA8FF"), Hex("385AD6")),
-        ["AccentHoverBrush"] = (Hex("A1B7FF"), Hex("2D49B2")),
-        ["AccentPressedBrush"] = (Hex("7A97FA"), Hex("304BC2")),
-        ["AccentForegroundBrush"] = (Hex("101A30"), Hex("FFFFFF")),
-        ["EditorSelectionTextBrush"] = (Hex("F6F8FF"), Hex("142956")),
-        ["InputBackgroundBrush"] = (Hex("141824"), Hex("FAFBFE")),
-        ["InputBorderBrush"] = (Hex("3B4359"), Hex("CDD5E4")),
-        ["DisabledInputBackgroundBrush"] = (Hex("202430"), Hex("F1F4F9")),
-        ["DisabledInputBorderBrush"] = (Hex("2D3445"), Hex("DFE5ED")),
-        ["DisabledForegroundBrush"] = (Hex("9CAAC2"), Hex("586882")),
-        ["DropdownBackgroundBrush"] = (Hex("171B28"), Hex("FFFFFF")),
-        ["DropdownHoverBrush"] = (Hex("30374B"), Hex("EEF2FD")),
+        ["AppBackgroundBrush"] = (Hex("1E1E1E"), Hex("E5E5E4")),
+        ["PanelBackgroundBrush"] = (Hex("2D2D2D"), Hex("FDFDFC")),
+        ["PanelAltBackgroundBrush"] = (Hex("393939"), Hex("EAEAE9")),
+        ["BorderBrushDark"] = (Hex("4B4B4B"), Hex("B5B6B7")),
+        ["ForegroundPrimaryBrush"] = (Hex("E1E1E1"), Hex("1C1D1F")),
+        ["ForegroundSecondaryBrush"] = (Hex("B4B4B4"), Hex("555859")),
+        ["AccentBrush"] = (Hex("459EFF"), Hex("383D43")),
+        ["AccentHoverBrush"] = (Hex("68B1FF"), Hex("2D49B2")),
+        ["AccentPressedBrush"] = (Hex("3285DC"), Hex("304BC2")),
+        ["AccentForegroundBrush"] = (Hex("101010"), Hex("FFFFFF")),
+        ["EditorSelectionTextBrush"] = (Hex("FFFFFF"), Hex("191B1D")),
+        ["InputBackgroundBrush"] = (Hex("181818"), Hex("FFFFFF")),
+        ["InputBorderBrush"] = (Hex("4A4A4A"), Hex("B5B6B7")),
+        ["DisabledInputBackgroundBrush"] = (Hex("2B2B2B"), Hex("EAEAE9")),
+        ["DisabledInputBorderBrush"] = (Hex("3C3C3C"), Hex("D4D5D6")),
+        ["DisabledForegroundBrush"] = (Hex("999999"), Hex("5E6064")),
+        ["DropdownBackgroundBrush"] = (Hex("232323"), Hex("FDFDFC")),
+        ["DropdownHoverBrush"] = (Hex("404040"), Hex("D6D7D8")),
         ["DropdownSelectedBrush"] = (Hex("2F3B5D"), Hex("E4EBFF")),
-        ["DropdownBorderBrush"] = (Hex("3B4359"), Hex("CDD5E4")),
-        ["DropdownTextBrush"] = (Hex("E3E9F5"), Hex("202B41")),
-        ["DropdownMutedTextBrush"] = (Hex("AAB6CC"), Hex("59677F")),
-        ["ToolbarButtonBackgroundBrush"] = (Hex("242A3A"), Hex("F5F7FC")),
-        ["ToolbarButtonBorderBrush"] = (Hex("393F53"), Hex("D6DDEB")),
+        ["DropdownBorderBrush"] = (Hex("4B4B4B"), Hex("B5B6B7")),
+        ["DropdownTextBrush"] = (Hex("E0E0E0"), Hex("1C1D1F")),
+        ["DropdownMutedTextBrush"] = (Hex("B6B6B6"), Hex("555859")),
+        ["ToolbarButtonBackgroundBrush"] = (Hex("414141"), Hex("F7F7F6")),
+        ["ToolbarButtonBorderBrush"] = (Hex("4E4E4E"), Hex("B5B6B7")),
         ["CompileDirtyBackgroundBrush"] = (Hex("3B3024"), Hex("FFF4DF")),
         ["CompileDirtyBorderBrush"] = (Hex("F0BE72"), Hex("824600")),
-        ["StatusMutedBrush"] = (Hex("99A7BE"), Hex("53627C")),
+        ["StatusMutedBrush"] = (Hex("ACACAC"), Hex("555859")),
         ["LogErrorBrush"] = (Hex("FF8597"), Hex("A61C34")),
         ["ValidationErrorBrush"] = (Hex("FF96A2"), Hex("B1203B")),
-        ["EditorRootBackgroundBrush"] = (Hex("141721"), Hex("EFF2F8")),
-        ["EditorWindowBorderBrush"] = (Hex("343B4E"), Hex("C3CCDC")),
-        ["EditorPanelBackgroundBrush"] = (Hex("191D29"), Hex("F8F9FC")),
-        ["EditorPanelBorderBrush"] = (Hex("2E3547"), Hex("DAE0EC")),
-        ["EditorPanelStrongBorderBrush"] = (Hex("46516B"), Hex("B7C2D5")),
-        ["EditorCanvasBackgroundBrush"] = (Hex("10131D"), Hex("EFF2F8")),
-        ["EditorCanvasGridBackgroundBrush"] = (Hex("10131D"), Hex("EFF2F8")),
-        ["EditorCanvasGridLineBrush"] = (Hex("30384B"), Hex("CBD3E4")),
-        ["EditorNodeBackgroundBrush"] = (Hex("F3232939"), Hex("F7FFFFFF")),
-        ["EditorExecutionOverlayBrush"] = (Hex("B0141A29"), Hex("B0ECF0F9")),
-        ["EditorExecutionPinBrush"] = (Hex("C3CDE3"), Hex("485977")),
+        ["EditorRootBackgroundBrush"] = (Hex("1E1E1E"), Hex("D4D4D3")),
+        ["EditorWindowBorderBrush"] = (Hex("191919"), Hex("B5B6B7")),
+        ["EditorPanelBackgroundBrush"] = (Hex("232323"), Hex("EAEAE9")),
+        ["EditorPanelBorderBrush"] = (Hex("1A1A1A"), Hex("B5B6B7")),
+        ["EditorPanelStrongBorderBrush"] = (Hex("5A5A5A"), Hex("999C9E")),
+        ["EditorCanvasBackgroundBrush"] = (Hex("242424"), Hex("E5E5E4")),
+        ["EditorCanvasGridBackgroundBrush"] = (Hex("242424"), Hex("E5E5E4")),
+        ["EditorCanvasGridLineBrush"] = (Hex("3D3D3D"), Hex("BFC0C1")),
+        ["EditorNodeBackgroundBrush"] = (Hex("F3202020"), Hex("F7FFFFFF")),
+        ["EditorExecutionOverlayBrush"] = (Hex("B0161616"), Hex("B0E5E5E4")),
+        ["EditorExecutionPinBrush"] = (Hex("D9D9D9"), Hex("485977")),
         ["EditorCompletionPinBrush"] = (Hex("F7C975"), Hex("976005")),
         ["EditorFailurePinBrush"] = (Hex("FF7E91"), Hex("B42137")),
         ["EditorBooleanPinBrush"] = (Hex("FF859B"), Hex("C6294D")),
@@ -69,68 +71,80 @@ public static class AppThemeService
         ["EditorIntegerPinBrush"] = (Hex("FFAD70"), Hex("B44D13")),
         ["EditorFloatPinBrush"] = (Hex("62DEAB"), Hex("047A58")),
         ["EditorArrayPinBrush"] = (Hex("B5A4FF"), Hex("6953BA")),
-        ["EditorDefaultPinBrush"] = (Hex("ACB8D1"), Hex("586C8F")),
-        ["EditorConnectionOutlineBrush"] = (Hex("D610131D"), Hex("E6FFFFFF")),
-        ["EditorConnectionHitBrush"] = (Hex("849DFF"), Hex("3356CE")),
-        ["EditorPreviewConnectionBrush"] = (Hex("EDF1FF"), Hex("425778")),
-        ["EditorSectionHeaderBrush"] = (Hex("202636"), Hex("F3F6FB")),
-        ["EditorListSelectedBrush"] = (Hex("2D3959"), Hex("E5EBFD")),
-        ["EditorListHoverBrush"] = (Hex("262D40"), Hex("EDF1F9")),
+        ["EditorDefaultPinBrush"] = (Hex("C2C2C2"), Hex("586C8F")),
+        ["EditorConnectionOutlineBrush"] = (Hex("D6121212"), Hex("E6FFFFFF")),
+        ["EditorConnectionHitBrush"] = (Hex("65B2FF"), Hex("3356CE")),
+        ["EditorPreviewConnectionBrush"] = (Hex("EEEEEE"), Hex("425778")),
+        ["EditorSectionHeaderBrush"] = (Hex("393939"), Hex("DFDFDE")),
+        ["EditorListSelectedBrush"] = (Hex("40576F"), Hex("E5EBFD")),
+        ["EditorListHoverBrush"] = (Hex("414141"), Hex("D6D7D8")),
         ["EditorDirtyBackgroundBrush"] = (Hex("362F27"), Hex("FFF5E7")),
-        ["EditorTextBrush"] = (Hex("D8DFEF"), Hex("22314B")),
-        ["EditorTextBrightBrush"] = (Hex("F4F6FF"), Hex("14213B")),
-        ["EditorMutedTextBrush"] = (Hex("B6C1D6"), Hex("4C5A72")),
-        ["EditorPanelCardBrush"] = (Hex("222837"), Hex("FFFFFF")),
-        ["EditorPanelCardHoverBrush"] = (Hex("2E374B"), Hex("EDF2FC")),
-        ["EditorPanelElevatedBrush"] = (Hex("1B202E"), Hex("FFFFFF")),
-        ["EditorChromeBrush"] = (Hex("151925"), Hex("E8EDF6")),
-        ["EditorChromeHighlightBrush"] = (Hex("30394F"), Hex("DFE8FA")),
-        ["EditorToolbarGroupBrush"] = (Hex("1D2230"), Hex("FFFFFF")),
-        ["EditorToolbarSeparatorBrush"] = (Hex("353D50"), Hex("D7DDEA")),
+        ["EditorTextBrush"] = (Hex("D2D2D2"), Hex("1C1D1F")),
+        ["EditorTextBrightBrush"] = (Hex("F2F2F2"), Hex("141517")),
+        ["EditorMutedTextBrush"] = (Hex("B5B5B5"), Hex("555859")),
+        ["EditorPanelCardBrush"] = (Hex("343434"), Hex("FFFFFF")),
+        ["EditorPanelCardHoverBrush"] = (Hex("424242"), Hex("E1E2E3")),
+        ["EditorPanelElevatedBrush"] = (Hex("2D2D2D"), Hex("FDFDFC")),
+        ["EditorChromeBrush"] = (Hex("1E1E1E"), Hex("D4D4D3")),
+        ["EditorChromeHighlightBrush"] = (Hex("404040"), Hex("E7E8E8")),
+        ["EditorToolbarGroupBrush"] = (Hex("2D2D2D"), Hex("F7F7F6")),
+        ["EditorToolbarSeparatorBrush"] = (Hex("4C4C4C"), Hex("B5B6B7")),
         ["EditorSectionHeaderAccentBrush"] = (Hex("28334E"), Hex("EAF0FF")),
         ["EditorSelectedAccentBrush"] = (Hex("9DB4FF"), Hex("294BB5")),
         ["EditorSelectedBorderBrush"] = (Hex("7696FC"), Hex("4262DE")),
-        ["EditorFieldCardBrush"] = (Hex("171C29"), Hex("F5F7FB")),
-        ["ControlOutlineBrush"] = (Hex("8493AD"), Hex("71809A")),
+        ["EditorFieldCardBrush"] = (Hex("252525"), Hex("F5F5F4")),
+        ["ControlOutlineBrush"] = (Hex("989898"), Hex("717477")),
         ["EditorTextSelectionBrush"] = (Hex("394C79"), Hex("C4D5FF")),
-        ["EditorDisabledChipBrush"] = (Hex("212738"), Hex("EDF1F7")),
-        ["EditorDisabledChipBorderBrush"] = (Hex("383F51"), Hex("D8E0EE")),
-        ["EditorToolTipBackgroundBrush"] = (Hex("242A38"), Hex("FFFFFF")),
+        ["EditorDisabledChipBrush"] = (Hex("2E2E2E"), Hex("E9E9E8")),
+        ["EditorDisabledChipBorderBrush"] = (Hex("494949"), Hex("B5B6B7")),
+        ["EditorToolTipBackgroundBrush"] = (Hex("393939"), Hex("FDFDFC")),
         ["EditorToolTipBorderBrush"] = (Hex("95B1FF"), Hex("385AD6")),
-        ["EditorToolTipTextBrush"] = (Hex("F3F7FF"), Hex("1A2946")),
+        ["EditorToolTipTextBrush"] = (Hex("F6F6F6"), Hex("1C1D1F")),
         ["EditorSelectionGlowBrush"] = (Hex("448DA8FF"), Hex("35385AD6")),
-        ["EditorSelectionRingBrush"] = (Hex("10131D"), Hex("FFFFFF")),
+        ["EditorSelectionRingBrush"] = (Hex("111111"), Hex("FFFFFF")),
         ["EditorSelectionBorderBrush"] = (Hex("8DA8FF"), Hex("385AD6")),
         ["EditorSelectionFillBrush"] = (Hex("338DA8FF"), Hex("26385AD6")),
-        ["EditorNodeNumberBackgroundBrush"] = (Hex("46101523"), Hex("0D14213B")),
-        ["StudioBrandBrush"] = (Hex("5C79F0"), Hex("385AD6")),
-        ["StudioChromeActiveBrush"] = (Hex("242B3C"), Hex("FFFFFF")),
-        ["StudioCanvasBorderBrush"] = (Hex("363C4E"), Hex("D2DBEB")),
-        ["StudioNodeStrokeBrush"] = (Hex("434E67"), Hex("BAC6DA")),
-        ["StudioNodeDividerBrush"] = (Hex("363F55"), Hex("DCE4F0")),
-        ["StudioNodeTextBrush"] = (Hex("E3E9F7"), Hex("203251")),
-        ["StudioNodeMetaBrush"] = (Hex("B2BDD5"), Hex("546781")),
-        ["DisabledNodeHeaderBrush"] = (Hex("343D51"), Hex("E1E7F0")),
-        ["DisabledNodeSurfaceBrush"] = (Hex("272F40"), Hex("F8FAFD")),
-        ["DisabledNodeStrokeBrush"] = (Hex("526078"), Hex("ABB8CB")),
-        ["DisabledNodeStripeBrush"] = (Hex("454E61"), Hex("D8DFEB")),
-        ["DisabledNodeTitleBrush"] = (Hex("E3E7F2"), Hex("39465B")),
+        ["EditorNodeNumberBackgroundBrush"] = (Hex("46101010"), Hex("0D14213B")),
+        ["WorkspaceTabBrush"] = (Hex("0070E0"), Hex("2066C2")),
+        ["WorkspaceRunBrush"] = (Hex("8BC24A"), Hex("346A11")),
+        ["WorkspaceFolderBrush"] = (Hex("B58D51"), Hex("CC9134")),
+        ["WorkspaceFolderShadeBrush"] = (Hex("866535"), Hex("AF7224")),
+        ["WorkspaceAssetSelectedBrush"] = (Hex("0067CE"), Hex("DAEAFC")),
+        ["WorkspaceAssetLabelBrush"] = (Hex("FFFFFF"), Hex("122E50")),
+        ["WorkspaceNodeSelectionBrush"] = (Hex("FFB436"), Hex("285EC4")),
+        ["VariableReadFillBrush"] = (Hex("1C3026"), Hex("E4F6EB")),
+        ["VariableReadStrokeBrush"] = (Hex("43765A"), Hex("77A88C")),
+        ["VariableReadTextBrush"] = (Hex("73E6A9"), Hex("126538")),
+        ["VariableWriteStrokeBrush"] = (Hex("FFC06F"), Hex("A45405")),
+        ["WorkspaceGridMajorBrush"] = (Hex("393939"), Hex("C6C7C8")),
+        ["StudioBrandBrush"] = (Hex("0070E0"), Hex("383D43")),
+        ["StudioChromeActiveBrush"] = (Hex("2D2D2D"), Hex("303337")),
+        ["StudioCanvasBorderBrush"] = (Hex("1A1A1A"), Hex("B5B6B7")),
+        ["StudioNodeStrokeBrush"] = (Hex("101010"), Hex("999C9E")),
+        ["StudioNodeDividerBrush"] = (Hex("131313"), Hex("D4D5D6")),
+        ["StudioNodeTextBrush"] = (Hex("E3E3E3"), Hex("1C1D1F")),
+        ["StudioNodeMetaBrush"] = (Hex("BDBDBD"), Hex("555859")),
+        ["DisabledNodeHeaderBrush"] = (Hex("353535"), Hex("E1E7F0")),
+        ["DisabledNodeSurfaceBrush"] = (Hex("272727"), Hex("F8FAFD")),
+        ["DisabledNodeStrokeBrush"] = (Hex("616161"), Hex("ABB8CB")),
+        ["DisabledNodeStripeBrush"] = (Hex("444444"), Hex("D8DFEB")),
+        ["DisabledNodeTitleBrush"] = (Hex("E6E6E6"), Hex("39465B")),
         ["DisabledNodeSymbolBrush"] = (Hex("FF7A81"), Hex("D63244")),
         ["DisabledNodeBadgeBrush"] = (Hex("522F3B"), Hex("FFE3E6")),
         ["DisabledNodeLabelBrush"] = (Hex("FFAFB4"), Hex("AC1D31")),
-        ["StudioFieldHoverBrush"] = (Hex("202638"), Hex("F1F5FC")),
-        ["StudioSubtleBrush"] = (Hex("202637"), Hex("F4F6FC")),
+        ["StudioFieldHoverBrush"] = (Hex("383838"), Hex("E5E6E7")),
+        ["StudioSubtleBrush"] = (Hex("2E2E2E"), Hex("F1F1F0")),
         ["StudioEmphasisBrush"] = (Hex("B3C7FF"), Hex("294BBC")),
         ["StudioPositiveBrush"] = (Hex("61D9AE"), Hex("087553")),
         ["StudioPositiveFillBrush"] = (Hex("173831"), Hex("E4F6EF")),
         ["StudioNegativeFillBrush"] = (Hex("422735"), Hex("FFE9ED")),
-        ["StudioScrimBrush"] = (Hex("86101728"), Hex("38B4C3E2")),
-        ["StudioCanvasMinorBrush"] = (Hex("212738"), Hex("DDE3EF")),
-        ["StudioCardRaisedBrush"] = (Hex("212738"), Hex("FFFFFF")),
-        ["StudioHeroBrush"] = (Hex("1A2137"), Hex("E8EEFD")),
-        ["StudioMenuBrush"] = (Hex("1E2330"), Hex("FFFFFF")),
-        ["StudioPopupShadowBrush"] = (Hex("71060B16"), Hex("29142754")),
-        ["StudioTransparentBrush"] = (Hex("00161B26"), Hex("00FFFFFF")),
+        ["StudioScrimBrush"] = (Hex("86101010"), Hex("38B4C3E2")),
+        ["StudioCanvasMinorBrush"] = (Hex("2C2C2C"), Hex("DDE3EF")),
+        ["StudioCardRaisedBrush"] = (Hex("393939"), Hex("FDFDFC")),
+        ["StudioHeroBrush"] = (Hex("2A2A2A"), Hex("E5E5E4")),
+        ["StudioMenuBrush"] = (Hex("2B2B2B"), Hex("FDFDFC")),
+        ["StudioPopupShadowBrush"] = (Hex("71060606"), Hex("29142754")),
+        ["StudioTransparentBrush"] = (Hex("00161616"), Hex("00FFFFFF")),
     };
 
     // Both themes share solid headers; they are independent of the icon/pin colors and the user's accent.
@@ -179,6 +193,8 @@ public static class AppThemeService
         // Reserve the strong accent for the primary action and the selected
         // node. Neutral chrome, idle fields, and semantic pin hues stay stable.
         var selection = Blend(surface, action, light ? .07 + .10 * strength : .10 + .16 * strength);
+        if (!light && accent == Roles["AccentBrush"].Dark)
+            selection = Blend(surface, Roles["EditorListSelectedBrush"].Dark, Math.Clamp(.38 + strength, 0, 1));
         var tint = Blend(surface, action, light ? .045 + .06 * strength : .055 + .115 * strength);
         // Text, icons and focus rings sit on different surfaces from a filled
         // action. A readable button fill is not necessarily a readable label.
@@ -186,11 +202,24 @@ public static class AppThemeService
         active = Readable(active, colors["EditorPanelCardHoverBrush"], ink, 4.6);
         var chrome = Blend(colors["EditorChromeHighlightBrush"], action, .04);
         active = Readable(active, chrome, ink, 4.6);
+        // Shell accents are independent of pin, spline, execution and reroute brushes.
+        colors["WorkspaceActiveTitleBrush"] = white;
+        colors["WorkspacePlayFillBrush"] = light ? action : colors["ToolbarButtonBackgroundBrush"];
+        colors["WorkspacePlayIconBrush"] = light ? label : colors["WorkspaceRunBrush"];
+        colors["WorkspacePlayTextBrush"] = light ? label : colors["EditorTextBrightBrush"];
+        if (light)
+        {
+            colors["WorkspaceTabBrush"] = action;
+            colors["WorkspaceAssetSelectedBrush"] = selection;
+            colors["WorkspaceAssetLabelBrush"] = colors["EditorTextBrightBrush"];
+        }
         colors["EditorTextSelectionBrush"] = Blend(surface, action, light ? .30 : .34);
         colors["AccentBrush"] = action;
         colors["AccentForegroundBrush"] = label;
-        colors["AccentHoverBrush"] = Blend(action, label != Colors.White ? Colors.White : Hex("001044"), .14);
-        colors["AccentPressedBrush"] = Blend(action, label != Colors.White ? Colors.White : Hex("001044"), .26);
+        var pressTone = label != Colors.White ? Colors.White :
+            light && accent == Roles["AccentBrush"].Light ? Hex("121315") : Hex("001044");
+        colors["AccentHoverBrush"] = Blend(action, pressTone, .14);
+        colors["AccentPressedBrush"] = Blend(action, pressTone, .26);
         colors["EditorSelectedAccentBrush"] = active;
         colors["EditorSectionHeaderAccentBrush"] = tint;
         colors["EditorChromeHighlightBrush"] = chrome;
@@ -198,8 +227,12 @@ public static class AppThemeService
         colors["DropdownSelectedBrush"] = selection;
         colors["StudioEmphasisBrush"] = active;
         colors["EditorSelectedBorderBrush"] = Readable(action, surface, ink, 3.5);
-        colors["EditorSelectionGlowBrush"] = WpfColor.FromArgb((byte)(38 + strength * 52), action.R, action.G, action.B);
-        colors["EditorSelectionBorderBrush"] = action;
+        // Keep the graph's original contrast references independent of the lighter shell.
+        var graphAccent = light ? action : Readable(accent, Hex("242424"), ink, 3.1);
+        colors["EditorSelectionGlowBrush"] = WpfColor.FromArgb((byte)(38 + strength * 52), graphAccent.R, graphAccent.G, graphAccent.B);
+        colors["EditorSelectionBorderBrush"] = graphAccent;
+        if (light || accent != Roles["AccentBrush"].Dark)
+            colors["WorkspaceNodeSelectionBrush"] = Readable(graphAccent, light ? colors["EditorCanvasBackgroundBrush"] : Hex("1B1B1B"), ink, 3.5);
         colors["EditorSelectionFillBrush"] = WpfColor.FromArgb((byte)(18 + strength * 38), action.R, action.G, action.B);
         colors["EditorToolTipBorderBrush"] = Readable(action, colors["EditorToolTipBackgroundBrush"], ink, 4.55);
         return colors;
@@ -239,8 +272,10 @@ public static class AppThemeService
         stripes.Freeze();
         resources.Add("DisabledNodeHatch", stripes);
         resources.Add("StudioGridPattern", PatternGeometry(appearance.Pattern));
+        resources.Add("StudioGridMajor", appearance.Pattern == CanvasPattern.Grid
+            ? Geometry.Parse("M0,0 H100 V1 H1 V100 H0 Z") : Geometry.Empty);
         resources.Add("StudioPatternMode", appearance.Pattern);
-        resources.Add("EditorSelectionGlowColor", colors["AccentBrush"]);
+        resources.Add("EditorSelectionGlowColor", colors["EditorSelectionBorderBrush"]);
     }
 
     public static void Apply(AppSettings settings)

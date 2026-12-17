@@ -34,6 +34,7 @@ internal sealed record ScriptRunEdit(ScriptLoopMode Mode, string Count, string H
     public string? Validate(ScriptRunSettings current, out ScriptRunSettings proposed)
     {
         proposed = current.Clone();
+        if (!Enum.IsDefined(Mode)) return "请选择有效的运行方式。";
         proposed.LoopMode = Mode;
         proposed.PreventDuplicateRun = PreventDuplicate;
         if (Mode == ScriptLoopMode.Count)

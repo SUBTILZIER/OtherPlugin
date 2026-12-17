@@ -1,4 +1,5 @@
 using System.IO;
+using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.GraphCore;
 
@@ -16,12 +17,13 @@ internal static class GraphResources
         {
             for (int i = 0; i < declarations.Count; i++)
             {
-                if (declarations[i] is not { Type: PinKind.Image, Literal.Length: > 0 } declaration) continue;
+                if (declarations[i] is not { Type: PinKind.Image or PinKind.ImageArray, Literal.Length: > 0 } declaration) continue;
                 var owner = graph.Nodes.FirstOrDefault(n => n.Variable is { } b && VariableDefinitions.Same(b, declaration))
                     ?? new NodeFileModel { Title = declaration.Name };
                 int index = i;
-                yield return new(owner, $"变量 {declaration.Name} 初始图片", declaration.Literal,
-                    path => declarations[index] = declaration with { Literal = path });
+                foreach (var image in ImageValues(owner, $"变量 {declaration.Name} 初始图片", declaration.Type,
+                    declaration.Literal, path => declarations[index] = declaration with { Literal = path }))
+                    yield return image;
             }
         }
         var connected = graph.Connections.Select(w => (w.TargetNodeId, w.TargetPinName)).ToHashSet();
@@ -40,12 +42,50 @@ internal static class GraphResources
                     yield return new(n, "源图片", (find ? n.SourceImagePath : n.Text3) ?? "",
                         path => { if (find) n.SourceImagePath = path; else n.Text3 = path; });
             }
-            if (n.Variable is { Type: PinKind.Image, Literal.Length: > 0 } v &&
-                !connected.Contains((n.Id, "input")))
-                yield return new(n, "图片变量", v.Literal, path => n.Variable = v with { Literal = path });
+            if (n.Variable is { Type: PinKind.Image or PinKind.ImageArray, Literal.Length: > 0 } v)
+                foreach (var image in ImageValues(n, "图片变量", v.Type, v.Literal, path => n.Variable = v with { Literal = path }))
+                    yield return image;
+
             foreach (var parameter in n.Parameters.Concat(n.InputParameters).Concat(n.OutputParameters)
-                .Where(p => p.Type == GraphParameterType.ImageAsset && !string.IsNullOrWhiteSpace(p.DefaultValue)))
-                yield return new(n, $"参数 {parameter.Name}", parameter.DefaultValue, path => parameter.DefaultValue = path);
+                .Where(p => p.Type is GraphParameterType.ImageAsset or GraphParameterType.Image or GraphParameterType.ImageArray))
+                foreach (var image in ImageValues(n, $"参数 {parameter.Name}", GraphParameterDefinition.PinFor(parameter.Type),
+                             parameter.DefaultValue, path => parameter.DefaultValue = path))
+                    yield return image;
+
+            if (n.ArrayKind != PinKind.ImageArray || n.ValueInputs is not { } fields || kind is null) continue;
+            var tool = ValueToolCatalog.Find(kind.Value, n.ArrayKind, fields.Count);
+            foreach (var key in fields.Keys.ToArray())
+            {
+                PinKind? type = kind == NodeKind.ForEachLoop && key == "items" ? PinKind.ImageArray :
+                    tool?.Arguments.FirstOrDefault(p => p.Name == key)?.Kind;
+                if (type is not (PinKind.Image or PinKind.ImageArray)) continue;
+                foreach (var image in ImageValues(n, "数组 " + key, type.Value, fields[key], path => fields[key] = path))
+                    yield return image;
+            }
+        }
+    }
+
+    private static IEnumerable<ImageReference> ImageValues(NodeFileModel node, string label,
+        PinKind kind, string? value, Action<string> replace)
+    {
+        if (string.IsNullOrWhiteSpace(value)) yield break;
+        if (kind != PinKind.ImageArray)
+        {
+            yield return new(node, label, value, replace);
+            yield break;
+        }
+
+        var parsed = ArrayValue.Parse(kind, value);
+        string[] paths = Enumerable.Range(0, parsed.Count).Select(i => (string)parsed[i]).ToArray();
+        for (int i = 0; i < paths.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(paths[i])) continue;
+            int index = i;
+            yield return new(node, $"{label}[{i}]", paths[i], path =>
+            {
+                paths[index] = path;
+                replace(ArrayValue.Create(kind, paths).ToString());
+            });
         }
     }
 

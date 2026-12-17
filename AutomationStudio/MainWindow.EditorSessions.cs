@@ -187,6 +187,7 @@ public partial class MainWindow
 
     private void ActivateEditorSessionFromMainTab(EditorSessionViewModel session, GraphListItemViewModel? targetGraph = null, GraphAssetKind? targetKind = null)
     {
+        SetAssetsMaximized(false);
         _lastMainEditorSession = session;
         RestoreMainEditorDefaultPanel();
         if (targetGraph is null && targetKind is null && TryActivateLoadedMainTabSession(session))
@@ -211,8 +212,10 @@ public partial class MainWindow
 
         // Main tabs are view activation only. Do not reload the graph or persist
         // graph-library.json here; loaded sessions already own their surface state.
-        var sessionController = GetSessionActiveAssetController(session);
-        if (sessionController is null)
+        // A controller can survive deletion of its last item. A cached blank
+        // surface is not a loaded graph: use normal activation to restore the tab.
+        if (context.ActiveAssetController is not { ActiveItem: { } active } controller ||
+            !GetCollectionForKind(session, controller.AssetKind).Contains(active))
             return false;
 
         if (ReferenceEquals(session, _activeEditorSession))

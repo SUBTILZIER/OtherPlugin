@@ -44,6 +44,9 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
     private readonly WpfTextBox _startTriggerWindowBox = TextBox("1000", 70);
     private readonly WpfTextBox _stopTriggerWindowBox = TextBox("1000", 70);
     private readonly TextBlock _statusText = new();
+    private readonly TextBlock _versionText = new();
+    private readonly Func<string>? _publishedStatus;
+    private readonly Func<bool>? _savedEnabled;
     private readonly WpfCheckBox _enabledCheckBox = new();
     private readonly Border _enabledBadge = new();
     private readonly TextBlock _enabledBadgeText = new();
@@ -59,7 +62,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         Action? compileAction = null,
         Action? runAction = null,
         ScriptRunEdit? pending = null,
-        Action<ScriptRunEdit?>? remember = null)
+        Action<ScriptRunEdit?>? remember = null, Func<string>? publishedStatus = null, Func<bool>? savedEnabled = null)
     {
         _asset = asset;
         _saveAction = saveAction;
@@ -73,6 +76,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
         _remember = remember;
+        _publishedStatus = publishedStatus;
+        _savedEnabled = savedEnabled;
         Content = Build();
         _form = new(_draft, _countRadio, _untilStoppedRadio, _durationRadio, _preventDuplicateCheck,
             _startHotkeyText, _stopHotkeyText, _loopCountBox, _hoursBox, _minutesBox, _secondsBox,
@@ -175,12 +180,14 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         try
         {
             bool enabled = _asset.IsScriptEnabled;
+            _versionText.Text = _publishedStatus?.Invoke() ?? "";
             _enabledCheckBox.IsChecked = enabled;
             _enabledCheckBox.ToolTip = _asset.ScriptEnabledToolTip;
-            _enabledBadgeText.Text = enabled ? "已启用" : "已停用";
-            _enabledBadge.ToolTip = _asset.ScriptEnabledToolTip;
-            SetResource(_enabledBadge, Border.BackgroundProperty, enabled ? "EditorSectionHeaderAccentBrush" : "EditorDisabledChipBrush");
-            SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, enabled ? "NodeEntryBrush" : "DisabledForegroundBrush");
+            bool changed = _savedEnabled != null && enabled != _savedEnabled();
+            _enabledBadgeText.Text = _savedEnabled == null ? (enabled ? "已启用" : "禁止响应") : _asset.ResponseLabel;
+            _enabledBadge.ToolTip = _publishedStatus?.Invoke() ?? _asset.ScriptEnabledToolTip;
+            SetResource(_enabledBadge, Border.BackgroundProperty, enabled || changed ? "EditorSectionHeaderAccentBrush" : "EditorDisabledChipBrush");
+            SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, _enabledBadgeText.Text is "响应中" or "已启用" ? "NodeEntryBrush" : "CompileDirtyBorderBrush");
         }
         finally
         {
@@ -213,7 +220,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         SetResource(_enabledBadge, Border.BackgroundProperty, "EditorDisabledChipBrush");
         SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
 
-        _enabledCheckBox.Content = "启用脚本";
+        _enabledCheckBox.Content = "全局快捷键响应";
+        _enabledCheckBox.SetResourceReference(StyleProperty, "ResponseSwitch");
         _enabledCheckBox.MinHeight = 26;
         _enabledCheckBox.VerticalAlignment = VerticalAlignment.Center;
         _enabledCheckBox.ToolTip = _asset.ScriptEnabledToolTip;
@@ -240,10 +248,10 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         if (_openMainGraphAction is not null)
             title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(ContentAssetViewModel.Name)) { Source = _asset });
         var titleRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 2) };
-        DockPanel.SetDock(enabledControls, Dock.Right);
-        titleRow.Children.Add(enabledControls);
         titleRow.Children.Add(title);
         body.Children.Add(titleRow);
+        enabledControls.Margin = new Thickness(0, 6, 0, 4);
+        body.Children.Add(enabledControls);
 
         var assetName = new TextBlock
         {
@@ -255,6 +263,14 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         };
         SetResource(assetName, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
         body.Children.Add(assetName);
+        if (_publishedStatus is not null)
+        {
+            _versionText.TextWrapping = TextWrapping.Wrap;
+            _versionText.FontSize = 12;
+            _versionText.Margin = new Thickness(0, -8, 0, 12);
+            SetResource(_versionText, TextBlock.ForegroundProperty, "EditorSelectedAccentBrush");
+            body.Children.Add(_versionText);
+        }
 
         if (_openMainGraphAction is not null || _compileAction is not null || _runAction is not null)
         {
@@ -273,7 +289,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         }
 
         _countRadio.ToolTip = "按设定次数重复执行脚本。";
-        _untilStoppedRadio.ToolTip = "持续运行直到按下终止热键。";
+        _untilStoppedRadio.ToolTip = "使用工具栏停止。若绑定了启动热键，须同时设置终止热键。";
         _durationRadio.ToolTip = "运行指定时长后自动停止。";
         _preventDuplicateCheck.ToolTip = "运行中再次触发启动热键时，将忽略重复触发。";
 

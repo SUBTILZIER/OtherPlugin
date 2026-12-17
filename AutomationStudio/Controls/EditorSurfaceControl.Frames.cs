@@ -290,7 +290,7 @@ public partial class EditorSurfaceControl
         _frameColorPicker?.Close();
     }
 
-    private void OpenFrameColorPicker(string id)
+    internal void OpenFrameColorPicker(string id)
     {
         if (IsExecutionFrozen || !FrameColor.IsVisible || Session is null || !Equals(AnnotationTitle.Tag, id) ||
             GraphFrames.Find(Session.EditorService, id) is not { } frame) return;

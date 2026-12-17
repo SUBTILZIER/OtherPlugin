@@ -74,12 +74,18 @@ internal static class ReleaseSelfTestRunner
             });
             await RunCheckAsync(report, "offline-lessons", () =>
             {
-                var items = Help.DemoLibrary.Missing([]);
-                var scripts = items.Where(a => a.Kind == ContentAssetKind.Script).ToArray();
-                if (scripts.Length != Help.Lessons.All.Length ||
-                    scripts.Any(a => a.IsScriptEnabled || a.RunSettings.StartHotkey.IsConfigured || a.RunSettings.StopHotkey.IsConfigured) ||
-                    Help.DemoLibrary.Missing(items).Count != 0)
-                    throw new InvalidDataException("演示案例缺失、重复或意外启用。");
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var lesson in Help.Lessons.All)
+                {
+                    var script = Help.DemoLibrary.Practice(lesson);
+                    if (!script.IsPractice || !keys.Add(script.PracticeKey!) || script.IsScriptEnabled ||
+                        script.RunSettings.StartHotkey.IsConfigured || script.RunSettings.StopHotkey.IsConfigured)
+                        throw new InvalidDataException("演示案例重复或意外启用：" + lesson.Title);
+                    var build = ScriptBuild.Prepare(GraphWorkspaceReadModel.Create([script]), script.Id);
+                    if (!build.Success || build.ReadModel?.ConfiguredPlan(script.Id).Success != true)
+                        throw new InvalidDataException("演示案例无法通过依赖检查：" + lesson.Title);
+                }
+                if (keys.Count != 26) throw new InvalidDataException("演示案例不完整。");
                 return Task.CompletedTask;
             });
             await RunCheckAsync(report, "numeric-data-flow", () =>

@@ -165,6 +165,10 @@ public sealed class GraphListController
     }
 
     internal event Action? GraphSwitched;
+    // Notify the owning session before Persist snapshots the canvas. Both the
+    // keyboard and the context menu go through this path.
+    internal event Action? ItemDeleted;
+    internal Action<GraphListItemViewModel>? RequestDeletion { get; set; }
 
     public void LoadItem(GraphListItemViewModel item, bool snapshotCurrent = true, bool persistAfterLoad = true) =>
         Load(item, snapshotCurrent, persistAfterLoad);
@@ -306,8 +310,8 @@ public sealed class GraphListController
 
         if (e.Key == Key.Delete)
         {
-            DeleteSelected();
             e.Handled = true;
+            if (!e.IsRepeat) DeleteSelected();
         }
         else if (e.Key == Key.F2)
         {
@@ -331,61 +335,67 @@ public sealed class GraphListController
 
     public void DeleteSelected()
     {
-        if (SelectedItem is null) return;
+        if (SelectedItem is not { } item) return;
+        if (RequestDeletion is { } request)
+        {
+            request(item);
+            return;
+        }
 
         var result = ThemedDialog.ShowCustom(
             _owner,
-            $"是否删除{_displayName}：{SelectedItem.Name}？",
+            $"是否删除{_displayName}：{item.Name}？",
             $"删除{_displayName}",
             MessageBoxImage.Question,
-            new ThemedDialogButton("删除", MessageBoxResult.Yes, true),
-            new ThemedDialogButton("取消", MessageBoxResult.Cancel));
-        if (result != MessageBoxResult.Yes) return;
-
-        DeleteSelectedConfirmed();
+            new ThemedDialogButton("删除", MessageBoxResult.Yes),
+            new ThemedDialogButton("取消", MessageBoxResult.Cancel, true));
+        if (result == MessageBoxResult.Yes) DeleteConfirmed(item);
     }
 
-    private void DeleteSelectedConfirmed()
+    internal void DeleteConfirmed(GraphListItemViewModel item)
     {
-        if (SelectedItem is null) return;
+        int oldIndex = _items.IndexOf(item);
+        if (oldIndex < 0) return;
 
-        bool deletingActive = ReferenceEquals(SelectedItem, _activeItem);
-        int oldIndex = _items.IndexOf(SelectedItem);
-        bool deletingMainEvent = _kind == GraphAssetKind.EventGraph &&
-                                 SelectedItem.EntryRole == GraphEntryRole.MainEvent;
-        _items.Remove(SelectedItem);
+        bool deletingActive = ReferenceEquals(item, _activeItem);
+        bool deletingMain = _kind == GraphAssetKind.EventGraph && item.EntryRole == GraphEntryRole.MainEvent;
+        // Arrow-key selection may differ from the displayed graph. Keep the
+        // latest edits if the displayed auxiliary graph is about to become main.
+        if (deletingMain && !deletingActive) SnapshotActive();
+        _items.RemoveAt(oldIndex);
+
+        if (_kind == GraphAssetKind.EventGraph && _items.Count == 0)
+        {
+            // Build the replacement off-canvas, even if the user is editing a function.
+            _items.Add(GraphStructureNormalizer.CreateMainEventGraph("主事件图"));
+        }
+        else if (deletingMain)
+        {
+            PromoteFirstEventGraphToMain();
+        }
 
         if (_items.Count == 0)
         {
-            if (_kind == GraphAssetKind.EventGraph)
-            {
-                var item = AddDefaultItem(CreateUniqueName(), loadImmediately: true, snapshotCurrent: false);
-                item.EntryRole = GraphEntryRole.MainEvent;
-                item.Graph.EntryRole = GraphEntryRole.MainEvent;
-                deletingActive = false;
-            }
-            else
-            {
-                ClearActive();
-                if (deletingActive)
-                {
-                    _editorService.ClearGraph();
-                    GraphSwitched?.Invoke();
-                }
-                RefreshSectionExpansion();
-            }
-        }
-        else
-        {
-            if (deletingMainEvent)
-                PromoteFirstEventGraphToMain();
-
-            var next = _items[Math.Clamp(oldIndex, 0, _items.Count - 1)];
-            _graphListBox.SelectedItem = next;
+            ClearActive();
             if (deletingActive)
-                Load(next, snapshotCurrent: false, persistAfterLoad: false);
+            {
+                _editorService.ClearGraph();
+                GraphSwitched?.Invoke();
+            }
+        }
+        else if (deletingActive)
+        {
+            Load(_items[Math.Min(oldIndex, _items.Count - 1)], snapshotCurrent: false, persistAfterLoad: false);
+        }
+        else if (_activeItem is { } current)
+        {
+            _graphListBox.SelectedItem = current;
+            if (deletingMain && ReferenceEquals(current, _items[0]))
+                Load(current, snapshotCurrent: false, persistAfterLoad: false);
         }
 
+        RefreshSectionExpansion();
+        ItemDeleted?.Invoke();
         Persist();
     }
 

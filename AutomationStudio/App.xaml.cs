@@ -46,11 +46,13 @@ public partial class App : System.Windows.Application
 
         bool shutdownForUpdate = e.Args.Any(argument =>
             string.Equals(argument, "--shutdown-for-update", StringComparison.OrdinalIgnoreCase));
+        bool openRunner = e.Args.Any(arg => arg.Equals("--runner", StringComparison.OrdinalIgnoreCase));
         _singleInstanceCoordinator = new SingleInstanceCoordinator();
         if (!_singleInstanceCoordinator.TryBecomePrimary())
         {
             bool signaled = _singleInstanceCoordinator.SignalPrimary(
-                shutdownForUpdate ? SingleInstanceCommand.ShutdownForUpdate : SingleInstanceCommand.Activate);
+                shutdownForUpdate ? SingleInstanceCommand.ShutdownForUpdate :
+                openRunner ? SingleInstanceCommand.OpenRunner : SingleInstanceCommand.Activate);
             _singleInstanceCoordinator.Dispose();
             _singleInstanceCoordinator = null;
             Shutdown(signaled ? 0 : 2);
@@ -66,15 +68,25 @@ public partial class App : System.Windows.Application
         }
 
         _singleInstanceCoordinator.ActivationRequested += OnActivationRequested;
+        _singleInstanceCoordinator.RunnerRequested += OnRunnerRequested;
         _singleInstanceCoordinator.ShutdownForUpdateRequested += OnShutdownForUpdateRequested;
         base.OnStartup(e);
         _crashReporter = new CrashReporter(this, HandleFatalDispatcherException);
         RuntimeFileMaintenance.Start();
 
-        if (e.Args.Any(arg => arg.Equals("--runner", StringComparison.OrdinalIgnoreCase)))
+        if (openRunner)
         {
             AppThemeService.Apply(new AppSettingsService().Load());
             var runner = new Controls.RunnerWindow();
+            runner.EnableSwitchToEditor(() =>
+            {
+                if (MainWindow != runner || RuntimeShutdownGate.IsShutdownStarted) return;
+                var editor = new MainWindow();
+                MainWindow = editor;
+                RuntimeEmergencyCleanup.Register(editor.EmergencyStopRuntimeWithoutUi);
+                editor.Show();
+                runner.Close();
+            });
             MainWindow = runner;
             RuntimeEmergencyCleanup.Register(runner.EmergencyStop);
             runner.Show();
@@ -110,6 +122,7 @@ public partial class App : System.Windows.Application
         if (_singleInstanceCoordinator is not null)
         {
             _singleInstanceCoordinator.ActivationRequested -= OnActivationRequested;
+            _singleInstanceCoordinator.RunnerRequested -= OnRunnerRequested;
             _singleInstanceCoordinator.ShutdownForUpdateRequested -= OnShutdownForUpdateRequested;
             _singleInstanceCoordinator.Dispose();
             _singleInstanceCoordinator = null;
@@ -147,6 +160,16 @@ public partial class App : System.Windows.Application
     private void OnActivationRequested()
     {
         Dispatcher.BeginInvoke(ActivatePrimaryWindow);
+    }
+
+    private void OnRunnerRequested()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (RuntimeShutdownGate.IsShutdownStarted) return;
+            if (MainWindow is MainWindow editor) editor.ShowSavedRunner();
+            else ActivatePrimaryWindow();
+        });
     }
 
     private void OnShutdownForUpdateRequested()

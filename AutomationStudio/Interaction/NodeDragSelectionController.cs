@@ -306,6 +306,7 @@ public sealed class NodeDragSelectionController
     }
 
     internal EditorCommandRouter Router { get; set; } = new();
+    internal Func<bool>? AllowNodeRemoval { get; set; }
 
     public bool HandleKeyDown(WpfKeyEventArgs e)
     {
@@ -334,6 +335,7 @@ public sealed class NodeDragSelectionController
                     return true;
                 }
                 if (!_editorService.Nodes.Any(n => n.IsSelected && n.CanDelete)) return false;
+                if (AllowNodeRemoval?.Invoke() == false) return true;
                 _commandService.Execute("删除节点", _editorService.RemoveSelectedNodes);
                 SelectNode(null);
                 break;
@@ -342,6 +344,7 @@ public sealed class NodeDragSelectionController
             case EditorShortcutAction.ToggleDisabled: ToggleState(disable: true); break;
             case EditorShortcutAction.ToggleBreakpoint: ToggleState(disable: false); break;
             case EditorShortcutAction.DeleteAndReconnect:
+                if (AllowNodeRemoval?.Invoke() == false) return true;
                 bool removed = false;
                 _commandService.Execute("删除并接续执行线", () => removed = _editorService.DeleteAndReconnect());
                 if (removed) SelectNode(null);

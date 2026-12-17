@@ -300,6 +300,9 @@
                 </MultiDataTrigger.Conditions>
                 <Setter TargetName="Prohibition" Property="Height" Value="41"/>
             </MultiDataTrigger>
+            <DataTrigger Binding="{Binding NodeKind}" Value="SetVariable">
+                <Setter TargetName="Prohibition" Property="Height" Value="50"/>
+            </DataTrigger>
         </DataTemplate.Triggers>
     </DataTemplate>
 

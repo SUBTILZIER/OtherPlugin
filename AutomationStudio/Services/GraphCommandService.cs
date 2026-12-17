@@ -161,6 +161,48 @@ public sealed class GraphCommandService
         Record(name, Serialize(before), Serialize(after));
     }
 
+    internal Func<GraphDeletionEdit, bool, bool>? ReplayDeletion { get; set; }
+    internal Func<GraphFileModel, GraphFileModel, bool>? AllowGraphRestore { get; set; }
+
+    internal void RecordDeletion(GraphDeletionEdit removal)
+    {
+        if (_isRestoring || _isExecutingCommand) return;
+        Record(new GraphCommandSnapshot("删除" + removal.Graph.Caption, "", "", removal.Bytes, Removal: removal));
+    }
+
+    // A permanent purge or a manual restore must not leave another way to
+    // resurrect the same item through a parked graph's undo stack.
+    internal void ForgetDeletion(Guid id)
+    {
+        long Drop(LinkedList<GraphCommandSnapshot> list)
+        {
+            long bytes = 0;
+            for (var p = list.First; p != null;)
+            {
+                var next = p.Next;
+                if (p.Value.Removal?.Receipt == id)
+                {
+                    bytes += p.Value.EstimatedBytes;
+                    list.Remove(p);
+                }
+                p = next;
+            }
+            return bytes;
+        }
+        _undoBytes -= Drop(_undoHistory);
+        _redoBytes -= Drop(_redoHistory);
+        for (var p = _parked.First; p != null; p = p.Next)
+        {
+            var history = p.Value;
+            p.Value = history with
+            {
+                UndoBytes = history.UndoBytes - Drop(history.Undo),
+                RedoBytes = history.RedoBytes - Drop(history.Redo)
+            };
+        }
+        StateChanged?.Invoke();
+    }
+
     public bool Undo()
     {
         if (!CanUndo)
@@ -204,6 +246,9 @@ public sealed class GraphCommandService
     internal void SwitchGraph(GraphListItemViewModel? next)
     {
         EndEditGroup();
+        // Undoing the last function deletion can repopulate an empty
+        // library. Do not replace the stack that Undo/Redo is mutating.
+        if (_isRestoring) { _historyOwner = next; return; }
         if (ReferenceEquals(next, _historyOwner) && next is not null) return;
         if (_historyOwner is { } old && (CanUndo || CanRedo))
             _parked.AddLast(new ParkedHistory(KeyFor(old), Fingerprint(old.Graph),
@@ -316,6 +361,18 @@ public sealed class GraphCommandService
     {
         EndEditGroup();
         string operation = undo ? "撤销" : "重做";
+        if (command.Removal is { } removal)
+        {
+            _isRestoring = true;
+            try { return ReplayDeletion?.Invoke(removal, undo) == true; }
+            catch (Exception ex)
+            {
+                _setStatus($"{operation}删除失败，历史记录已保留：{ex.Message}");
+                Logger.Warn($"{operation}删除失败：{ex.Message}");
+                return false;
+            }
+            finally { _isRestoring = false; }
+        }
         if (command.Moves is { } moves)
             return RestorePositions(moves, undo);
 
@@ -345,6 +402,7 @@ public sealed class GraphCommandService
                     ?? throw new InvalidOperationException("历史快照为空。");
             }
             current = Capture();
+            if (AllowGraphRestore?.Invoke(current, target) == false) return false;
             Restore(target, selection);
             command.Function?.Apply(undo);
             return true;
@@ -405,5 +463,6 @@ public sealed class GraphCommandService
         long EstimatedBytes,
         string? NodeId = null,
         Move[]? Moves = null,
-        FunctionHistoryChange? Function = null);
+        FunctionHistoryChange? Function = null,
+        GraphDeletionEdit? Removal = null);
 }

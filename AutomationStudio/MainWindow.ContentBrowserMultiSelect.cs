@@ -567,15 +567,13 @@ public partial class MainWindow
                 return;
             foreach (var clone in result.AllClones)
                 ContentBrowserItems.Add(clone);
+            RememberAdded(result.AllClones, "复制资产");
             affectedAssets.AddRange(result.RootClones);
         }
         else
         {
-            foreach (var source in topLevelSources)
-            {
-                MoveContentAsset(source, targetFolderId);
-                affectedAssets.Add(source);
-            }
+            RememberMove(topLevelSources, targetFolderId);
+            affectedAssets.AddRange(topLevelSources);
         }
 
         RefreshContentBrowserTreeKeepingExpansion();
@@ -698,6 +696,7 @@ public partial class MainWindow
             return;
         foreach (var clone in result.AllClones)
             ContentBrowserItems.Add(clone);
+        RememberAdded(result.AllClones, "粘贴资产");
         var pastedAssets = result.RootClones.ToList();
 
         RefreshContentBrowserViews();

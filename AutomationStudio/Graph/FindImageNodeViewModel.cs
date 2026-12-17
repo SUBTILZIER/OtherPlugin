@@ -93,7 +93,24 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
     public int MaxMatches
     {
         get => _maxMatches;
-        set { if (SetProperty(ref _maxMatches, Math.Clamp(value, 1, 20))) RefreshDescription(); }
+        set
+        {
+            if (!SetProperty(ref _maxMatches, Math.Clamp(value, 1, 20))) return;
+            UpdateMatchPinVisibility();
+            RefreshDescription();
+        }
+    }
+
+    // "matches" is the final row. Keep the other pins' anchors and the
+    // serialized pin/connection identities stable when the count changes.
+    public override double Height => base.Height -
+        (FindPin("matches") is { IsShownOnCard: false } && OutputPins.Count > InputPins.Count
+            ? PinViewModel.PinRowHeight : 0);
+
+    internal void UpdateMatchPinVisibility()
+    {
+        FindPin("matches")?.NotifyCardVisibility();
+        OnPropertyChanged(nameof(Height));
     }
 
     public bool UseRegion

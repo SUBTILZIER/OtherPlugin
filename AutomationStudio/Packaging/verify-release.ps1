@@ -104,7 +104,7 @@ function Invoke-ProcessChecked(
     [string[]]$Arguments,
     [string]$Operation,
     [int]$TimeoutSeconds = 120) {
-    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
+    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
         try { $process.Kill() } catch { }
         Fail "$Operation timed out after $TimeoutSeconds seconds. PID=$($process.Id)"
@@ -474,7 +474,7 @@ try {
             $oldExe = Resolve-InstalledExecutable $installRoot
             $oldArgs = @()
             if ($Mode -eq 'Host') { $oldArgs = @('--release-test-root', (Quote-Argument $testRoot)) }
-            Start-Process -FilePath $oldExe -ArgumentList $oldArgs | Out-Null
+            Start-Process -FilePath $oldExe -ArgumentList $oldArgs -WindowStyle Hidden | Out-Null
             if (-not (Wait-Until { @(Get-ProcessByExecutable $oldExe).Count -eq 1 } 20)) { Fail 'previous application did not start' }
             Install-Package $installerToTest $installRoot (Join-Path $testRoot 'upgrade-current.log')
             if (-not (Wait-Until { @(Get-ProcessByExecutable $oldExe).Count -eq 0 } 60)) { Fail 'upgrade left previous application running' }
@@ -522,7 +522,7 @@ try {
         $exe = Join-Path $installRoot 'NodeMeow.exe'
         $normalArgs = @()
         if ($Mode -eq 'Host') { $normalArgs = @('--release-test-root', (Quote-Argument $testRoot)) }
-        Start-Process -FilePath $exe -ArgumentList $normalArgs | Out-Null
+        Start-Process -FilePath $exe -ArgumentList $normalArgs -WindowStyle Hidden | Out-Null
         if (-not (Wait-Until { @(Get-ProcessByExecutable $exe).Count -eq 1 } 20)) { Fail 'primary application did not start' }
         $primaryPid = @(Get-ProcessByExecutable $exe)[0].Id
         for ($index = 0; $index -lt 4; $index++) {

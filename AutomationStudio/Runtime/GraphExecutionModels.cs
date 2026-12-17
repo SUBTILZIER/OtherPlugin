@@ -21,6 +21,9 @@ internal sealed class GraphExecutionIndex
     private readonly Dictionary<NodeKind, GraphRuntimeNode> _firstNodeByKind = [];
     private readonly Dictionary<string, GraphRuntimeNode> _customEventsById = new(StringComparer.Ordinal);
     private readonly Dictionary<ConnectionKey, GraphRuntimeConnection> _executionBySource = [];
+    // A chain can re-enter through a merge, a ToDo jump, or a selected debug entry.
+    private readonly HashSet<string> _joins = new(StringComparer.Ordinal);
+    internal bool CanReenter(string id) => _joins.Contains(id) || _firstNodeByKind.ContainsKey(NodeKind.ToDo);
     private readonly Dictionary<ConnectionKey, GraphRuntimeConnection> _inputByTarget = [];
     private readonly Dictionary<TypedConnectionKey, GraphRuntimeConnection> _inputByTargetAndSourceKind = [];
     private readonly Dictionary<string, List<GraphRuntimeConnection>> _nonExecutionInputsByTargetNode = new(StringComparer.Ordinal);
@@ -50,10 +53,12 @@ internal sealed class GraphExecutionIndex
             }
         }
 
+        var incoming = new HashSet<string>(StringComparer.Ordinal);
         foreach (var connection in connections)
         {
             if (connection.TargetPinKind == PinKind.Execution)
             {
+                if (!incoming.Add(connection.TargetNodeId)) _joins.Add(connection.TargetNodeId);
                 _executionBySource.TryAdd(new ConnectionKey(connection.SourceNodeId, connection.SourcePinName), connection);
                 continue;
             }

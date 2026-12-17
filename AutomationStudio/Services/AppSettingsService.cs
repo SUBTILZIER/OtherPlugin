@@ -23,14 +23,16 @@ public enum AppWindowCloseAction
 
 public sealed class AppSettings
 {
+    internal const AppThemeMode DefaultTheme = AppThemeMode.Light;
+
     public string ContentBrowserFilter { get; set; } = string.Empty;
     public string? ContentBrowserTypeFilter { get; set; }
-    public AppThemeMode ThemeMode { get; set; } = AppThemeMode.Dark;
-    public CanvasPattern CanvasPattern { get; set; } = CanvasPattern.Dots;
+    public AppThemeMode ThemeMode { get; set; } = DefaultTheme;
+    public CanvasPattern CanvasPattern { get; set; } = CanvasPattern.Grid;
     public NodeTint NodeTint { get; set; } = NodeTint.Balanced;
     public FramePickerSettings FramePicker { get; set; } = new();
 
-    public string AccentColor { get; set; } = AppThemeService.DefaultAccent(AppThemeMode.Dark);
+    public string AccentColor { get; set; } = AppThemeService.DefaultAccent(DefaultTheme);
 
     // Null indicates a pre-1.3 settings file, not an explicit color choice.
     public bool? FollowThemeAccent { get; set; }
@@ -43,8 +45,10 @@ public sealed class AppSettings
 
     public double GraphSidebarWidth { get; set; } = 192;
     public double InspectorWidth { get; set; } = 336;
-    public double LogPanelHeight { get; set; } = 220;
+    public double LogPanelHeight { get; set; } = 332;
+    public int TraceLimit { get; set; } = 2000;
     public Drawer PinnedDrawer { get; set; } = Drawer.None;
+    public DrawerPair SplitPanels { get; set; } = DrawerPair.Default;
     public double DrawerSplitFraction { get; set; } = .5;
     public double ContentTreeWidth { get; set; } = 180;
     public bool AssetListView { get; set; }
@@ -77,7 +81,9 @@ public sealed class AppSettings
         InspectorWidth = InspectorWidth,
         LogPanelHeight = LogPanelHeight,
         PinnedDrawer = PinnedDrawer,
+        TraceLimit = TraceLimit,
         DrawerSplitFraction = DrawerSplitFraction,
+        SplitPanels = SplitPanels,
         ContentTreeWidth = ContentTreeWidth,
         AssetListView = AssetListView,
         HideDemoFolder = HideDemoFolder,
@@ -105,19 +111,23 @@ public sealed class AppSettings
             " ",
             ContentBrowserFilter
                 .Split([' ', '\t', '/', '\\'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        if (!Enum.IsDefined(ThemeMode)) ThemeMode = AppThemeMode.Dark;
+        if (!Enum.IsDefined(ThemeMode)) ThemeMode = DefaultTheme;
         if (!Enum.IsDefined(CanvasPattern)) CanvasPattern = CanvasPattern.Dots;
         if (!Enum.IsDefined(NodeTint)) NodeTint = NodeTint.Balanced;
         (FramePicker ??= new()).Normalize();
         if (!AppThemeService.TryParseColor(AccentColor, out var parsed)) FollowThemeAccent = true;
-        FollowThemeAccent ??= AppThemeService.ToHex(parsed) == "#54C9B8" ||
-            AppThemeService.ToHex(parsed) == AppThemeService.DefaultAccent(AppThemeMode.Dark);
-        AccentColor = FollowThemeAccent == true ? AppThemeService.DefaultAccent(ThemeMode) : AppThemeService.ToHex(parsed);
+        var hex = AppThemeService.ToHex(parsed);
+        FollowThemeAccent ??= hex is "#54C9B8" or "#8DA8FF" or "#385AD6" ||
+            hex == AppThemeService.DefaultAccent(AppThemeMode.Dark) ||
+            hex == AppThemeService.DefaultAccent(AppThemeMode.Light);
+        AccentColor = FollowThemeAccent == true ? AppThemeService.DefaultAccent(ThemeMode) : hex;
         AccentOpacity = double.IsFinite(AccentOpacity) ? Math.Clamp(AccentOpacity, 0.18, 1.0) : .62;
         GraphSidebarWidth = Math.Clamp(GraphSidebarWidth, 168, 420);
         InspectorWidth = Math.Clamp(InspectorWidth, 300, 720);
         LogPanelHeight = Math.Clamp(LogPanelHeight, 150, 2000);
+        TraceLimit = Runtime.ExecutionJournal.NormalizeLimit(TraceLimit);
         if (!Enum.IsDefined(PinnedDrawer)) PinnedDrawer = Drawer.None;
+        SplitPanels = SplitPanels.Normalize();
         if (!double.IsFinite(DrawerSplitFraction) || DrawerSplitFraction is <= 0 or >= 1) DrawerSplitFraction = .5;
         ContentTreeWidth = Math.Clamp(ContentTreeWidth, 120, 420);
         InspectorSectionStates ??= new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -152,7 +162,7 @@ public sealed class AppSettingsService
         try
         {
             if (!File.Exists(_settingsPath) && !File.Exists(_settingsPath + ".bak"))
-                return new AppSettings();
+                return new AppSettings { PinnedDrawer = Drawer.Assets };
 
             var readResult = AtomicJsonFileStore.Read<AppSettings>(_settingsPath, JsonOptions);
             var settings = readResult.Value;

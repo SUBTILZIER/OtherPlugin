@@ -19,9 +19,11 @@ public partial class MainWindow
 
     private void RememberRunEdit(ContentAssetViewModel asset, ScriptRunEdit? edit)
     {
+        if (asset.IsPractice || RunEditFor(asset) == edit) return;
         if (edit is null) _pendingRunSettings.Remove(asset);
         else _pendingRunSettings.AddOrUpdate(asset, edit);
         RefreshRunEditBadge();
+        ScheduleDraft();
     }
 
     private void RefreshRunEditBadge()
@@ -76,7 +78,6 @@ public partial class MainWindow
             }
             edits.Add((asset, asset.RunSettings, proposed));
         }
-        if (edits.Count == 0) return TryCheckpointWorkspace(showPrompt: true, commit: true);
 
         // Validate the entire proposed batch before touching live hotkey state.
         // This also permits swapping the bindings of two scripts in one save.
@@ -84,7 +85,9 @@ public partial class MainWindow
         var conflicts = _scriptHotkeyService.Validate(ContentBrowserItems, pending: proposedByAsset);
         if (conflicts.Count > 0)
         {
-            RevealRunSettings(edits[0].Asset, string.Join(Environment.NewLine, conflicts));
+            string message = string.Join(Environment.NewLine, conflicts);
+            if (edits.Count > 0) RevealRunSettings(edits[0].Asset, message);
+            else ThemedDialog.Show(this, message, "保存前请解决热键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
 

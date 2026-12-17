@@ -18,6 +18,7 @@ public partial class VariableEditorWindow : Window
     private sealed record Choice(PinKind Kind, string Label);
     private sealed class Row : ObservableObject
     {
+        public bool IsColor { get; init; }
         private int _index;
         public int Index { get => _index; set => SetProperty(ref _index, value); }
         public string Text { get; set; } = "";
@@ -132,6 +133,8 @@ public partial class VariableEditorWindow : Window
             bool boolean = _kind == PinKind.Boolean;
             bool text = _kind == PinKind.String;
             BoolBox.Visibility = boolean ? Visibility.Visible : Visibility.Collapsed;
+            ScalarField.Active = _kind == PinKind.Color;
+            ScalarField.Visibility = boolean ? Visibility.Collapsed : Visibility.Visible;
             ScalarBox.Visibility = boolean ? Visibility.Collapsed : Visibility.Visible;
             ScalarBox.AcceptsReturn = text;
             ScalarBox.TextWrapping = text ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -145,6 +148,9 @@ public partial class VariableEditorWindow : Window
                 PinKind.Vector2D => "输入 X, Y，如 320, 180。支持负坐标。",
                 PinKind.Rect => "X, Y, 宽, 高，宽高须为正数。",
                 PinKind.Color => "十六进制颜色，例如 #4FA3FF。",
+                PinKind.Image => "填写本地图片路径；打包项目时会收录有效的图片。",
+                PinKind.Window => "填写窗口进程名称，例如 notepad.exe。",
+                PinKind.DateTime => "填写日期时间，例如 2026-01-02T12:30:00Z。",
                 PinKind.String => "支持多行。花括号按原文保存。",
                 _ => "读取变量时，在首次赋值前使用此值。"
             };
@@ -157,7 +163,7 @@ public partial class VariableEditorWindow : Window
     private void LoadRows(IEnumerable<string> values)
     {
         _rows.Clear();
-        foreach (var value in values) _rows.Add(new Row { Index = _rows.Count, Text = value });
+        foreach (var value in values) _rows.Add(new Row { IsColor = _kind == PinKind.ColorArray, Index = _rows.Count, Text = value });
     }
 
     private void ShowMode()
@@ -297,7 +303,7 @@ public partial class VariableEditorWindow : Window
     private void Insert(int index, string? value = null)
     {
         if (_rows.Count >= ArrayValue.MaxCount) { Notice($"数组最多 {ArrayValue.MaxCount} 项。", true); return; }
-        _rows.Insert(index, new Row { Text = value ?? VariableBinding.Default(ArrayKinds.Element(_kind)) });
+        _rows.Insert(index, new Row { IsColor = _kind == PinKind.ColorArray, Text = value ?? VariableBinding.Default(ArrayKinds.Element(_kind)) });
         UpdateRows(index);
     }
 

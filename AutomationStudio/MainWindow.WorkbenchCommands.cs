@@ -36,8 +36,15 @@ public partial class MainWindow
 
         if (key == Key.Escape)
         {
+            if (CancelDockDrag()) { e.Handled = true; return; }
             if (surface?.CancelFrameGesture() == true) { e.Handled = true; return; }
             if (_executionController.Cancel(ExecutionStopReason.EscapeDebug)) { e.Handled = true; return; }
+            if (AssetsMaximized && focus is not TextBoxBase and not System.Windows.Controls.ComboBox)
+            {
+                SetAssetsMaximized(false);
+                e.Handled = true;
+                return;
+            }
             if (_nodePaletteController.IsOpen) CloseNodePalette();
             else if (_pinConnectionController.IsConnecting) _pinConnectionController.Cancel("已取消连线。");
             else if (_nodeDragSelectionController.HasPointerGesture)
@@ -57,6 +64,14 @@ public partial class MainWindow
         if (_nodePaletteController.IsOpen || _nodeDragSelectionController.HasPointerGesture || _pinConnectionController.IsConnecting)
             return;
         bool browser = ContentBrowserListBox.IsKeyboardFocusWithin || ContentFolderListBox.IsKeyboardFocusWithin;
+        if ((browser || PersonalAssets.IsKeyboardFocusWithin) && focus is not TextBoxBase &&
+            FindAncestor<TextBoxBase>(focus) is null && !ContentTypeFilter.IsKeyboardFocusWithin &&
+            _editorCommandRouter.Resolve(key, modifiers, false) is ActionId.Undo or ActionId.Redo)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ApplyAssetHistory(_editorCommandRouter.Resolve(key, modifiers, false) == ActionId.Redo);
+            return;
+        }
         var action = _editorCommandRouter.Resolve(key, modifiers, browser);
         if (!browser && key == Key.Tab && modifiers == ModifierKeys.None &&
             ReferenceEquals(focus, surface?.GraphViewport) && focus is not null)
@@ -74,6 +89,14 @@ public partial class MainWindow
             if (modifiers == ModifierKeys.None && !functionKey) return;
         }
 
+        if ((DiagnosticsList.IsKeyboardFocusWithin || IssueList.IsKeyboardFocusWithin) && key == Key.C && modifiers == ModifierKeys.Control)
+        {
+            if (IssueList.IsKeyboardFocusWithin) CopyIssue();
+            else CopyDiagnostic();
+            e.Handled = true;
+            return;
+        }
+
         if (action is (ActionId.SaveAll or ActionId.Compile or ActionId.TrialRun or ActionId.StepDebug or ActionId.RunFromSelection) &&
             (surface?.FinishQuickEdit(commit: true) == false || FindAncestor<Controls.NumericUpDown>(focus)?.Commit() == false))
         {
@@ -83,7 +106,7 @@ public partial class MainWindow
 
         if (GetFocusedGraphController() is { } controller && action is (null or ActionId.DeleteNodes or ActionId.CopyNodes or ActionId.PasteNodes))
         {
-            if (!IsExecuting) controller.HandleKeyDown(e);
+            HandleGraphListKey(controller, e);
             return;
         }
 
@@ -129,6 +152,9 @@ public partial class MainWindow
 
     private bool ExecuteWorkbenchCommand(ActionId action)
     {
+        if (AssetsMaximized && action is ActionId.FocusGraphList or ActionId.FocusInspector or ActionId.SearchGraph or
+            ActionId.Undo or ActionId.Redo or ActionId.AddNode or ActionId.FitGraph or ActionId.ResetView or ActionId.ResetZoom)
+            SetAssetsMaximized(false);
         var surface = TryGetActiveEditorSurface();
         switch (action)
         {
@@ -163,6 +189,7 @@ public partial class MainWindow
             case ActionId.LocateContent:
                 var asset = ContentBrowserListBox.IsKeyboardFocusWithin
                     ? ContentBrowserListBox.SelectedItem as ContentAssetViewModel : _activeContentAsset ?? PreviewScript;
+                if (asset?.IsPractice == true) { BrowseLessons(); return true; }
                 if (asset is not null)
                 {
                     OpenDrawer(Drawer.Assets);
@@ -213,13 +240,15 @@ public partial class MainWindow
                     _ = RunActiveScriptFromToolbarAsync();
                 return true;
         }
-        if (surface is null || _activeAssetController?.ActiveItem is null) return false;
+        if (surface is null) return false;
+        // The last deleted function can leave its library with no active graph.
+        if (action == ActionId.Undo) { _graphCommandService.Undo(); return true; }
+        if (action == ActionId.Redo) { _graphCommandService.Redo(); return true; }
+        if (_activeAssetController?.ActiveItem is null) return false;
 
         switch (action)
         {
             case ActionId.ExtractFunction: surface.SurfaceContext?.ExtractFunction(); break;
-            case ActionId.Undo: _graphCommandService.Undo(); break;
-            case ActionId.Redo: _graphCommandService.Redo(); break;
             case ActionId.AddNode:
                 var viewport = surface.GraphViewport;
                 var position = Mouse.GetPosition(viewport);

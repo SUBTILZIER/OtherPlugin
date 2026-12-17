@@ -8,6 +8,26 @@ namespace AutomationStudio.CoreTests;
 [TestClass]
 public sealed class ScriptEnableStateTests
 {
+    [TestMethod]
+    public void ResponseShowsRegisteredKeyNotDraftAndDistinguishesUnavailableStates()
+    {
+        var asset = new ContentAssetViewModel { Kind = ContentAssetKind.Script, IsScriptEnabled = true };
+        Assert.AreEqual("未设热键", asset.ResponseLabel);
+        asset.RunSettings = new ScriptRunSettings { StartHotkey = new() { Key = "F9" } };
+        Assert.AreEqual("待生效", asset.ResponseLabel);
+        asset.UpdateResponse("F8", false);
+        Assert.AreEqual("响应中", asset.ResponseLabel);
+        Assert.AreEqual("F8", asset.ResponseKey);
+        StringAssert.Contains(asset.ScriptEnabledToolTip, "F8");
+        asset.IsScriptEnabled = false;
+        Assert.AreEqual("禁止响应", asset.ResponseLabel);
+        StringAssert.Contains(asset.ScriptEnabledToolTip, "仍可手动试跑");
+        asset.UpdateResponse(null, false);
+        asset.IsScriptEnabled = true;
+        asset.UpdateResponse(null, true);
+        Assert.AreEqual("监听失败", asset.ResponseLabel);
+    }
+
     [STATestMethod]
     public void ExternalChangesRefreshInPlaceWithoutOverwritingDraft()
     {
@@ -25,7 +45,7 @@ public sealed class ScriptEnableStateTests
         fixture.Asset.IsScriptEnabled = false;
 
         Assert.IsFalse(checkBox.IsChecked == true);
-        Assert.AreEqual("已停用", status.Text);
+        Assert.AreEqual("禁止响应", status.Text);
         Assert.AreEqual(fixture.Asset.ScriptEnabledToolTip, checkBox.ToolTip);
         Assert.AreEqual("123", draftField.Text);
         Assert.AreEqual(2, draftField.CaretIndex);
@@ -62,7 +82,7 @@ public sealed class ScriptEnableStateTests
 
         Assert.AreEqual(initiallyEnabled, checkBox.IsChecked);
         Assert.AreEqual(initiallyEnabled, fixture.Asset.IsScriptEnabled);
-        Assert.AreEqual(initiallyEnabled ? "已启用" : "已停用", StatusText(summary).Text);
+        Assert.AreEqual(initiallyEnabled ? "已启用" : "禁止响应", StatusText(summary).Text);
         Assert.AreEqual(1, requests);
     }
 
@@ -88,7 +108,7 @@ public sealed class ScriptEnableStateTests
         EnableCheckBox(overview).IsChecked = false;
         Assert.IsFalse(fixture.Asset.IsScriptEnabled);
         Assert.IsFalse(EnableCheckBox(inspector).IsChecked == true);
-        Assert.AreEqual("已停用", StatusText(inspector).Text);
+        Assert.AreEqual("禁止响应", StatusText(inspector).Text);
 
         EnableCheckBox(inspector).IsChecked = true;
         Assert.IsTrue(EnableCheckBox(overview).IsChecked == true);
@@ -97,10 +117,10 @@ public sealed class ScriptEnableStateTests
     }
 
     private static CheckBox EnableCheckBox(ScriptPropertiesSummaryControl summary) =>
-        Descendants<CheckBox>(summary).Single(control => Equals(control.Content, "启用脚本"));
+        Descendants<CheckBox>(summary).Single(control => Equals(control.Content, "全局快捷键响应"));
 
     private static TextBlock StatusText(ScriptPropertiesSummaryControl summary) =>
-        Descendants<TextBlock>(summary).Single(control => control.Text is "已启用" or "已停用");
+        Descendants<TextBlock>(summary).Single(control => control.Text is "已启用" or "禁止响应");
 
     private static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject
     {

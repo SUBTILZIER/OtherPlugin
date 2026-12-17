@@ -339,6 +339,7 @@ public partial class MainWindow
 
         foreach (var candidate in _editorService.Nodes.SelectMany(node => node.InputPins.Concat(node.OutputPins)))
         {
+            if (!candidate.IsShownOnCard) continue;
             var anchor = candidate.Owner.GetPinAnchor(candidate);
             double x = candidate.Owner.X + anchor.X;
             double y = candidate.Owner.Y + anchor.Y;

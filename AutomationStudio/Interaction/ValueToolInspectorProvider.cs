@@ -30,14 +30,14 @@ internal sealed class ValueToolInspectorProvider : INodeInspectorProvider
             {
                 PinKind.Vector2D => "X, Y · 例如 320, 180",
                 PinKind.Rect => "X, Y, 宽, 高",
-                PinKind.Color => "十六进制 · 例如 #4FA3FF",
                 PinKind.Array => "连接数组或填写 JSON 数组",
                 _ when ArrayKinds.IsTyped(arg.Kind) => "可逐项编辑，也可填写 " + ArrayKinds.Sample(arg.Kind),
                 _ => null,
             };
-            inspector.AddField(group, arg.Name, label, kind, value, booleanValue: value == "1" ||
+            var field = inspector.AddField(group, arg.Name, label, kind, value, booleanValue: value == "1" ||
                 bool.TryParse(value, out var flag) && flag, isEnabled: !linked, multiline: arg.Multiline,
                 number: arg.Number, helpText: help);
+            if (arg.Kind == PinKind.Color) field.ColorPin = tool.FindPin(arg.Name);
         }
     }
 

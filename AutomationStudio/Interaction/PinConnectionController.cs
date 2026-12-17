@@ -170,6 +170,7 @@ public sealed class PinConnectionController
             var candidates = startPin.IsOutput ? node.InputPins : node.OutputPins;
             foreach (var pin in candidates)
             {
+                if (!pin.IsShownOnCard) continue;
                 var source = startPin.IsOutput ? startPin : pin;
                 var input = startPin.IsInput ? startPin : pin;
                 pin.OfferRounding = NumericSourceBuilder.OffersRounding(source, input, blocked, startPin.IsOutput);

@@ -18,7 +18,8 @@ public partial class MainWindow
             ContentBrowserItems.Add(item);
         }
 
-        InstallLessons(organizeLegacy: true);
+        SeparateLegacyLessons(true);
+        _published.Publish(ContentBrowserItems);
         _currentContentFolderId = null;
         RefreshContentBrowserViews();
         InitializeDrafts();
@@ -29,6 +30,7 @@ public partial class MainWindow
 
     private EditorSessionViewModel OpenOrActivateAsset(ContentAssetViewModel asset, GraphListItemViewModel? targetGraph = null, GraphAssetKind? targetKind = null)
     {
+        SetAssetsMaximized(false);
         var session = _editorSessions.FirstOrDefault(item => ReferenceEquals(item.ContentAsset, asset))
             ?? CreateEditorSession(asset);
 
@@ -214,7 +216,8 @@ public partial class MainWindow
         {
             if (GraphListItems.Count > 0)
             {
-                LoadGraphItem(_graphListController, GraphListItems[0], snapshotCurrent: false);
+                var main = GraphListItems.FirstOrDefault(g => g.EntryRole == GraphEntryRole.MainEvent) ?? GraphListItems[0];
+                LoadGraphItem(_graphListController, main, snapshotCurrent: false);
                 return;
             }
         }
@@ -252,7 +255,9 @@ public partial class MainWindow
         ClearEditorSurface();
     }
 
-    private void CloseEditorSession(EditorSessionViewModel session)
+    private void CloseEditorSession(EditorSessionViewModel session) => CloseEditorSessionCore(session, false);
+
+    private void CloseEditorSessionCore(EditorSessionViewModel session, bool discardPractice)
     {
         if (!_editorSessions.Contains(session)) return;
         if (IsExecuting && !_isClosing)
@@ -263,6 +268,7 @@ public partial class MainWindow
         bool wasActive = ReferenceEquals(session, _activeEditorSession);
         CommitSessionToAsset(session, applyInspector: ReferenceEquals(session, _activeEditorSession));
 
+        if (!discardPractice && !ConfirmClosePractice(session)) return;
         if (wasActive)
             HideMainEditorSurfaceHostOnly();
         session.DetachedWindow?.CloseFromOwner();
@@ -304,7 +310,10 @@ public partial class MainWindow
     private void CloseMainEditorSessions()
     {
         foreach (var session in _mainEditorSessions.ToList())
+        {
             CloseEditorSession(session);
+            if (_editorSessions.Contains(session)) break;
+        }
     }
 
     private void CloseEditorSessionsToRight(EditorSessionViewModel session)
@@ -314,7 +323,10 @@ public partial class MainWindow
             return;
 
         foreach (var rightSession in _mainEditorSessions.Skip(index + 1).ToList())
+        {
             CloseEditorSession(rightSession);
+            if (_editorSessions.Contains(rightSession)) break;
+        }
     }
 
     private void CloseEditorSessionsForAssetIds(ISet<string> assetIds)
@@ -354,8 +366,8 @@ public partial class MainWindow
 
     private void MarkCurrentContentDirty()
     {
-        ScheduleDraft();
         var session = GetOperationEditorSession();
+        if ((session?.ContentAsset ?? _activeContentAsset)?.IsPractice != true) ScheduleDraft();
         if (session is not null)
         {
             session.ContentAsset.IsDirty = true;
@@ -378,5 +390,6 @@ public partial class MainWindow
     }
 
     private GraphWorkspaceReadModel BuildGraphWorkspaceReadModel() =>
-        _workspaceReadModelService.Create();
+        _activeContentAsset is { IsPractice: true } exercise
+            ? GraphWorkspaceReadModel.Create([exercise]) : _workspaceReadModelService.Create();
 }

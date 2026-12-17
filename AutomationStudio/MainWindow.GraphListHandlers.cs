@@ -11,6 +11,40 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
+    private void AfterGraphDeleted(EditorSessionViewModel session)
+    {
+        if (session.SurfaceContext is not { IsConfigured: true } context) return;
+        session.ContentAsset.IsDirty = true;
+        if (context.ActiveAssetController?.ActiveItem is null)
+        {
+            // Deleting the last local function must leave the function section,
+            // not the script. Never snapshot its now-empty canvas into the main graph.
+            var main = session.GraphListItems.FirstOrDefault(g => g.EntryRole == GraphEntryRole.MainEvent)
+                ?? session.GraphListItems.FirstOrDefault();
+            if (session.ContentAsset.Kind == ContentAssetKind.Script && main is not null)
+            {
+                var controller = context.GraphListController;
+                SetSessionActiveGraphController(session, controller, remember: false);
+                controller.LoadItem(main, snapshotCurrent: false, persistAfterLoad: false);
+                SetSessionActiveGraphController(session, controller);
+                SetStatus($"已删除最后一个函数，已返回「{main.Name}」。");
+            }
+            else
+            {
+                SetSessionActiveGraphController(session, null);
+                SetStatus("当前函数库为空。新建函数后即可添加变量和节点。");
+            }
+        }
+        else session.RememberActive(context.ActiveAssetController);
+
+        session.RefreshDirtyState();
+        if (GetOperationEditorSession() == session)
+        {
+            UpdateGraphSectionVisibility();
+            UpdateEditorSessionChrome();
+        }
+    }
+
     private void AddGraphListItem_Click(object sender, RoutedEventArgs e)
     {
         SnapshotActiveAsset();
@@ -34,19 +68,43 @@ public partial class MainWindow
 
     private void GraphListBox_KeyDown(object sender, KeyEventArgs e)
     {
-        _graphListController.HandleKeyDown(e);
-        SaveSectionExpansionForActiveAsset(_graphListController);
+        HandleGraphListKey(_graphListController, e);
+    }
+
+    private void HandleGraphListKey(GraphListController controller, KeyEventArgs e)
+    {
+        if (e.Handled || IsExecuting || e.OriginalSource is WpfTextBox || Keyboard.FocusedElement is WpfTextBox) return;
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && controller.SelectedItem is { IsEditing: false } item)
+        {
+            LoadGraphItem(controller, item, snapshotCurrent: true);
+            e.Handled = true;
+        }
+        else controller.HandleKeyDown(e);
+        if (!e.Handled) return;
+        SaveSectionExpansionForActiveAsset(controller);
         UpdateGraphSectionVisibility();
     }
 
     private void RenameGraphMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        (_activeAssetController ?? _graphListController).RenameSelected();
+        GraphMenuOwner(sender)?.RenameSelected();
+    }
+
+    private GraphListController? GraphMenuOwner(object sender)
+    {
+        if (sender is System.Windows.Controls.MenuItem item &&
+            ItemsControl.ItemsControlFromItemContainer(item) is System.Windows.Controls.ContextMenu menu &&
+            TryGetActiveEditorSurface() is { } surface)
+        {
+            if (menu.PlacementTarget == surface.FunctionListBox) return _functionListController;
+            if (menu.PlacementTarget == surface.GraphListBox) return _graphListController;
+        }
+        return _activeAssetController;
     }
 
     private void DeleteGraphMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        var controller = _activeAssetController ?? _graphListController;
+        if (GraphMenuOwner(sender) is not { } controller) return;
         controller.DeleteSelected();
         SaveSectionExpansionForActiveAsset(controller);
         UpdateGraphSectionVisibility();
@@ -75,9 +133,7 @@ public partial class MainWindow
 
     private void FunctionListBox_KeyDown(object sender, KeyEventArgs e)
     {
-        _functionListController.HandleKeyDown(e);
-        SaveSectionExpansionForActiveAsset(_functionListController);
-        UpdateGraphSectionVisibility();
+        HandleGraphListKey(_functionListController, e);
     }
 
     private void FunctionListItem_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -160,6 +216,12 @@ public partial class MainWindow
         if (_activeContentAsset?.Kind is not ContentAssetKind.FunctionLibrary)
             return;
 
+        if (!item.IsPublicToLibrary && GetOperationEditorSession() is { } session &&
+            !CanUnpublish(session, item))
+        {
+            item.IsPublicToLibrary = true;
+            return;
+        }
         item.IsDirty = true;
         MarkCurrentContentDirty();
         CheckpointWorkspace();

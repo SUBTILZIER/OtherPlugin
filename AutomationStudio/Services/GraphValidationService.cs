@@ -288,6 +288,7 @@ internal sealed class GraphValidationService
         }
 
         if (variables.Count > 0 || nodesById.Values.Any(node => NodeTraits.IsPure(node.NodeKind) || node.NodeKind is NodeKind.SetVariable or NodeKind.Reroute
+            or NodeKind.If or NodeKind.ForLoop or NodeKind.WhileLoop
             or NodeKind.ForRange or NodeKind.ForEachLoop or NodeKind.LoopBreak or NodeKind.LoopContinue
             or NodeKind.FunctionCall or NodeKind.FunctionEntry or NodeKind.FunctionReturn or NodeKind.CustomEvent or NodeKind.CustomEventCall))
         {
@@ -333,6 +334,7 @@ internal sealed class GraphValidationService
 
         foreach (GraphNodeSnapshot node in nodes)
         {
+            if (node.Disabled) continue;
             if (node.NodeTypeKey == "function_call" &&
                 (string.IsNullOrWhiteSpace(node.FunctionId) || !functions.Contains(node.FunctionId)))
             {

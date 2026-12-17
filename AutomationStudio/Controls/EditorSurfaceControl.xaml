@@ -18,6 +18,9 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/NodeMeow;component/Themes/EditorSurfaceStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+        <DataTemplate x:Key="PinColorChip">
+            <controls:ColorField Compact="True" Pin="{Binding}"/>
+        </DataTemplate>
         <DataTemplate x:Key="NodeGuideCard">
             <StackPanel Width="326">
                 <DockPanel>
@@ -248,7 +251,7 @@
                                 <Setter TargetName="Shell" Property="BorderBrush" Value="{DynamicResource EditorSelectedBorderBrush}" />
                             </Trigger>
                             <DataTrigger Binding="{Binding IsCurrentGraph}" Value="True">
-                                <Setter TargetName="Shell" Property="Background" Value="{DynamicResource EditorSectionHeaderAccentBrush}" />
+                                <Setter TargetName="Shell" Property="Background" Value="{DynamicResource EditorListSelectedBrush}" />
                                 <Setter TargetName="AccentBar" Property="Background" Value="{DynamicResource EditorSelectedAccentBrush}" />
                             </DataTrigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -284,10 +287,16 @@
                         BorderBrush="{DynamicResource EditorPanelBorderBrush}" BorderThickness="0,0,1,0">
                     <ScrollViewer VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="8">
+                        <StackPanel Margin="4,0,4,4">
+                        <Border Background="{DynamicResource EditorChromeBrush}" Margin="-4,0" Padding="9,6">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource Glyph.Workflow}" Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.4" Stroke="{DynamicResource EditorMutedTextBrush}"/>
+                                <TextBlock Text="我的图表" FontWeight="SemiBold" Margin="6,0,0,0" FontSize="12" Foreground="{DynamicResource EditorTextBrightBrush}"/>
+                            </StackPanel>
+                        </Border>
                         <Border x:Name="EventGraphPanel" Style="{StaticResource EditorSidebarSectionStyle}" Margin="0,0,0,10">
                             <StackPanel>
-                        <Grid x:Name="EventGraphSection" Margin="0,0,0,6">
+                        <Grid x:Name="EventGraphSection" Margin="-4,0,-4,3" Background="{DynamicResource EditorSectionHeaderBrush}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -380,7 +389,7 @@
                         </Border>
                         <Border x:Name="FunctionPanel" Style="{StaticResource EditorSidebarSectionStyle}" Margin="0,0,0,0">
                             <StackPanel>
-                        <Grid x:Name="FunctionSection" Margin="0,0,0,6">
+                        <Grid x:Name="FunctionSection" Margin="-4,0,-4,3" Background="{DynamicResource EditorSectionHeaderBrush}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -493,8 +502,8 @@
                         </Border>
                         <Border Style="{StaticResource EditorSidebarSectionStyle}" Margin="0,10,0,0">
                             <StackPanel>
-                                <DockPanel Margin="0,0,0,6">
-                                    <Button DockPanel.Dock="Right" x:Name="NewVariableButton" ToolTip="新建变量 · 选择类型、作用域和初始值" AutomationProperties.Name="新增变量"
+                                <DockPanel Margin="-4,0,-4,3" Background="{DynamicResource EditorSectionHeaderBrush}">
+                                    <Button DockPanel.Dock="Right" x:Name="NewVariableButton" ToolTipService.ShowOnDisabled="True" ToolTip="新建变量 · 选择类型、作用域和初始值" AutomationProperties.Name="新增变量"
                                             Style="{StaticResource GraphSectionPlus}" Click="NewDefinition_Click"/>
                                     <StackPanel Orientation="Horizontal" Margin="5,0,0,0" VerticalAlignment="Center">
                                         <Path Width="11" Height="11" Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Branch}"
@@ -504,30 +513,45 @@
                                                    FontSize="11" Foreground="{DynamicResource EditorMutedTextBrush}"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <TextBlock x:Name="VariablesHint" Text="新建后可拖入画布读取，按住 Ctrl 拖动写入。"
+                                <TextBlock x:Name="VariablesHint" Text="拖动读取变量，按住 Alt 拖动设置变量。"
                                            Foreground="{DynamicResource EditorMutedTextBrush}" TextWrapping="Wrap" FontSize="11" Margin="2,0,0,4"/>
                                 <ItemsControl x:Name="VariableList">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <DockPanel Margin="2,4,0,4">
-                                                <TextBlock DockPanel.Dock="Left" Text="{Binding Marker}" Margin="1,0,5,0" Width="14"
-                                                           FontFamily="Consolas" Foreground="{Binding Color}" FontWeight="Bold"
-                                                           TextAlignment="Center" VerticalAlignment="Center" ToolTip="{Binding Summary}"/>
                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                    <Button Content="读" Style="{StaticResource PlainAction}" Padding="4,2" Margin="0" Tag="Get" Click="VariableAdd_Click" ToolTip="添加读取节点"/>
-                                                    <Button Content="写" Style="{StaticResource PlainAction}" Padding="4,2" Margin="0" Tag="Set" Click="VariableAdd_Click" ToolTip="添加设置节点"/>
-                                                    <Button Style="{StaticResource PlainAction}" Padding="4,3" Click="VariableMenu_Click" Tag="Options" ToolTip="编辑、遍历、写回或查找引用">
+                                                    <Button Content="读" Style="{StaticResource PlainAction}" Padding="4,2" Margin="0" Tag="Get" Click="VariableAdd_Click" ToolTip="读取变量 GET · 直接拖动"/>
+                                                    <Button Content="写" Style="{StaticResource PlainAction}" Padding="4,2" Margin="0" Tag="Set" Click="VariableAdd_Click" ToolTip="设置变量 SET · Alt 拖动"/>
+                                                    <Button Style="{StaticResource PlainAction}" Padding="4,3" Click="VariableMenu_Click" Tag="Options" ToolTip="编辑变量、查找引用或删除定义">
                                                         <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.More}" Width="12" Height="12"/>
                                                     </Button>
                                                 </StackPanel>
-                                                <StackPanel Cursor="Hand" Background="Transparent" ToolTip="{Binding Hint}"
-                                                            PreviewMouseLeftButtonDown="VariableRow_Down" PreviewMouseMove="VariableRow_Move">
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12"
-                                                               Foreground="{DynamicResource EditorTextBrush}" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="{DynamicResource EditorMutedTextBrush}"
-                                                               TextTrimming="CharacterEllipsis"/>
-                                                </StackPanel>
+                                                <Border x:Name="VariableHandle" Cursor="Hand" Background="Transparent" CornerRadius="3" Padding="1,3"
+                                                        AutomationProperties.Name="{Binding Name}" ToolTip="{Binding Hint}"
+                                                        PreviewMouseLeftButtonDown="VariableRow_Down" PreviewMouseMove="VariableRow_Move"
+                                                        PreviewMouseLeftButtonUp="VariableRow_Up" LostMouseCapture="VariableRow_LostCapture">
+                                                    <DockPanel>
+                                                        <TextBlock Text="{Binding Marker}" Margin="0,0,3,0" Width="14" FontFamily="Consolas"
+                                                                   Foreground="{Binding Color}" FontWeight="Bold" TextAlignment="Center" VerticalAlignment="Center"/>
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12"
+                                                                       Foreground="{DynamicResource EditorTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="{DynamicResource EditorMutedTextBrush}"
+                                                                       TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Border>
                                             </DockPanel>
+                                            <DataTemplate.Triggers>
+                                                <Trigger SourceName="VariableHandle" Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="VariableHandle" Property="Background" Value="{DynamicResource EditorListHoverBrush}"/>
+                                                </Trigger>
+                                                <Trigger SourceName="VariableHandle" Property="IsMouseCaptured" Value="True">
+                                                    <Setter TargetName="VariableHandle" Property="Background" Value="{DynamicResource EditorListSelectedBrush}"/>
+                                                    <Setter TargetName="VariableHandle" Property="Cursor" Value="Arrow"/>
+                                                    <Setter TargetName="VariableHandle" Property="ToolTipService.IsEnabled" Value="False"/>
+                                                </Trigger>
+                                            </DataTemplate.Triggers>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -550,7 +574,7 @@
                               DragCompleted="GridSplitter_DragCompleted" />
 
                 <Border Grid.Column="2" Background="{DynamicResource EditorCanvasBackgroundBrush}">
-                    <Border x:Name="GraphViewport" AllowDrop="True" DragOver="Variable_DragOver" Drop="Variable_Drop"
+                    <Border x:Name="GraphViewport"
                             AutomationProperties.Name="图谱画布"
                             KeyboardNavigation.TabIndex="20"
                             ClipToBounds="True"
@@ -563,7 +587,7 @@
                             PreviewMouseRightButtonUp="GraphViewport_PreviewMouseRightButtonUp">
                         <Border.Background>
                             <DrawingBrush TileMode="Tile"
-                                          Viewport="0,0,20,20"
+                                          Viewport="0,0,100,100"
                                           ViewportUnits="Absolute"
                                           Stretch="None">
                                 <DrawingBrush.Transform>
@@ -578,11 +602,21 @@
                                     <DrawingGroup>
                                         <GeometryDrawing Brush="{DynamicResource EditorCanvasGridBackgroundBrush}">
                                             <GeometryDrawing.Geometry>
-                                                <RectangleGeometry Rect="0,0,20,20" />
+                                                <RectangleGeometry Rect="0,0,100,100" />
                                             </GeometryDrawing.Geometry>
                                         </GeometryDrawing>
-                                        <GeometryDrawing Brush="{DynamicResource EditorCanvasGridLineBrush}"
-                                                         Geometry="{DynamicResource StudioGridPattern}"/>
+                                        <GeometryDrawing Geometry="M0,0 H100 V100 H0 Z">
+                                            <GeometryDrawing.Brush>
+                                                <DrawingBrush TileMode="Tile" Viewport="0,0,20,20" ViewportUnits="Absolute"
+                                                              Viewbox="0,0,20,20" ViewboxUnits="Absolute">
+                                                    <DrawingBrush.Drawing>
+                                                        <GeometryDrawing Brush="{DynamicResource EditorCanvasGridLineBrush}"
+                                                                         Geometry="{DynamicResource StudioGridPattern}"/>
+                                                    </DrawingBrush.Drawing>
+                                                </DrawingBrush>
+                                            </GeometryDrawing.Brush>
+                                        </GeometryDrawing>
+                                        <GeometryDrawing Brush="{DynamicResource WorkspaceGridMajorBrush}" Geometry="{DynamicResource StudioGridMajor}"/>
                                     </DrawingGroup>
                                 </DrawingBrush.Drawing>
                             </DrawingBrush>
@@ -648,7 +682,7 @@
                                   IsHitTestVisible="False"
                                   Panel.ZIndex="450" />
 
-                            <ItemsControl ItemsSource="{Binding Nodes}"
+                            <ItemsControl x:Name="GraphNodeItems" ItemsSource="{Binding Nodes}"
                                           Panel.ZIndex="200">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -659,6 +693,16 @@
                                     <Style TargetType="ContentPresenter">
                                         <Setter Property="Canvas.Left" Value="{Binding X}" />
                                         <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                        <!-- Canvas coordinates may be fractional after inverse zoom.
+                                             Rounding the presenter shifts the released node away from its preview. -->
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding NodeKind}" Value="GetVariable">
+                                                <Setter Property="UseLayoutRounding" Value="False"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding NodeKind}" Value="SetVariable">
+                                                <Setter Property="UseLayoutRounding" Value="False"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
                                     </Style>
                                 </ItemsControl.ItemContainerStyle>
                                 <ItemsControl.Resources>
@@ -724,7 +768,7 @@
                                                 Background="{DynamicResource EditorNodeBackgroundBrush}"
                                                 BorderBrush="{DynamicResource StudioNodeStrokeBrush}"
                                                 BorderThickness="1"
-                                                CornerRadius="9"
+                                                CornerRadius="6"
                                                 Opacity="1"
                                                 SnapsToDevicePixels="True"
                                                 Panel.ZIndex="100"
@@ -733,28 +777,33 @@
                                                 PreviewMouseLeftButtonUp="NodeHeader_PreviewMouseLeftButtonUp"
                                                 ToolTip="节点说明" ToolTipService.InitialShowDelay="350" ToolTipService.ShowDuration="45000"
                                                 ToolTipOpening="NodeGuide_Opening"
+                                                MouseRightButtonUp="NodeCard_RightButtonUp"
                                                 MouseLeftButtonDown="NodeCard_MouseLeftButtonDown">
                                             <Grid>
                                                 <Grid.RowDefinitions>
-                                                    <RowDefinition Height="36" />
+                                                    <RowDefinition x:Name="CardHeaderRow" Height="36" />
                                                     <RowDefinition Height="Auto" />
                                                 </Grid.RowDefinitions>
 
-                                                <Border x:Name="FocusRing" Grid.RowSpan="2" Margin="-5" BorderThickness="4"
-                                                        CornerRadius="12" BorderBrush="{DynamicResource EditorSelectionGlowBrush}"
+                                                <Border x:Name="FocusRing" Grid.RowSpan="2" Margin="-2" BorderThickness="1"
+                                                        CornerRadius="7" BorderBrush="{DynamicResource EditorSelectionRingBrush}"
                                                         Visibility="Collapsed" IsHitTestVisible="False"/>
                                                 <Border x:Name="FocusStroke" Grid.RowSpan="2" Margin="-1" BorderThickness="2" Panel.ZIndex="3"
-                                                        CornerRadius="9" BorderBrush="{DynamicResource EditorSelectionBorderBrush}"
+                                                        CornerRadius="6" BorderBrush="{DynamicResource WorkspaceNodeSelectionBrush}"
                                                         Visibility="Collapsed" IsHitTestVisible="False"/>
                                                 <Border Grid.Row="1" Height="3" Width="{Binding CostWidth}" Background="{DynamicResource NodeLogBrush}"
                                                         VerticalAlignment="Bottom" HorizontalAlignment="Left" IsHitTestVisible="False" />
-                                                <Border x:Name="HeaderBase" Grid.Row="0" CornerRadius="8,8,0,0" IsHitTestVisible="False"
+                                                <Border x:Name="HeaderBase" Grid.Row="0" CornerRadius="5,5,0,0" IsHitTestVisible="False"
                                                         BorderBrush="{DynamicResource StudioNodeDividerBrush}" Style="{StaticResource SolidNodeHeader}"/>
                                                 <Border x:Name="HeaderContent" Grid.Row="0" Padding="8,2,10,2">
                                                     <DockPanel LastChildFill="True">
-                                                        <Grid DockPanel.Dock="Left" Width="23" Height="23" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                        <Grid x:Name="IconSlot" DockPanel.Dock="Left" Width="23" Height="23" Margin="0,0,7,0" VerticalAlignment="Center">
                                                             <Path x:Name="KindIcon" Style="{StaticResource GraphKindIcon}" Stroke="White" Width="15" Height="15"/>
                                                         </Grid>
+                                                        <Border x:Name="WriteBadge" DockPanel.Dock="Left" Visibility="Collapsed"
+                                                                Background="#33000000" Padding="6,1" Margin="0,0,8,0" CornerRadius="3" VerticalAlignment="Center">
+                                                            <TextBlock Text="SET" Foreground="White" FontFamily="Consolas" FontSize="12" FontWeight="Bold"/>
+                                                        </Border>
                                                         <Button x:Name="AddPin" DockPanel.Dock="Right" MinHeight="20"
                                                                 Template="{StaticResource SolidNodePinButton}"
                                                                 Content="+"
@@ -840,7 +889,7 @@
                                                         IsHitTestVisible="False">
                                                     <TextBlock x:Name="RunTagText" Text="{Binding ExecutionLabel}" Foreground="{DynamicResource NodeEntryBrush}" FontWeight="SemiBold"/>
                                                 </Border>
-                                                <Grid Grid.Row="1" Margin="3,7,3,11">
+                                                <Grid x:Name="CardBody" Grid.Row="1" Margin="3,7,3,11">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
@@ -883,16 +932,24 @@
                                                                                MaxWidth="65" MinWidth="14" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                                                                                VerticalAlignment="Center" Foreground="{DynamicResource StudioNodeTextBrush}"/>
                                                                 </Border>
+                                                                <ContentControl x:Name="InputColorChip" Visibility="Collapsed" Margin="5,0,0,0" Focusable="False"/>
                                                                 </StackPanel>
                                                                 <DataTemplate.Triggers>
                                                                     <DataTrigger Binding="{Binding ShowsLiteral}" Value="True">
                                                                         <Setter TargetName="DefaultValueChip" Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding HasColorInput}" Value="True">
+                                                                        <Setter TargetName="DefaultValueChip" Property="Visibility" Value="Collapsed"/>
+                                                                        <Setter TargetName="InputColorChip" Property="Visibility" Value="Visible"/>
+                                                                        <Setter TargetName="InputColorChip" Property="ContentTemplate" Value="{StaticResource PinColorChip}"/>
+                                                                        <Setter TargetName="InputColorChip" Property="Content" Value="{Binding}"/>
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding CompactGraph, RelativeSource={RelativeSource AncestorType=controls:EditorSurfaceControl}}" Value="True">
                                                                         <Setter TargetName="PinLabel" Property="Visibility" Value="Collapsed"/>
                                                                         <Setter TargetName="DefaultValueChip" Property="Visibility" Value="Collapsed"/>
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding Owner.Disabled}" Value="True">
+                                                                        <Setter TargetName="InputColorChip" Property="Visibility" Value="Collapsed"/>
                                                                         <Setter TargetName="PinLabel" Property="Visibility" Value="Hidden"/>
                                                                         <Setter TargetName="DefaultValueChip" Property="Opacity" Value="0"/>
                                                                         <Setter TargetName="DefaultValueChip" Property="IsHitTestVisible" Value="False"/>
@@ -907,7 +964,21 @@
                                                                Foreground="{DynamicResource StudioNodeTextBrush}" FontSize="12.5"
                                                                Margin="5,0" VerticalAlignment="Center" TextAlignment="Center" />
 
+                                                    <ContentControl x:Name="ComposedColorChip" Grid.Column="1" Visibility="Collapsed"
+                                                                    VerticalAlignment="Center" HorizontalAlignment="Center" Focusable="False"/>
+                                                    <TextBlock x:Name="ReadBadge" Grid.Column="1" Text="GET" Visibility="Collapsed"
+                                                               FontFamily="Consolas" FontWeight="Bold" FontSize="12" Margin="0,0,9,0"
+                                                               Foreground="{DynamicResource VariableReadTextBrush}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                                     <ItemsControl Grid.Column="2" ItemsSource="{Binding OutputPins}">
+                                                        <ItemsControl.ItemContainerStyle>
+                                                            <Style TargetType="ContentPresenter">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsShownOnCard}" Value="False">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ItemsControl.ItemContainerStyle>
                                                         <ItemsControl.ItemsPanel>
                                                             <ItemsPanelTemplate>
                                                                 <StackPanel Orientation="Vertical" />
@@ -925,7 +996,7 @@
                                                                         HorizontalAlignment="Right"
                                                                         Cursor="Hand">
                                                                     <StackPanel Orientation="Horizontal">
-                                                                        <TextBlock Text="{Binding Label}" x:Name="PinLabel" MaxWidth="96" TextTrimming="CharacterEllipsis"
+                                                                        <TextBlock Text="{Binding CardLabel}" x:Name="PinLabel" MaxWidth="96" TextTrimming="CharacterEllipsis"
                                                                                    Margin="0,0,6,0"
                                                                                    VerticalAlignment="Center"
                                                                                    Foreground="{DynamicResource StudioNodeTextBrush}"
@@ -934,6 +1005,9 @@
                                                                     </StackPanel>
                                                                 </Button>
                                                                 <DataTemplate.Triggers>
+                                                                    <DataTrigger Binding="{Binding Owner.NodeKind}" Value="GetVariable">
+                                                                        <Setter TargetName="PinLabel" Property="Visibility" Value="Collapsed"/>
+                                                                    </DataTrigger>
                                                                     <DataTrigger Binding="{Binding CompactGraph, RelativeSource={RelativeSource AncestorType=controls:EditorSurfaceControl}}" Value="True">
                                                                         <Setter TargetName="PinLabel" Property="Visibility" Value="Collapsed"/>
                                                                     </DataTrigger>
@@ -1029,10 +1103,51 @@
                                                  <Setter TargetName="NodeSummary" Property="Visibility" Value="Hidden" />
                                                  <Setter TargetName="NodeTitle" Property="FontSize" Value="21" />
                                              </DataTrigger>
+                                             <DataTrigger Binding="{Binding NodeKind}" Value="BreakColor">
+                                                 <Setter TargetName="NodeSummary" Property="Visibility" Value="Collapsed"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding NodeKind}" Value="MakeColor">
+                                                 <Setter TargetName="NodeSummary" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="ComposedColorChip" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="ComposedColorChip" Property="ContentTemplate" Value="{StaticResource PinColorChip}"/>
+                                                 <Setter TargetName="ComposedColorChip" Property="Content" Value="{Binding OutputPins[0]}"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding NodeKind}" Value="GetVariable">
+                                                 <Setter TargetName="NodeCard" Property="UseLayoutRounding" Value="False"/>
+                                                 <Setter TargetName="NodeCard" Property="SnapsToDevicePixels" Value="False"/>
+                                                 <Setter TargetName="NodeCard" Property="Height" Value="{Binding Height}"/>
+                                                 <Setter TargetName="NodeCard" Property="CornerRadius" Value="20"/>
+                                                 <Setter TargetName="NodeCard" Property="Background" Value="{DynamicResource VariableReadFillBrush}"/>
+                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource VariableReadStrokeBrush}"/>
+                                                 <Setter TargetName="FocusRing" Property="CornerRadius" Value="22"/>
+                                                 <Setter TargetName="FocusStroke" Property="CornerRadius" Value="20"/>
+                                                 <Setter TargetName="CardHeaderRow" Property="Height" Value="0"/>
+                                                 <Setter TargetName="HeaderBase" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="HeaderContent" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="CardBody" Property="Margin" Value="3,5"/>
+                                                 <Setter TargetName="ReadBadge" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="NodeSummary" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="NodeSummary" Property="Text" Value="{Binding VariableLabel}"/>
+                                                 <Setter TargetName="NodeSummary" Property="TextAlignment" Value="Left"/>
+                                                 <Setter TargetName="NodeSummary" Property="FontWeight" Value="SemiBold"/>
+                                                 <Setter TargetName="NodeSummary" Property="Margin" Value="10,0,42,0"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding NodeKind}" Value="SetVariable">
+                                                 <Setter TargetName="NodeCard" Property="UseLayoutRounding" Value="False"/>
+                                                 <Setter TargetName="NodeCard" Property="SnapsToDevicePixels" Value="False"/>
+                                                 <Setter TargetName="NodeCard" Property="Height" Value="{Binding Height}"/>
+                                                 <Setter TargetName="CardHeaderRow" Property="Height" Value="30"/>
+                                                 <Setter TargetName="CardBody" Property="Margin" Value="3,1"/>
+                                                 <Setter TargetName="WriteBadge" Property="Visibility" Value="Visible"/>
+                                                 <Setter TargetName="IconSlot" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="NodeNumberLabel" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="NodeSummary" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="NodeTitle" Property="Text" Value="{Binding VariableLabel}"/>
+                                             </DataTrigger>
                                              <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                  <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
                                                  <Setter TargetName="FocusStroke" Property="Visibility" Value="Visible"/>
-                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource EditorSelectionBorderBrush}"/>
+                                                 <Setter TargetName="NodeCard" Property="BorderBrush" Value="{DynamicResource WorkspaceNodeSelectionBrush}"/>
                                              </DataTrigger>
                                          </DataTemplate.Triggers>
                                      </DataTemplate>
@@ -1198,7 +1313,7 @@
                 <Border x:Name="InspectorPanel"
                         Grid.Column="4"
                         Margin="0"
-                        Padding="14,13,12,10"
+                        Padding="11,9,9,8"
                         Background="{DynamicResource EditorPanelElevatedBrush}"
                         BorderBrush="Transparent"
                         BorderThickness="0"
@@ -1405,8 +1520,10 @@
                                               SelectionChanged="Variable_Changed" AutomationProperties.Name="变量类型"/>
                                 </Grid>
                                 <TextBlock x:Name="VariableLiteralLabel" Style="{StaticResource InspectorFieldLabelStyle}"/>
-                                <TextBox x:Name="VariableLiteral" Margin="0,4,0,6" TextChanged="Variable_Changed" AutomationProperties.Name="变量值"
+                                <controls:ColorField x:Name="VariableColor">
+                                    <TextBox x:Name="VariableLiteral" Margin="0,4,0,6" TextChanged="Variable_Changed" AutomationProperties.Name="变量值"
                                          TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto"/>
+                                </controls:ColorField>
                                 <Button x:Name="EditVariableArray" Click="EditVariableArray_Click" Margin="0,2,0,6"
                                         Content="编辑数组元素…" Padding="8,5" Visibility="Collapsed"/>
                                 <TextBlock x:Name="VariableValidation" Foreground="{DynamicResource CompileDirtyBorderBrush}" FontSize="12" TextWrapping="Wrap" />
@@ -1416,8 +1533,6 @@
                                            FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource EditorMutedTextBrush}"/>
                             </StackPanel>
                             <StackPanel x:Name="CollectionPanel" Margin="0,0,0,12" Visibility="Collapsed">
-                                <Button x:Name="ConvertLoop" Content="转为 For 范围循环" Margin="0" Click="ConvertLoop_Click"
-                                        ToolTip="使用开始索引 0、结束索引 次数−1、步长 1，保留循环体、完成和结束条件。"/>
                                 <Grid x:Name="KindPanel" Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1.25*"/></Grid.ColumnDefinitions>
                                     <TextBlock Text="元素类型" VerticalAlignment="Center" Style="{StaticResource InspectorFieldLabelStyle}"/>
@@ -1425,12 +1540,6 @@
                                               AutomationProperties.Name="元素类型" SelectionChanged="ElementType_Changed"/>
                                 </Grid>
                                 <WrapPanel x:Name="ArrayFields"/>
-                                <UniformGrid x:Name="ArrayActions" Columns="2" Margin="0,5,0,0">
-                                    <Button Content="遍历并打印" x:Name="EachAction" Padding="4,5" Margin="0,0,3,0" Click="ExpandLoop_Click"
-                                            ToolTip="创建遍历数组、格式化文本和日志。不替换已有的执行线。"/>
-                                    <Button Content="按范围取值" x:Name="RangeAction" Padding="4,5" Margin="3,0,0,0" Click="ExpandLoop_Click"
-                                            ToolTip="创建从 0 到末尾索引的 For 循环和取值、打印节点。可修改索引和步长。"/>
-                                </UniformGrid>
                                 <DockPanel x:Name="LoopSampleBar" Margin="0,3,0,0" Visibility="Collapsed">
                                     <Button DockPanel.Dock="Right" Click="LoopSample_Click" x:Name="LoopSample" Margin="6,0,0,0"
                                             Padding="8,4" VerticalAlignment="Top" Content="试算索引"
@@ -1441,21 +1550,12 @@
                                 <TextBlock x:Name="IterationHint" Margin="0,7,0,1" FontSize="12" TextWrapping="Wrap"
                                            Foreground="{DynamicResource EditorMutedTextBrush}"/>
                             </StackPanel>
-                            <StackPanel x:Name="FormatActionPanel" Margin="0,0,0,12" Visibility="Collapsed">
-                                <Button x:Name="FormatShortcut" Style="{StaticResource PlainAction}" Margin="0"
-                                        Background="{DynamicResource EditorSectionHeaderAccentBrush}"
-                                        Foreground="{DynamicResource EditorSelectedAccentBrush}"
-                                        ContentTemplate="{StaticResource ActionCaption}" Click="FormatShortcut_Click"/>
-                            </StackPanel>
                             <StackPanel x:Name="FormatPanel" Visibility="Collapsed" Margin="0,0,0,12">
                                 <DockPanel Margin="0,0,0,6">
                                     <Button x:Name="FormatInsert" Content="＋ 参数" DockPanel.Dock="Right"
                                             AutomationProperties.Name="在光标处插入参数"
                                             MinHeight="26" Margin="4,0,0,0" Padding="8,2" FontSize="12"
                                             Click="FormatInsert_Click" ToolTip="在光标处插入一个新的命名参数"/>
-                                    <Button x:Name="FormatExample" Content="找图示例" DockPanel.Dock="Right" FontSize="12"
-                                            MinHeight="26" Padding="8,2" Margin="2,0" Click="FormatExample_Click"
-                                            ToolTip="替换为两行找图模板，保留同名参数的值与连线。"/>
                                     <TextBlock Text="文本模板" VerticalAlignment="Center" FontWeight="SemiBold"
                                                Foreground="{DynamicResource EditorTextBrightBrush}"/>
                                 </DockPanel>
@@ -1482,7 +1582,9 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-                            <StackPanel x:Name="ValueTools" Visibility="Collapsed" Margin="0,0,0,12">
+                            <controls:ColorField x:Name="ComposedColor" Visibility="Collapsed" Margin="0,0,0,10"/>
+                            <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" x:Name="ValueTools" Visibility="Collapsed" Margin="0,0,0,12">
                                 <TextBlock x:Name="ToolDescription" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,9"
                                            Foreground="{DynamicResource EditorMutedTextBrush}"/>
                                 <Border Background="{DynamicResource EditorFieldCardBrush}" BorderThickness="1" CornerRadius="7"
@@ -1566,6 +1668,22 @@
                                                                                     </DockPanel>
                                                                                 </Button>
                                                                             </DockPanel>
+                                                                        <controls:ColorField Pin="{Binding ColorPin}" Margin="0,3,0,0">
+                                                                            <controls:ColorField.Style>
+                                                                                <Style TargetType="controls:ColorField" BasedOn="{StaticResource {x:Type controls:ColorField}}">
+                                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                    <Style.Triggers>
+                                                                                        <MultiDataTrigger>
+                                                                                            <MultiDataTrigger.Conditions>
+                                                                                                <Condition Binding="{Binding Linked}" Value="True"/>
+                                                                                                <Condition Binding="{Binding ColorPin.Kind}" Value="Color"/>
+                                                                                            </MultiDataTrigger.Conditions>
+                                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                                        </MultiDataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </controls:ColorField.Style>
+                                                                        </controls:ColorField>
                                                                             <StackPanel>
                                                                                 <StackPanel.Style>
                                                                                     <Style TargetType="StackPanel">
@@ -1587,29 +1705,31 @@
                                                                                     </Style>
                                                                                 </controls:NumericUpDown.Style>
                                                                             </controls:NumericUpDown>
-                                                                            <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
-                                                                                     IsEnabled="{Binding IsEnabled}"
-                                                                                     AcceptsReturn="{Binding IsMultiline}"
-                                                                                     TextWrapping="Wrap"
-                                                                                     VerticalScrollBarVisibility="Auto"
-                                                                                     Margin="0,4,0,0">
-                                                                                <TextBox.Style>
-                                                                                    <Style TargetType="TextBox"
-                                                                                           BasedOn="{StaticResource EditorInspectorTextBoxStyle}">
-                                                                                        <Setter Property="Visibility" Value="Visible" />
-                                                                                        <Style.Triggers>
-                                                                                            <DataTrigger Binding="{Binding IsValid}" Value="False"><Setter Property="BorderBrush" Value="{DynamicResource ValidationErrorBrush}" /><Setter Property="BorderThickness" Value="2" /></DataTrigger>
-                                                                                            <DataTrigger Binding="{Binding Kind}" Value="Number"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
-                                                                                            <DataTrigger Binding="{Binding IsBoolean}" Value="True">
-                                                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                                                            </DataTrigger>
-                                                                                            <DataTrigger Binding="{Binding IsEnum}" Value="True">
-                                                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                                                            </DataTrigger>
-                                                                                        </Style.Triggers>
-                                                                                    </Style>
-                                                                                </TextBox.Style>
-                                                                            </TextBox>
+                                                                            <controls:ColorField Pin="{Binding ColorPin}">
+                                                                                <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                                                                         IsEnabled="{Binding IsEnabled}"
+                                                                                         AcceptsReturn="{Binding IsMultiline}"
+                                                                                         TextWrapping="Wrap"
+                                                                                         VerticalScrollBarVisibility="Auto"
+                                                                                         Margin="0,4,0,0">
+                                                                                    <TextBox.Style>
+                                                                                        <Style TargetType="TextBox"
+                                                                                               BasedOn="{StaticResource EditorInspectorTextBoxStyle}">
+                                                                                            <Setter Property="Visibility" Value="Visible" />
+                                                                                            <Style.Triggers>
+                                                                                                <DataTrigger Binding="{Binding IsValid}" Value="False"><Setter Property="BorderBrush" Value="{DynamicResource ValidationErrorBrush}" /><Setter Property="BorderThickness" Value="2" /></DataTrigger>
+                                                                                                <DataTrigger Binding="{Binding Kind}" Value="Number"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                                                <DataTrigger Binding="{Binding IsBoolean}" Value="True">
+                                                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                                                </DataTrigger>
+                                                                                                <DataTrigger Binding="{Binding IsEnum}" Value="True">
+                                                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                                                </DataTrigger>
+                                                                                            </Style.Triggers>
+                                                                                        </Style>
+                                                                                    </TextBox.Style>
+                                                                                </TextBox>
+                                                                            </controls:ColorField>
 
                                                                             <ComboBox ItemsSource="{Binding Options}"
                                                                                       DisplayMemberPath="Label"
@@ -1674,18 +1794,8 @@
                                     <Binding />
                                 </ContentControl.Content>
                             </ContentControl>
-
-                            <DockPanel x:Name="NumericSourceRow" Visibility="Collapsed" Margin="0,0,0,12">
-                                <Button DockPanel.Dock="Right" x:Name="NumericSourceOptions" Click="NumericSourceOptions_Click"
-                                        Margin="4,0,0,0" Width="33" Padding="0" Background="{DynamicResource EditorSectionHeaderAccentBrush}"
-                                        ToolTip="选择其他随机值" AutomationProperties.Name="随机值类型">
-                                    <Path Style="{StaticResource OutlineGlyph}" Data="{StaticResource Glyph.Chevron}" Width="11" Height="11"/>
-                                </Button>
-                                <Button x:Name="NumericSourceButton" Content="连接随机整数" Click="NumericSource_Click"
-                                        ContentTemplate="{StaticResource ActionCaption}" Margin="0" Padding="8,5"
-                                        Foreground="{DynamicResource EditorSelectedAccentBrush}"
-                                        Background="{DynamicResource EditorSectionHeaderAccentBrush}"/>
                             </DockPanel>
+
                             <StackPanel x:Name="NumberTools" Visibility="Collapsed" Margin="0,0,0,10">
                                 <TextBlock x:Name="NumberHint" Foreground="{DynamicResource EditorTextBrush}" TextWrapping="Wrap"
                                            Margin="0,0,0,7" LineHeight="19"/>
@@ -1791,6 +1901,10 @@
                                             IsEnabled="{Binding IsEnabled, ElementName=FindImageSourcePathTextBox}" Click="BrowseFindImageSourcePath_Click" />
                                     <TextBox x:Name="FindImageSourcePathTextBox" Margin="0,0,6,0" AutomationProperties.Name="源图片路径" TextChanged="InspectorField_TextChanged" />
                                 </DockPanel>
+                                <TextBlock Text="目标数量" Style="{StaticResource InspectorFieldLabelStyle}"/>
+                                <ComboBox x:Name="MatchCountBox" Margin="0,4,0,10" SelectionChanged="MatchSettings_Changed"
+                                          AutomationProperties.Name="最多返回目标数" MaxDropDownHeight="280"
+                                          ToolTip="单个目标使用中心点；选择多个目标会显示坐标集。切回单个目标时保留已连接的坐标集。"/>
                                 <TextBlock Text="相似度阈值" Style="{StaticResource InspectorFieldLabelStyle}" />
                                 <DockPanel x:Name="ThresholdLink" Visibility="Collapsed" Margin="0,4,0,12">
                                     <Button DockPanel.Dock="Right" Style="{StaticResource PlainAction}" Padding="6,0"
@@ -1861,13 +1975,8 @@
                                             <ComboBoxItem Content="结构优先 · 适应亮度变化"/>
                                             <ComboBoxItem Content="颜色 · 比较像素差异"/>
                                         </ComboBox>
-                                        <DockPanel Margin="0,0,0,7">
-                                            <ComboBox x:Name="MatchCountBox" DockPanel.Dock="Right" Width="106" SelectionChanged="MatchSettings_Changed"
-                                                      AutomationProperties.Name="最多返回目标数">
-                                            </ComboBox>
-                                            <CheckBox x:Name="MatchMultiScale" Content="多尺度" VerticalAlignment="Center"
-                                                      ToolTip="尝试 75% 至 200% 的常用缩放比例，耗时会增加。" Click="MatchSettings_Changed"/>
-                                        </DockPanel>
+                                        <CheckBox x:Name="MatchMultiScale" Content="多尺度" Margin="0,0,0,8"
+                                                  ToolTip="尝试 75% 至 200% 的常用缩放比例，耗时会增加。" Click="MatchSettings_Changed"/>
                                         <TextBlock Text="目标路径或资源标识" Style="{StaticResource InspectorFieldLabelStyle}"/>
                                         <TextBox x:Name="FindImagePathTextBox" Margin="0,4,0,0" AutomationProperties.Name="目标图片路径"
                                                  ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" TextChanged="InspectorField_TextChanged" />
@@ -1883,9 +1992,6 @@
                                 <controls:ImageMatchPreview x:Name="MatchPreview" Height="112" Visibility="Collapsed" Margin="0,8,0,0" />
                                 <Button x:Name="LocateImageButton" Content="在屏幕上标出命中位置" Visibility="Collapsed" Padding="6,4"
                                         HorizontalAlignment="Stretch" Margin="0,6,0,0" Click="LocateImage_Click"/>
-                                <Button x:Name="ConnectImageActionButton" Content="＋ 添加命中后点击" HorizontalAlignment="Stretch"
-                                        ToolTip="添加分支：仅命中时单击第一个匹配的中心。此操作只修改图表。" Padding="8,4" Margin="0,12,0,0"
-                                        Click="ConnectImageAction_Click"/>
                             </StackPanel>
 
                             <StackPanel x:Name="MouseLeftInspectorPanel" Style="{StaticResource EditorInspectorPanelSectionStyle}" Visibility="Collapsed" Margin="0,0,0,12">
@@ -2403,6 +2509,18 @@
                         </ListBox>
                     </StackPanel>
                 </Border>
+                <!-- Sibling of the canvas and sidebar: one centered, non-interactive preview
+                     across both surfaces. Its content uses the live node template, not a bitmap. -->
+                <Canvas Grid.ColumnSpan="5" IsHitTestVisible="False" Panel.ZIndex="800" ClipToBounds="True">
+                    <Grid x:Name="VariableGhost" UseLayoutRounding="False" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5" Opacity="0.9">
+                        <Grid.RenderTransform>
+                            <ScaleTransform ScaleX="{Binding ElementName=GraphZoomTransform, Path=ScaleX}"
+                                            ScaleY="{Binding ElementName=GraphZoomTransform, Path=ScaleY}"/>
+                        </Grid.RenderTransform>
+                        <ContentPresenter x:Name="VariableGhostCard" IsHitTestVisible="False"/>
+                        <Rectangle x:Name="VariableGhostOutline" Margin="-2" StrokeDashArray="4,3" StrokeThickness="1.5"/>
+                    </Grid>
+                </Canvas>
                 <Border x:Name="ExecutionFrozenOverlay" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                         Background="{DynamicResource EditorChromeBrush}" BorderBrush="{DynamicResource EditorSelectedBorderBrush}"
                         BorderThickness="1" Padding="14,7" Margin="10" CornerRadius="6" Panel.ZIndex="700" IsHitTestVisible="False">

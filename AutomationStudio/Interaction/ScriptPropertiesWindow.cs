@@ -135,7 +135,7 @@ public sealed class ScriptPropertiesWindow : Window
 
         // ---- ToolTips ----
         _countRadio.ToolTip = "按设定次数重复执行脚本";
-        _untilStoppedRadio.ToolTip = "持续运行直到按下终止键为止";
+        _untilStoppedRadio.ToolTip = "使用工具栏停止。若绑定了启动热键，须同时设置终止热键。";
         _durationRadio.ToolTip = "运行指定时长后自动停止";
         _loopCountBox.ToolTip = "脚本执行的循环次数";
         _hoursBox.ToolTip = "循环时长 - 小时";

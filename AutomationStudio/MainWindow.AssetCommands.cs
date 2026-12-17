@@ -64,7 +64,7 @@ public partial class MainWindow
         {
             var graph = GraphListController.ReadGraphFile(path);
             GraphResources.ResolveImportedPaths(graph, path);
-            if (_activeContentAsset is null)
+            if (_activeContentAsset is null || _activeContentAsset.IsPractice)
             {
                 CreateAssetFromImportedGraph(graph, path);
                 return;
@@ -112,7 +112,8 @@ public partial class MainWindow
             ? ContentAssetKind.FunctionLibrary
             : ContentAssetKind.Script;
         string baseName = Path.GetFileNameWithoutExtension(sourcePath);
-        var asset = CreateContentAsset(assetKind, CreateUniqueContentName(baseName, _currentContentFolderId));
+        var asset = CreateContentAsset(assetKind, MakeUniqueContentName(baseName, _currentContentFolderId));
+        asset.IsScriptEnabled = false;
         asset.ParentFolderId = _currentContentFolderId;
         var item = new GraphListItemViewModel
         {
@@ -134,6 +135,8 @@ public partial class MainWindow
         }
         GraphStructureNormalizer.NormalizeContentAsset(asset);
         ContentBrowserItems.Add(asset);
+        RememberAdded([asset], "导入图表");
+        ShowPersonalAssets();
         RefreshContentBrowserViews();
         CheckpointWorkspace();
         OpenOrActivateAsset(asset, item, graph.AssetKind);
@@ -211,7 +214,7 @@ public partial class MainWindow
 
     private async Task RunActiveScriptFromToolbarAsync(Runtime.DebugLaunch? launch = null)
     {
-        if (IsExecuting || _executionController.IsManualDebugRunning) return;
+        if (IsExecuting || _executionController.IsManualDebugRunning || _scriptRunManager.IsAnyHotkeyRunActive) return;
         if (PreviewScript is { } preview)
         {
             OpenContentAsset(preview);

@@ -131,7 +131,7 @@ public partial class FrameColorPicker
     private void UseColor(Color color, int fill)
     {
         _sync = true;
-        Alpha.Value = fill;
+        Alpha.Value = _withOpacity ? fill : 100;
         HsvColor.FromColor(color, out _hue, out _saturation, out _value);
         Refresh();
     }
@@ -152,7 +152,7 @@ public partial class FrameColorPicker
             {
                 var brush = new SolidColorBrush(color);
                 button.Content = new Border { Background = brush, CornerRadius = new CornerRadius(4) };
-                button.ToolTip = $"{slot.Hex}  ·  RGB({color.R}, {color.G}, {color.B})  ·  填充 {slot.FillPercent}%";
+                button.ToolTip = $"{slot.Hex}  ·  RGB({color.R}, {color.G}, {color.B})" + (_withOpacity ? $"  ·  填充 {slot.FillPercent}%" : "");
                 button.Click += (_, _) => UseColor(color, slot.FillPercent);
                 var menu = new ContextMenu { Style = (Style)FindResource("DarkContextMenuStyle") };
                 var replace = new MenuItem { Header = "用当前颜色替换" };
@@ -170,7 +170,7 @@ public partial class FrameColorPicker
                     Text = "+", FontSize = 18, HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                button.ToolTip = "保存当前颜色和填充不透明度";
+                button.ToolTip = _withOpacity ? "保存当前颜色和填充不透明度" : "保存当前颜色";
                 button.Click += (_, _) => SaveSlot(index, false);
             }
             AutomationProperties.SetName(button, $"常用颜色 {i+1} · {button.ToolTip}");
@@ -181,7 +181,9 @@ public partial class FrameColorPicker
     private void SaveSlot(int index, bool clear)
     {
         if (!clear && !ApplyButton.IsEnabled) return;
-        _settings.Slots[index] = clear ? null : new FrameSwatch(AppThemeService.ToHex(SelectedColor), FillPercent);
+        // A node edits RGB only. Preserve an existing frame's fill in shared slots.
+        int fill = _withOpacity ? FillPercent : _settings.Slots[index]?.FillPercent ?? 10;
+        _settings.Slots[index] = clear ? null : new FrameSwatch(AppThemeService.ToHex(SelectedColor), fill);
         _savePreferences();
         PopulateSlots();
     }

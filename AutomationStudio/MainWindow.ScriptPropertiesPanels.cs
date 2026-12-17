@@ -25,7 +25,19 @@ public partial class MainWindow
             overview ? () => CompileActiveAsset(showPrompt: false) : null,
             overview ? () => _ = RunActiveScriptFromToolbarAsync() : null,
             RunEditFor(asset),
-            edit => RememberRunEdit(asset, edit));
+            edit => RememberRunEdit(asset, edit),
+            () => PublishedStatus(asset),
+            () => !_restoredWorkspace && !_recoveryPending && _published.Find(asset.Id)?.IsScriptEnabled == true);
+
+    private string PublishedStatus(ContentAssetViewModel asset)
+    {
+        if (!asset.IsScriptEnabled)
+            return asset.ScriptEnabledToolTip + (_published.Find(asset.Id)?.IsScriptEnabled == true ? "保存全部后保留此设置。" : "");
+        if (_restoredWorkspace || _recoveryPending) return "恢复工作区中 · 快捷键响应已暂停，保存全部后生效。";
+        if (_published.Find(asset.Id) is not { IsScriptEnabled: true } saved)
+            return "开启响应后需保存全部才会生效。试跑使用当前编辑内容。";
+        return asset.ScriptEnabledToolTip + (saved.TriggerSummary == asset.TriggerSummary ? "" : "修改快捷键后需保存全部才会生效。");
+    }
 
     private void ShowContentAssetPreviewIfIdle(ContentAssetViewModel? asset)
     {
@@ -101,7 +113,16 @@ public partial class MainWindow
         surface.InspectorHintTextBlock.Text = $"当前脚本：{asset.Name}";
         surface.NodeBasicsSection.Visibility = Visibility.Collapsed;
         surface.NodeBasicsPanel.Visibility = Visibility.Collapsed;
-        if (surface.ScriptPropertiesSummaryHost.Content is not ScriptPropertiesSummaryControl current ||
+        if (asset.IsPractice)
+        {
+            surface.ScriptPropertiesSummaryHost.Content = new System.Windows.Controls.TextBlock
+            {
+                Text = "临时练习\n\n可编辑并试跑，默认不保存、不监听热键。\n使用顶部「另存到我的资产」可保留当前改动。\n\n" +
+                    Help.Lessons.All.FirstOrDefault(l => l.Key == asset.PracticeKey)?.Goal,
+                TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 24, Margin = new Thickness(12)
+            };
+        }
+        else if (surface.ScriptPropertiesSummaryHost.Content is not ScriptPropertiesSummaryControl current ||
             !ReferenceEquals(current.Asset, asset))
             surface.ScriptPropertiesSummaryHost.Content = CreateScriptPropertiesSummary(asset);
         surface.ScriptPropertiesSummaryHost.Visibility = Visibility.Visible;

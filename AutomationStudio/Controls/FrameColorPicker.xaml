@@ -46,7 +46,7 @@
                         <Path Data="M2,2h0.1 M7,2h0.1 M2,7h0.1 M7,7h0.1 M2,12h0.1 M7,12h0.1" Margin="4,0,9,0"
                               StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                               Stroke="{DynamicResource EditorMutedTextBrush}" VerticalAlignment="Center"/>
-                        <TextBlock Text="自定义颜色" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="PickerHeading" Text="自定义颜色" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
                     </StackPanel>
                 </DockPanel>
                 <Grid x:Name="Plane" Height="142" Cursor="Cross" Focusable="True" AutomationProperties.Name="饱和度与明度"
@@ -137,7 +137,7 @@
                 </Grid>
                 <TextBlock x:Name="ErrorText" Margin="0,4,0,0" Visibility="Collapsed" TextWrapping="Wrap"
                            Foreground="{DynamicResource NodeNoticeBrush}"/>
-                <DockPanel Margin="0,14,0,0">
+                <DockPanel x:Name="FillHeading" Margin="0,14,0,0">
                     <TextBlock DockPanel.Dock="Right" x:Name="Percent"/>
                     <TextBlock Text="填充不透明度"/>
                 </DockPanel>

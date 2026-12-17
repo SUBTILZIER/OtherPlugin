@@ -102,7 +102,7 @@ public sealed partial class InspectorController
             EditStructure("修改参数类型", () =>
             {
                 var oldType = parameter.Type;
-                bool shouldResetDefault = ArrayKinds.IsArray(GraphParameterDefinition.PinFor(type)) ||
+                bool shouldResetDefault = GraphParameterDefinition.UsesVariableParser(GraphParameterDefinition.PinFor(type)) ||
                                           string.IsNullOrWhiteSpace(parameter.DefaultValue) ||
                                           parameter.DefaultValue == GraphParameterDefinition.DefaultValueForType(oldType) ||
                                           type is GraphParameterType.Integer or GraphParameterType.Real &&
@@ -122,7 +122,7 @@ public sealed partial class InspectorController
 
         bool valueLocked = node is FunctionReturnNodeViewModel &&
                            IsInputPinConnected(node, parameter.Id);
-        var defaultEditor = CreateParameterValueEditor(parameter, valueLocked, () => LoadParameterNode(node));
+        var defaultEditor = CreateParameterValueEditor(node, parameter, valueLocked, () => LoadParameterNode(node));
         SetValueCell(defaultEditor);
         row.Children.Add(defaultEditor);
 
@@ -220,7 +220,7 @@ public sealed partial class InspectorController
         Grid.SetRow(typeField, 1);
         row.Children.Add(typeField);
 
-        var editor = CreateParameterValueEditor(parameter, IsInputPinConnected(node, parameter.Id), null);
+        var editor = CreateParameterValueEditor(node, parameter, IsInputPinConnected(node, parameter.Id), null);
         SetValueCell(editor);
         row.Children.Add(editor);
         return row;
@@ -265,10 +265,16 @@ public sealed partial class InspectorController
     }
 
     private UIElement CreateParameterValueEditor(
-        GraphParameterDefinition parameter,
+        NodeBaseViewModel node, GraphParameterDefinition parameter,
         bool locked,
         Action? reload)
     {
+        if (parameter.ToPinKind() == PinKind.Color)
+        {
+            var field = new Controls.ColorField { Active = true, Pin = node.FindPin(parameter.Id) };
+            if (!locked) field.Content = CreateTypedLiteral(parameter);
+            return field;
+        }
         if (locked)
         {
             var lockedBox = new WpfTextBox { Margin = new Thickness(0, 0, 4, 4), ToolTip = "前置输入" };
@@ -285,8 +291,35 @@ public sealed partial class InspectorController
             GraphParameterType.Integer or GraphParameterType.Real => CreateNumberValueEditor(parameter),
             GraphParameterType.Float => CreateTextValueEditor(parameter, reload, multiline: false, numeric: true),
             _ when ArrayKinds.IsArray(parameter.ToPinKind()) => CreateArrayEditor(parameter),
+            _ when GraphParameterDefinition.UsesVariableParser(parameter.ToPinKind()) => CreateTypedLiteral(parameter),
             _ => CreateTextValueEditor(parameter, reload, multiline: true, numeric: false),
         };
+    }
+
+    private UIElement CreateTypedLiteral(GraphParameterDefinition parameter)
+    {
+        var box = (WpfTextBox)CreateTextValueEditor(parameter, null, multiline: false, numeric: false);
+        var type = parameter.ToPinKind();
+        box.ToolTip = type switch
+        {
+            PinKind.Rect => "X,Y,宽,高（宽高须为正数），例如 0,0,100,100",
+            PinKind.Color => "六位十六进制颜色，例如 #4FA3FF",
+            PinKind.DateTime => "建议使用 ISO 日期时间，例如 2026-01-02T12:30:00Z",
+            PinKind.Image => "图片路径，可随项目包导出",
+            _ => "窗口进程名，例如 notepad.exe",
+        };
+        void Validate()
+        {
+            try
+            {
+                _ = Runtime.RuntimeVariables.Parse(new(parameter.Name, Type: type, Literal: box.Text));
+                box.ClearValue(WpfTextBox.BorderBrushProperty);
+            }
+            catch (FormatException) { box.SetResourceReference(WpfTextBox.BorderBrushProperty, "NodeNoticeBrush"); }
+        }
+        box.TextChanged += (_, _) => Validate();
+        Validate();
+        return box;
     }
 
     private UIElement CreateArrayEditor(GraphParameterDefinition parameter)

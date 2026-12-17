@@ -34,12 +34,6 @@ public partial class EditorSurfaceControl
                 : "只计算当前节点及其上游数学表达式，不执行脚本。";
         }
         ResetSample();
-        NumericSourceRow.Visibility = Visibility.Collapsed;
-        if (Session is null || node is null || NumericSourceBuilder.Suggest(node) is not { } suggestion ||
-            NumericSourceBuilder.Source(Session.EditorService, node, suggestion.Pin) is not null) return;
-        NumericSourceRow.Visibility = Visibility.Visible;
-        NumericSourceButton.Content = "＋ 连接随机整数";
-        NumericSourceButton.ToolTip = $"创建 {suggestion.Lower} ～ {suggestion.Upper} 范围的随机节点并连线，保留原默认值。";
     }
 
     private void NumberChanged(object? sender, PropertyChangedEventArgs e)
@@ -74,55 +68,6 @@ public partial class EditorSurfaceControl
         }
         else if (NumericSourceBuilder.Source(Session.EditorService, target, key) is { } source) RevealNode(source);
         e.Handled = true;
-    }
-
-    private void NumericSource_Click(object sender, RoutedEventArgs e) => AddRandomSource(_displayed, NodeKind.RandomInteger);
-
-    private void NumericSourceOptions_Click(object sender, RoutedEventArgs e)
-    {
-        if (!IsExecutionFrozen && _displayed is { IsSelected: true } node)
-            BuildSourceOptions(node).IsOpen = true;
-    }
-
-    internal ContextMenu BuildSourceOptions(NodeBaseViewModel target)
-    {
-        var menu = new ContextMenu
-        {
-            PlacementTarget = NumericSourceOptions,
-            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
-            Style = (Style)FindResource("DarkContextMenuStyle"),
-        };
-        void Add(NodeKind kind)
-        {
-            var spec = GraphCore.NumericCatalog.Find(kind)!;
-            var option = new MenuItem { Header = spec.Title, ToolTip = spec.Hint, Tag = kind };
-            option.Click += (_, _) => AddRandomSource(target, kind);
-            menu.Items.Add(option);
-        }
-        Add(NodeKind.RandomInteger);
-        if (NumericSourceBuilder.Suggest(target) is { } input && target.FindPin(input.Pin)?.Kind == PinKind.Float)
-            Add(NodeKind.RandomFloat);
-        Add(NodeKind.RandomSteppedInteger);
-        return menu;
-    }
-
-    private void AddRandomSource(NodeBaseViewModel? target, NodeKind kind)
-    {
-        if (IsExecutionFrozen || SurfaceContext is not { } ctx || Session is not { } session ||
-            target is not { IsSelected: true } || _displayed != target ||
-            NumericSourceBuilder.Suggest(target) is not { } suggestion) return;
-        ctx.ApplyInspectorChanges();
-        if (NumericSourceBuilder.Source(session.EditorService, target, suggestion.Pin) is { } source)
-        {
-            RevealNode(source);
-            return;
-        }
-        NumberNodeViewModel? created = null;
-        ctx.CommandService.Execute("连接随机值", () =>
-            created = NumericSourceBuilder.Attach(session.EditorService, session.NodeFactory, target, kind));
-        if (created is null) return;
-        ctx.SelectNode(created);
-        ctx.FitGraphToView();
     }
 
     private async void SampleNumber_Click(object sender, RoutedEventArgs e)

@@ -20,7 +20,7 @@ public partial class MainWindow
         RememberContentSearch();
         ContentSearchInput.TextChanged += ContentSearchInput_TextChanged;
         ContentTypeFilter.SelectionChanged += ContentTypeFilter_SelectionChanged;
-        ContentBrowserHeaderBar.SizeChanged += ContentBrowserHeaderBar_SizeChanged;
+
         RefreshContentVisibleItemsForCurrentFolder();
     }
 
@@ -91,7 +91,10 @@ public partial class MainWindow
     {
         if (e.Key == Key.Escape)
         {
-            ClearContentSearch_Click(sender, e);
+            if (AssetsMaximized && ContentSearchInput.Text.Length == 0 && !CurrentContentQuery().IsFiltered)
+                SetAssetsMaximized(false);
+            else
+                ClearContentSearch_Click(sender, e);
             e.Handled = true;
         }
         else if (e.Key is Key.Down or Key.Enter && ContentVisibleItems.FirstOrDefault() is { } result)
@@ -122,7 +125,7 @@ public partial class MainWindow
     {
         var index = GetContentBrowserIndex();
         var previous = ContentBrowserListBox.SelectedItems.Cast<ContentAssetViewModel>().ToArray();
-        ContentVisibleItems.ReplaceAll(query.Find(index, _currentContentFolderId).Where(a => !HiddenLesson(a)));
+        ContentVisibleItems.ReplaceAll(query.Find(index, _currentContentFolderId));
         if (previous.Length > 0 && ContentBrowserListBox.SelectionMode != System.Windows.Controls.SelectionMode.Single)
         {
             var visible = ContentVisibleItems.ToHashSet();
@@ -130,7 +133,8 @@ public partial class MainWindow
                 if (visible.Contains(item) && !ContentBrowserListBox.SelectedItems.Contains(item))
                     ContentBrowserListBox.SelectedItems.Add(item);
         }
-        ContentMatchCount.Text = $"{ContentVisibleItems.Count} 项";
+        SyncAssetFacets();
+        RefreshAssetDetails();
         ContentSearchHint.Visibility = ContentSearchInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearContentSearch.Visibility = query.IsFiltered || ContentSearchInput.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ContentEmptyPanel.Visibility = ContentVisibleItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -144,19 +148,8 @@ public partial class MainWindow
             !ReferenceEquals(e.OriginalSource, item)) return;
         var text = $"内容 / {GetContentAssetPath(asset).Replace("/", " / ")}";
         if (asset.ShowScriptEnableToggle)
-            text += $"\n{(asset.IsScriptEnabled ? "已启用" : "已禁用")}  ·  {asset.TriggerSummary}  ·  {asset.RunSummary}";
+            text += $"\n{asset.ResponseLabel}  ·  {asset.TriggerSummary}  ·  {asset.RunSummary}";
         item.SetCurrentValue(FrameworkElement.ToolTipProperty, text);
-    }
-
-    private void ContentBrowserHeaderBar_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        double width = e.NewSize.Width;
-        BrowserTitle.Visibility = width < 430 ? Visibility.Collapsed : Visibility.Visible;
-        ContentMatchCount.Visibility = width < 540 ? Visibility.Collapsed : Visibility.Visible;
-        ContentSearchField.Width = Math.Clamp(width - 248, 92, width < 700 ? 170 : 244);
-        ContentBreadcrumbBar.Visibility = BreadcrumbSeparator.Visibility =
-            width < 620 ? Visibility.Collapsed : Visibility.Visible;
-        UpdateContentBreadcrumb();
     }
 
     private void UpdateContentBreadcrumb()
@@ -173,14 +166,14 @@ public partial class MainWindow
         }
         path.Reverse();
 
-        double width = ContentBrowserHeaderBar.ActualWidth;
-        int max = width < 830 ? 1 : width < 1040 ? 2 : 4;
-        if (path.Count == 0 || width >= 810)
+        double width = BreadcrumbBox.Width;
+        int max = width < 275 ? 1 : width < 420 ? 2 : 3;
+        if (path.Count == 0 || width >= 220)
             AddBreadcrumb("内容", null, path.Count == 0);
-        if (path.Count > max)
+        if (path.Count > max || width < 220 && path.Count > 0)
         {
             var menu = new ContextMenu { Style = (Style)FindResource("DarkContextMenuStyle") };
-            if (width < 810)
+            if (width < 220)
             {
                 var root = new MenuItem { Header = "内容" };
                 root.Click += (_, _) => EnterContentFolder(null);
@@ -204,14 +197,14 @@ public partial class MainWindow
         {
             var separator = new TextBlock
             {
-                Text = "/", Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center,
+                Text = "›", Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center,
             };
             separator.SetResourceReference(TextBlock.ForegroundProperty, "StatusMutedBrush");
             ContentBreadcrumbBar.Children.Add(separator);
         }
         var label = new TextBlock
         {
-            Text = name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 90,
+            Text = name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = Math.Clamp(BreadcrumbBox.Width - 90, 40, 84),
             ToolTip = folder is null ? name : GetContentAssetPath(folder),
             VerticalAlignment = VerticalAlignment.Center,
         };

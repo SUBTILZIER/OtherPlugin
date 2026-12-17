@@ -15,6 +15,7 @@ public sealed partial class GraphRuntimeExecutor
     {
         if (context.ActiveLoops.Count >= 64 || !context.ActiveLoops.Add(node.Id))
             return NodeExecutionResult.Fatal($"「{node.Title}」重复进入或循环嵌套过深。循环体结束后会自动进入下一轮，请勿回连循环入口。");
+        context.EnterLoop(node.Id);
         try
         {
             return node.NodeKind switch
@@ -27,9 +28,28 @@ public sealed partial class GraphRuntimeExecutor
         catch (FormatException e) { return NodeExecutionResult.Fatal($"「{node.Title}」{e.Message}"); }
         finally
         {
+            context.LeaveLoop();
             context.ActiveLoops.Remove(node.Id);
             context.LoopSignal = null;
         }
+    }
+
+    private static bool ShouldExitLoop(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context,
+        int index, int? previousIndex, object? element = null, object? previousElement = null)
+    {
+        string pin = node.NodeKind == NodeKind.WhileLoop ? "condition" : "end_condition";
+        context.PrepareIteration(plan.Index.HasInputConnection(node.Id, pin));
+        context.Set(node.Id, "index", index);
+        if (element != null) context.Set(node.Id, "item", element);
+        bool exit = context.ReadBoolean(plan, node, pin, node.ConditionValue);
+        context.FinishCondition(exit);
+        if (!exit) return false;
+        // The test index was never executed. Expose only the last completed body.
+        if (previousIndex.HasValue) context.Set(node.Id, "index", previousIndex.Value);
+        else context.Remove(node.Id, "index");
+        if (previousElement != null) context.Set(node.Id, "item", previousElement);
+        else context.Remove(node.Id, "item");
+        return true;
     }
 
     private static NodeExecutionResult SignalLoop(GraphRuntimeNode node, RuntimeContext context)
@@ -118,28 +138,10 @@ public sealed partial class GraphRuntimeExecutor
         for (int i = 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            context.BeginDataEvaluation();
             int index = (int)(first + (long)i * step);
-            context.Set(node.Id, "index", index);
-            if (array is not null) context.Set(node.Id, "item", array[i]);
-            bool exit = node.ConditionValue;
-            if (context.TryResolveBoolInput(plan, node, "end_condition", out bool stop, out bool connected))
-                exit = stop;
-            else if (connected)
-                return NodeExecutionResult.Fatal("循环结束条件没有提供布尔值。");
-            if (exit)
+            if (ShouldExitLoop(plan, node, context, index, i == 0 ? null : (int)(index - (long)step),
+                    array?[i], i == 0 ? null : array?[i - 1]))
             {
-                // Do not leak an index/element whose body was never executed.
-                if (i == 0)
-                {
-                    context.Remove(node.Id, "index");
-                    context.Remove(node.Id, "item");
-                }
-                else
-                {
-                    context.Set(node.Id, "index", (int)(first + (long)(i - 1) * step));
-                    if (array is not null) context.Set(node.Id, "item", array[i - 1]);
-                }
                 interrupted = true;
                 break;
             }

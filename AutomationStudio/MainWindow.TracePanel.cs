@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using AutomationStudioWpf.GraphCore;
 using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
 using Brush = System.Windows.Media.Brush;
@@ -37,115 +36,125 @@ public partial class MainWindow
     private const long LatestRun = -1, EveryRun = 0;
     private long _chosenRun = LatestRun;
     private object? _pinnedRow;
-    private Drawer _diagnosticMode;
+    private bool _showTraceDetails;
     private bool _refreshingResults;
+
+    // ExecutionStep is immutable. Reuse the presentation until Exit/Update replaces
+    // that step, or its palette, graph path or relative timing scale changes.
+    private ResultRow?[] _traceRows = [];
+
+    private string _longSummary = "", _shortSummary = "";
+
+    private void SizeDiagnosticSummary()
+    {
+        DiagnosticsHeading.Text = DiagnosticsPanel.ActualWidth < 1030 ? _shortSummary : _longSummary;
+        DiagnosticTitle.ToolTip = DiagnosticsHeading.ToolTip = _longSummary;
+    }
+
+    private void DiagnosticsPanel_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double width = e.NewSize.Width;
+        DiagnosticGlyph.Visibility = VisibleIf(width >= 1030);
+        DockPanel.SetDock(TraceFilters, width < 890 ? Dock.Bottom : Dock.Right);
+        TraceRunPicker.Width = width < 460 ? 119 : width < 1030 ? 135 : 162;
+        DiagnosticQueryBox.Width = width < 890 ? Math.Clamp(width - 104, 126, 360) : 174;
+        PinRunButton.Visibility = VisibleIf(width >= 530);
+        ClearTraceButton.Visibility = VisibleIf(width >= 450);
+        SizeDiagnosticSummary();
+        SetResultLayout(true);
+    }
 
     private void RefreshDiagnostics()
     {
-        if (_refreshingResults || _drawer is not (Drawer.Trace or Drawer.Issues)) return;
+        if (_refreshingResults || !Showing(Drawer.Trace)) return;
         _refreshingResults = true;
         try
         {
-            bool trace = _drawer == Drawer.Trace;
-            if (_diagnosticMode != _drawer)
-            {
-                _diagnosticMode = _drawer;
-                _pinnedRow = null;
-                DiagnosticSearch.Clear();
-                DiagnosticOnlyAlerts.IsChecked = false;
-            }
             string filter = DiagnosticSearch.Text.Trim();
             bool onlyAlerts = DiagnosticOnlyAlerts.IsChecked == true;
-            DiagnosticSearchHint.Visibility = DiagnosticSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            ClearDiagnosticSearch.Visibility = DiagnosticSearch.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            DiagnosticTitle.Text = trace ? "运行记录" : "问题";
-            DiagnosticGlyph.SetResourceReference(System.Windows.Shapes.Path.DataProperty, trace ? "Glyph.Trace" : "Glyph.Issues");
-            DiagnosticOnlyAlerts.Content = trace ? "仅异常" : "仅错误";
-            DiagnosticOnlyAlerts.ToolTip = trace ? "仅看失败、警告、已处理或被停止的步骤" : "隐藏提醒和信息";
-            DiagnosticSearchHint.Text = trace ? "筛选节点、消息或值" : "筛选图表或问题";
-            ClearTraceButton.Visibility = TraceRunPicker.Visibility = trace ? Visibility.Visible : Visibility.Collapsed;
-            ClearTraceButton.IsEnabled = !IsExecuting && _steps.Length != 0;
+            DiagnosticSearchHint.Visibility = VisibleIf(filter.Length == 0);
+            ClearDiagnosticSearch.Visibility = VisibleIf(filter.Length > 0);
+            DiagnosticTitle.Text = "运行记录";
+            DiagnosticOnlyAlerts.ToolTip = "仅看失败、警告、已处理或被停止的步骤";
+            DiagnosticSearchHint.Text = "筛选节点、消息或值";
+            ClearTraceButton.IsEnabled = !IsExecuting && (_steps.Length != 0 || _fixedTrace.Length != 0);
 
-            var graphs = ContentBrowserItems.SelectMany(asset => asset.EventGraphs.Concat(asset.Functions)
-                .Select(graph => (asset, graph))).GroupBy(p => p.graph.Id)
-                .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
+            var graphs = DiagnosticLocations();
             Brush Color(string key) => (Brush)FindResource(key);
-            string Location(string? graphId)
-            {
-                if (string.IsNullOrEmpty(graphId)) return "工作区";
-                return graphs.TryGetValue(graphId, out var pair) ? $"{pair.asset.Name} / {pair.graph.Name}" : "图表已移除";
-            }
 
-            List<ResultRow> rows;
-            if (!trace)
+            long latest = RefreshRunChoices();
+            long run = _chosenRun == LatestRun ? latest : _chosenRun;
+            var batch = ShowingSnapshot ? _fixedTrace : run == EveryRun ? _steps :
+                _steps.Where(s => s.RunId == run).ToArray();
+            UpdateTraceActions(run, batch);
+            double longest = Math.Max(1, batch.Select(s => s.Duration.TotalMilliseconds).DefaultIfEmpty().Max());
+            var palette = new Dictionary<StepState, Brush>();
+            var locations = new Dictionary<(string, long), (string Name, string? AssetId)>();
+            int slots = Math.Max(_journal.Limit, batch.Length);
+            if (_traceRows.Length != slots) _traceRows = new ResultRow?[slots];
+            var rows = new List<ResultRow>(batch.Length);
+            foreach (var step in batch)
             {
-                rows = _issues.Where(i => !onlyAlerts || i.Severity == GraphValidationSeverity.Error)
-                    .OrderByDescending(i => i.Severity).Select(issue =>
+                if (onlyAlerts && step.State is not (StepState.Failed or StepState.Warning or
+                    StepState.Handled or StepState.Cancelled)) continue;
+                if (!palette.TryGetValue(step.State, out var brush))
+                {
+                    brush = Color(step.State switch
                     {
-                        graphs.TryGetValue(issue.GraphId ?? "", out var entry);
-                        var (title, color) = issue.Severity switch
-                        {
-                            GraphValidationSeverity.Error => ("错误", "LogErrorBrush"),
-                            GraphValidationSeverity.Warning => ("提醒", "CompileDirtyBorderBrush"),
-                            _ => ("信息", "EditorSelectedAccentBrush"),
-                        };
-                        string message = issue.Message;
-                        int prefix = message.IndexOf(": ", StringComparison.Ordinal);
-                        if (entry.graph is not null && prefix > 0) message = message[(prefix + 2)..];
-                        return new ResultRow(issue, title, Location(issue.GraphId), message,
-                            issue.NodeId is not null ? "定位节点  →" : "", Color(color),
-                            issue.AssetId ?? entry.asset?.Id, issue.GraphId, issue.NodeId);
-                    }).Where(r => r.Matches(filter)).ToList();
-                DiagnosticsHeading.Text = $"{_issueSource}   ·   {rows.Count} / {_issues.Count} 项";
+                        StepState.Failed => "LogErrorBrush",
+                        StepState.Warning or StepState.Handled or StepState.Paused => "CompileDirtyBorderBrush",
+                        StepState.Running => "EditorSelectedAccentBrush",
+                        StepState.Skipped or StepState.Cancelled => "EditorMutedTextBrush",
+                        _ => "NodeEntryBrush",
+                    });
+                    palette.Add(step.State, brush);
+                }
+                var key = (step.GraphId, run == EveryRun ? step.RunId : 0L);
+                if (!locations.TryGetValue(key, out var place))
+                {
+                    graphs.TryGetValue(step.GraphId, out var entry);
+                    place = (ResultLocation(step.GraphId, entry), entry.asset?.Id);
+                    if (ShowingSnapshot && _fixedLocations.TryGetValue(step.GraphId, out var saved)) place = saved;
+                    if (run == EveryRun) place.Name = $"#{step.RunId}  {place.Name}";
+                    locations.Add(key, place);
+                }
+                int slot = (int)(step.Sequence % slots);
+                double width = Math.Clamp(83 * step.Duration.TotalMilliseconds / longest, 0, 83);
+                var row = _traceRows[slot];
+                if (row == null || !ReferenceEquals(row.Step, step) || row.Location != place.Name ||
+                    row.AssetId != place.AssetId || !ReferenceEquals(brush, row.Color) || row.DurationWidth != width)
+                {
+                    var summary = step.Title == step.Message ? "" : step.Message.ReplaceLineEndings(" ");
+                    row = _traceRows[slot] = new ResultRow(step.Sequence, StepLabel(step), place.Name,
+                        $"{step.Number}  {step.Title}    {summary}".Trim(),
+                        step.State is StepState.Running or StepState.Paused ? "…" : $"{step.Duration.TotalMilliseconds:0.##} ms",
+                        brush, place.AssetId, step.GraphId, step.NodeId, step) { DurationWidth = width };
+                }
+                if (row.Matches(filter)) rows.Add(row);
             }
-            else
-            {
-                long latest = RefreshRunChoices();
-                long run = _chosenRun == LatestRun ? latest : _chosenRun;
-                var batch = _steps.Where(s => run == EveryRun || s.RunId == run).ToArray();
-                double longest = Math.Max(1, batch.Select(s => s.Duration.TotalMilliseconds).DefaultIfEmpty().Max());
-                rows = batch.Where(step => !onlyAlerts ||
-                    step.State is StepState.Failed or StepState.Warning or StepState.Handled or StepState.Cancelled)
-                    .Select(step =>
-                    {
-                        graphs.TryGetValue(step.GraphId, out var entry);
-                        string color = step.State switch
-                        {
-                            StepState.Failed => "LogErrorBrush",
-                            StepState.Warning or StepState.Handled or StepState.Paused => "CompileDirtyBorderBrush",
-                            StepState.Running => "EditorSelectedAccentBrush",
-                            StepState.Skipped or StepState.Cancelled => "EditorMutedTextBrush",
-                            _ => "NodeEntryBrush",
-                        };
-                        string summary = step.Title == step.Message ? "" : step.Message.ReplaceLineEndings(" ");
-                        string location = Location(step.GraphId);
-                        if (run == EveryRun) location = $"#{step.RunId}  {location}";
-                        return new ResultRow(step.Sequence, StepLabel(step), location,
-                            $"{step.Number}  {step.Title}    {summary}".Trim(),
-                            step.State is StepState.Running or StepState.Paused ? "…" : $"{step.Duration.TotalMilliseconds:0.##} ms",
-                            Color(color), entry.asset?.Id, step.GraphId, step.NodeId, step)
-                        {
-                            DurationWidth = Math.Clamp(83 * step.Duration.TotalMilliseconds / longest, 0, 83),
-                        };
-                    }).Where(row => row.Matches(filter)).ToList();
-                DiagnosticsHeading.Text = (filter.Length > 0 || onlyAlerts ? $"{rows.Count} / {batch.Length}" : $"{rows.Count}") +
-                    " 步   ·   按执行顺序" + (_steps.Length == ExecutionJournal.Capacity ? $"   ·   保留最近 {ExecutionJournal.Capacity} 步" : "");
-            }
+            long dropped = ShowingSnapshot ? _fixedDropped : run == EveryRun ? _journal.Dropped :
+                batch.Length == 0 ? 0 : batch[0].RunStep - 1;
+            string count = filter.Length > 0 || onlyAlerts ? $"{rows.Count} / {batch.Length} 步" : $"{rows.Count} 步";
+            _shortSummary = count + (dropped > 0 ? $" · 已移出 {dropped}" : "");
+            _longSummary = count + "   ·   " + (dropped > 0 ? $"已移出最早 {dropped} 步" : "按执行顺序") +
+                (ShowingSnapshot ? "   ·   已固定快照" : $"   ·   上限 {_journal.Limit}");
 
+
+            SizeDiagnosticSummary();
             bool filtered = filter.Length > 0 || onlyAlerts;
             var pinned = rows.FirstOrDefault(row => Equals(row.Id, _pinnedRow));
             if (pinned is null) _pinnedRow = null;
-            var selected = pinned ?? (trace ? rows.LastOrDefault() : rows.FirstOrDefault());
+            var selected = pinned ?? rows.LastOrDefault();
             DiagnosticsList.ItemsSource = rows;
             DiagnosticsList.SelectedItem = selected;
-            if (selected is not null && (trace || pinned is not null || IsExecuting))
+            if (selected is not null)
                 DiagnosticsList.ScrollIntoView(selected);
             DiagnosticEmpty.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
-            DiagnosticEmptyText.Text = filtered ? "没有与当前筛选匹配的记录" : trace
-                ? "试跑脚本后，在这里查看步骤、实际取值和耗时。"
-                : _issues.Count == 0 && _issueSource == "尚未编译" ? "编译后在这里查看检查结果。" :
-                    _issueSource == "已修改，请重新检查" ? "图表已修改，请重新编译。" : "本次检查没有发现问题。";
-            ResetDiagnosticsButton.Visibility = filtered ? Visibility.Visible : Visibility.Collapsed;
+            bool expired = _chosenRun > 0 && !_steps.Any(s => s.RunId == _chosenRun);
+            DiagnosticEmptyText.Text = expired ? $"批次 #{_chosenRun} 已超出记录上限，选择其他批次或回到最新。" :
+                filtered ? "没有与当前筛选匹配的记录" : "试跑脚本后，在这里查看步骤、实际取值和耗时。";
+            ResetDiagnosticsButton.Content = expired ? "回到最新" : "清除筛选";
+            ResetDiagnosticsButton.Visibility = filtered || expired ? Visibility.Visible : Visibility.Collapsed;
             ShowDiagnosticDetails(selected);
         }
         finally { _refreshingResults = false; }
@@ -155,16 +164,16 @@ public partial class MainWindow
     {
         var ids = _steps.Select(s => s.RunId).Distinct().OrderDescending().ToList();
         long latest = ids.FirstOrDefault();
-        if (_chosenRun > 0 && !ids.Contains(_chosenRun)) _chosenRun = LatestRun;
-        if (TraceRunPicker.ItemsSource is not RunChoice[] existing ||
-            !existing.Skip(2).Select(x => x.Id).SequenceEqual(ids))
+        var choices = new List<RunChoice>
         {
-            TraceRunPicker.ItemsSource = new RunChoice[]
-            {
-                new(LatestRun, latest == 0 ? "最近一次" : $"最近一次   #{latest}"),
-                new(EveryRun, "全部运行"),
-            }.Concat(ids.Select(id => new RunChoice(id, $"运行   #{id}"))).ToArray();
-        }
+            new(LatestRun, latest == 0 ? "最近一次" : $"最近一次   #{latest}"),
+            new(EveryRun, "全部运行"),
+        };
+        if (_fixedTrace.Length > 0) choices.Add(new(FixedRun, $"固定快照   #{_fixedTrace[0].RunId}"));
+        if (_chosenRun > 0 && !ids.Contains(_chosenRun)) choices.Add(new(_chosenRun, $"已过期   #{_chosenRun}"));
+        choices.AddRange(ids.Select(id => new RunChoice(id, $"运行   #{id}")));
+        if (TraceRunPicker.ItemsSource is not List<RunChoice> existing || !existing.SequenceEqual(choices))
+            TraceRunPicker.ItemsSource = choices;
         TraceRunPicker.SelectedValue = _chosenRun;
         TraceRunPicker.IsEnabled = ids.Count > 0;
         return latest;
@@ -172,10 +181,8 @@ public partial class MainWindow
 
     private void ShowDiagnosticDetails(ResultRow? row)
     {
-        DiagnosticDetailPanel.Visibility = row is null ? Visibility.Collapsed : Visibility.Visible;
-        LatestTraceButton.Visibility = _drawer == Drawer.Trace &&
-            (_pinnedRow is not null || _chosenRun != LatestRun || DiagnosticOnlyAlerts.IsChecked == true || DiagnosticSearch.Text.Length > 0)
-            ? Visibility.Visible : Visibility.Collapsed;
+        SetResultLayout(true);
+        LocateStepButton.Visibility = row?.GraphId is null ? Visibility.Collapsed : Visibility.Visible;
         DiagnosticDetailTitle.Text = row?.Title ?? "";
         DiagnosticDetailPath.Text = row?.Path ?? "";
         string detail = row?.Description ?? "";
@@ -229,19 +236,29 @@ public partial class MainWindow
 
     private void DiagnosticsList_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            CopyDiagnostic();
+            e.Handled = true;
+            return;
+        }
         if (e.Key != Key.Enter || DiagnosticsList.SelectedItem is not ResultRow selected) return;
         LocateDiagnostic(selected);
         e.Handled = true;
     }
 
-    private void LatestTrace_Click(object sender, RoutedEventArgs e) => ResetDiagnosticFilters();
+    private void LatestTrace_Click(object sender, RoutedEventArgs e)
+    {
+        bool filterOnly = sender == ResetDiagnosticsButton && (_chosenRun <= 0 || _steps.Any(s => s.RunId == _chosenRun));
+        ResetDiagnosticFilters(keepRun: filterOnly);
+    }
 
-    private void ResetDiagnosticFilters()
+    private void ResetDiagnosticFilters(bool keepRun = false)
     {
         _refreshingResults = true;
         try
         {
-            _chosenRun = LatestRun;
+            if (!keepRun && Showing(Drawer.Trace)) _chosenRun = LatestRun;
             _pinnedRow = null;
             DiagnosticSearch.Clear();
             DiagnosticOnlyAlerts.IsChecked = false;
@@ -254,6 +271,8 @@ public partial class MainWindow
     private void ClearTrace_Click(object sender, RoutedEventArgs e)
     {
         if (IsExecuting) return;
+        ClearNotice(NoticeKind.Failed);
+        ForgetSnapshot();
         _journal.Clear();
         _paintedRuns.Clear();
         foreach (var session in _editorSessions)

@@ -8,6 +8,31 @@
 
 ## 大纲 / 索引
 
+- 侧边停靠：AppSettings.SplitPanels 保存 DrawerPair，默认资产 / 日志。MainWindow.Docking 根据左右槽位改变同一控件的 Grid.Column，不重建资产或日志；Showing(kind) 判断实际可见性，包含并排、专注与临时资产页。问题和运行记录分别使用 IssueList、DiagnosticsList 及其独立筛选、详情和键盘路由。侧栏、底部按钮和六点手柄使用 WPF 局部捕获；拖出或 Esc 取消，不写布局。
+- AppSettings.DefaultTheme 为 Light：无配置、缺失或非法主题、WPF 启动资源都默认“浅石墨” #383D43。保留已经保存的亮暗选择和显式自定义颜色。外观强调色采用山海七色预设：石墨、海蓝、松石、松绿、苔青、赭金、豆沙。图表连线继续使用 PinBrushes、EditorConnection*、EditorPreviewConnectionBrush、NodeEntryBrush、NodeLogBrush；外壳配色不要替换连线语义色。
+
+
+- 通用色盘：ColorField 包装原文字编辑器，图上颜色引脚和组合颜色输出复用同一紧凑模板。FrameColorPicker 的 opacity=null 表示 RGB 模式，不读取填充度，不改变已有常用槽的不透明度。注释框保留预设、透明度和原有撤销命令。草稿仅存在于视图及显示用通道值，应用走 InspectorController.ApplyExternal（组合 RGB 只有一次撤销）；变量窗口写入私有草稿而非活动脚本。
+- EditorSurfaceControl.Colors 只解析本地值、可确定的上游常量、初始值或上次运行值，不执行上游。输入已连接或任一 RGB 通道已连接时禁用整色写入；手动的其他数值通道仍可编辑。新颜色值工具用 PinKind.Color 自动接入；新增节点家族时同步更新 PinViewModel.HasColorInput 和颜色读写映射。
+
+
+- 蓝图紧凑变量：EditorSurfaceControl.VariableDrag 在变量行捕获鼠标，越过系统阈值才创建临时预览。拖动期间监听 Alt / Esc，失焦、失去捕获、切图、卸载或执行冻结即清理。GraphNodeItems 中的 NodeBaseViewModel 模板给真节点和预览共用，GET 200×40、SET 222×90；修改尺寸或行间距须同步 VariableNodeViewModel.Height/Width 和 GetPinAnchor 的测量前回退值。预览以中心缩放；落点先 ViewportToGraph 再减去逻辑尺寸的一半，走单条 GraphCommandService 命令，不吸附、不自动避让。变量列表的「读 / 写」按钮仍保留原避让逻辑。
+
+
+- 石墨工作区：MainWindow.AssetWorkspace.cs 只负责资产页展示，AssetsMaximized 不写设置。DrawerBody 在同一 Grid 跨行显示，RenderDrawer 用临时视图而非改写 _drawer / PinnedDrawer；原高度和并排比例独立保留。类型侧栏、横排按钮、窄窗组合框共用 ContentTypeFilter，继续通过 ContentBrowserQuery 过滤。新用户默认固定资产；旧设置保留，恢复默认布局切换到细网格和三栏。
+- AssetThumbnail 只绘制固定类型图标，卡片、列表及详情均不依赖图表快照。ResponseLabel 来自已保存脚本与实际注册状态，关闭响应时立即移除热键绑定，不影响试跑。EditorSmoke 在隔离目录验证两套主题、筛选、最大化、多选以及并排还原；NODEMEOW_SMOKE_IMAGES 可指定已有目录输出工作台截图。
+
+
+- 1.6.4：ScriptRunManager 用每次请求独占的启动票据保护重启交接。停止先在同一锁内撤票，再在锁外取消运行实例；等待清理时也保持可停止。工具栏停止还使已排队的热键回调失效。
+- RuntimeContext 按嵌套作用域记录写入（含合并的并行结果），迭代开始时撤下上一轮临时输出。若结束条件为真，没有执行新一轮，则完成出口仍可读最后一次实际执行结果。变量与外部输入不清空。执行回边和 ToDo 返回跳转用上下文内的写入顺序隔离；无循环的普通直线执行不分配回边表。控制条件统一使用 ReadBoolean，区分缺值与有效 False。
+- 图表删除经过 MainWindow.GraphProtection 的会话快照、引用检查和持久化。函数及辅助图使用 RemovedGraph 回收记录，主图使用独立的删除前保护副本。撤销恢复时按 ID 查重，重做再次检查引用和内容。临时练习不写个人回收站。取消公开检查外部调用，删除自定义事件及撤销新增事件也检查仍留在图中的引用。
+
+- 1.6.3：属性面板不按输出类型推送组合节点或写回流程。保留引脚、参数、抽样和识别测试。字符串拼接和次数循环的原位转换由节点右键菜单触发，菜单执行前重新核对活动图与原节点。FindImage 的 matches 始终属于模型；IsShownOnCard 仅控制显示、命中测试和说明，单目标有连线时仍显示。禁止按个人资产名称、节点形状自动建目录或删除图表；仅按内部 ID 清理空的旧版系统目录。
+
+- 1.6.2：图表列表删除完成后必须先恢复编辑目标，再保存会话。GraphListController.ItemDeleted 同时覆盖菜单、列表键盘和主窗口预览按键路径。AfterGraphDeleted 用当前会话的主事件图恢复，不要把删除后的空画布 Snapshot 到主图，也不要用其他标签的列表。空函数库可没有活动图；空控制器不表示已加载。Tests/AutomationStudio.EditorSmoke 在独立 STA 进程、临时数据根目录执行 WPF 控件命中测试、删除最后函数和实际创建变量；不依赖用户已有资料。
+
+- 1.6.1 以文末为准：内置案例隔离、发布快照、依赖编译、资产撤销与回收、保护副本、参数类型和运行记录保留。
+
 - 1.4.0 的命名文本、保留参数、数组和新增数学节点见文末。
 
 - 1.3.1 主题与工作台、数值引脚与兼容、运行记录和路由命中：以文末 1.3.1 为准。本节更新旧的逐色更新、纯节点重复求值和参数类型规则。
@@ -1646,3 +1671,14 @@ This section is the source of truth for packaging and process-lifecycle work. Re
 - GraphFileModel.Frames 存储独立的图坐标矩形。框与包含关系不参与任何执行；旧版单个 GraphAnnotation 在 GraphFrames.All 中按旧成员派生，首次编辑该框时才物化。外框先绘制、内框优先命中。GraphAnnotationLayer 只缓存排序与几何，不缓存画刷。普通内容区不截获连线与框选。FrameTransform 以按下时的快照确定所有内框、节点及坐标，防止多层重复位移；取消恢复，结束仅登记一次历史。复制组时几何平移和 ID 更新独立于节点与连线。
 - NodeGuide.Explain 统一节点菜单、卡片和选中节点的用途说明。ToolTipOpening 按实时主题、动态 pin 和已记录的执行值构建，不运行数据节点。禁用/断点状态和运行时标签分左右两侧展示，不改变节点尺寸或锚点。
 - 日志与运行记录是两个通道。Logger.NodeLogScope 对执行器内部的常规 Info 静默；Logger.Print 发送用户原文，真实警告和失败保留，父循环不重复汇报相同子步骤错误。ExecutionJournal 在进入时分配 Sequence，结束时更新原行。主界面按此顺序展示、选最后一条，保留历史选择与暂停定位，运行器使用 TakeLast(20)。
+
+## 1.6.1：资产、编辑状态和执行边界
+
+- 内容列表只包含个人资产；内置 26 个案例、8 个分类、16 章手册均为本地资源。DemoLibrary.Practice 每次还原得到独立图表；PracticeKey 仅在内存标记临时会话。临时页不进入用户草稿、最近资产、自动运行或持久化；提升到个人资产后默认停用。LessonUpgrade 只比较旧版固定 ID、父目录、名称和内容都匹配的模板，归一化导入时生成的图 ID 与本地调用 ID。其他修改、待应用设置和外部引用保留；首次整理前复制正式库，不直接写回。不要把 1.6.0 的补齐逻辑重新放回启动入口。
+- F5 和当前依赖检查通过 ScriptBuild.Prepare 处理主事件图和递归可达图，使用只读索引判断可见性，复制后编译，不回写。禁用的调用仍出现在引用索引中，但不参与执行可达性。F7 和全量编译在有断线的情况下预览受影响端点，确认并保存保护副本后才执行。临时页无需写入个人备份。主图 ID 冲突、失效调用或需要断线时，试跑终止并保留可定位信息。
+- 正式保存成功才发布 PublishedWorkspace，运行配置和图表与编辑模型分离；保存前只允许暂停已有绑定，不增加新绑定。启用且已保存的脚本可用运行器单次执行。已打开编辑器时，--runner 通过单实例事件打开内嵌运行器并暂停热键。连续运行在一次启动内复用 ConfiguredPlan，每次执行必须新建 RuntimeContext。只有显式手动试跑等待断点。
+- 草稿包含 PendingRunEdits，保存时批量校验，失败不替换已发布的绑定。恢复历史、恢复草稿均先载入未保存工作区，热键暂停到正式保存。History 轮转 12 个正式版本，Recovery 的编译前和恢复前保护副本另保留最近 12 份，不包含手动保留的恢复副本。
+- AssetHistory 与 GraphCommandService 相互独立。仅当资产区获得焦点时接管资产撤销，文本输入沿用系统编辑历史。删除前原子写入 RecycleBin，记录普通图表、原始 ID、未应用设置和子项上移前后位置。拒绝覆盖既有资产、图表 ID 或循环目录；同名则显式追加恢复后缀。恢复只在工作区内停用，正式保存成功后移除回收记录。外部图片引用不等于文件备份。
+- GraphParameterType 仅尾部扩展，旧 Float 与 ImageAsset 保留文本引脚。GraphParameterDefinition.PinFor / ForPin 与 ArrayKinds 为签名、变量、函数提取、事件、引脚和运行时共享类型映射。矩形、图片路径、窗口进程、日期时间补齐强类型数组。GraphResources.Images 同步处理变量、参数及纯节点的静态图片引用，数组重写逐项累计，避免后项覆盖前项。
+- 执行步骤只进入 ExecutionJournal，不重复写普通日志；界面和运行器共用 TraceLimit，默认 2000、可选 500 / 5000 / 10000。RunStep 在单次运行内单调递增，Sequence 跨运行唯一。固定快照与底栏固定分离，快照不占实时队列，不保存到磁盘。表格按不可变步骤复用展示行，主题和耗时比例变化时重建。导出在文件选择前捕获筛选结果，不重新求值。异常提示可临时打开详情而不改已固定布局。
+- CI 使用实际跟踪的 CoreTests、无安装器自包含 staging、隔离发布自检和合成图片回归。产物落在已忽略的目录。Host 验证与独立干净系统验证仍是不同门禁。

@@ -373,22 +373,10 @@ public sealed class EditorSurfaceContext : IDisposable
 
     public void ApplyInspectorChanges() => InspectorController.ApplyChanges();
 
-    internal FrameColorPicker? CreateFramePicker(System.Windows.Media.Color initial, int opacity, FrameworkElement anchor) =>
+    internal FrameColorPicker? CreateFramePicker(System.Windows.Media.Color initial, int? opacity, FrameworkElement anchor) =>
         _disposed ? null : _host?.CreateFramePicker(initial, opacity, anchor);
 
     internal void Pick(NodeBaseViewModel node, PickPurpose purpose) => _host?.PickParameter(this, node, purpose);
-
-    internal void AttachImageAction(FindImageNodeViewModel find)
-    {
-        if (_disposed || _host is null || _host.IsExecuting || !Session.Nodes.Contains(find) ||
-            !find.IsSelected || !ImageActionBuilder.CanAttach(find, Session.EditorService)) return;
-        CommandService.Execute("添加命中后点击", () =>
-            ImageActionBuilder.Attach(Session.EditorService, Session.NodeFactory, find));
-        _services?.MarkDirty();
-        LoadInspector(find);
-        CanvasPanZoomController.FitGraphToView();
-        _services?.SetStatus("已添加分支与单次点击。仅当找图命中时执行，未运行脚本。");
-    }
 
     internal Task<string> TestImageAsync(FindImageNodeViewModel node, CancellationToken cancellationToken,
         Action<Runtime.ImageRecognitionReport>? report = null) =>

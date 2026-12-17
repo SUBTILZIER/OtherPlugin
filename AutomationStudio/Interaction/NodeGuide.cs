@@ -11,14 +11,14 @@ internal sealed record NodeGuide(string Title, string Category, string Purpose, 
     public static string Explain(NodeKind kind) => kind switch
     {
         NodeKind.Start => "主事件图的运行入口。将右侧三角引脚连到第一个动作，每次试跑从这里开始。",
-        NodeKind.FindImage => "在屏幕或指定图片中查找目标图。结果表示是否命中；命中后可从中心点取坐标，也可以遍历坐标集。",
+        NodeKind.FindImage => "在屏幕或指定图片中查找目标图。结果表示是否命中；中心点为首个命中位置。将「目标数量」设为多个时可输出坐标集。",
         NodeKind.MouseClick => "在指定位置按下、抬起或单击鼠标。连接找图中心点后，未命中时跳过操作，不使用手填位置。",
         NodeKind.Delay => "等待指定毫秒数，再执行下一步。时长可接整数或浮点；输出为本次实际采用的整数毫秒数。",
         NodeKind.MouseMove => "将鼠标移动到目标坐标，输出移动后的位置。坐标可以来自拾取或上游连线。",
         NodeKind.Keyboard => "模拟单个按键的按下、抬起或完整单击。需要多个按键同时生效时用「组合键」。",
         NodeKind.ScrollWheel => "执行鼠标中键或滚轮动作。滚动时可调整方向、速度、间隔和持续时间。",
         NodeKind.Reroute => "仅调整连线路径，不改变传递的数据或执行次序。拖动以整理交叉的连线。",
-        NodeKind.If => "按条件选择一条执行路径。条件为真走 True，条件为假走 False。",
+        NodeKind.If => "条件为真走 True，为假走 False。条件已接线但本次没有值时会报错停止，不使用旧手填值。",
         NodeKind.WhileLoop => "每轮先检查退出条件，为假时执行循环体，为真时退出并走「完成」。有限模式到达上限后停止并提示。",
         NodeKind.ForLoop => "按指定次数循环，索引从 0 开始。每轮开始前检查结束条件；循环结束后走「完成」。",
         NodeKind.ForRange => "从开始索引按步长递增或递减，包含能到达的结束索引。方向不符执行 0 次。结束条件为真时跳出。",
@@ -36,7 +36,7 @@ internal sealed record NodeGuide(string Title, string Category, string Purpose, 
         NodeKind.BooleanAnd => "所有输入都为真时结果才为真。用 + 增加条件。",
         NodeKind.BooleanOr => "任一输入为真时结果就为真。用 + 增加条件。",
         NodeKind.BooleanNot => "反转条件：真变假，假变真。",
-        NodeKind.StringConcat => "按引脚顺序拼接多段文字，不自动添加分隔符。需要换行或插入参数时，可在属性中转为格式化文本。",
+        NodeKind.StringConcat => "按引脚顺序拼接多段文字，不自动添加分隔符。需要换行或插入参数时，可右键节点转为格式化文本。",
         NodeKind.WaitWindow => "按时间间隔检查窗口，等到目标出现或达到超时。超时设为 0 表示不限时。",
         NodeKind.CloseWindow => "向匹配的窗口发送关闭请求。请确认目标窗口及其中未保存的内容。",
         NodeKind.WindowExists => "检查是否存在指定窗口，返回真或假。可接「分支」决定下一步。",
@@ -70,8 +70,8 @@ internal sealed record NodeGuide(string Title, string Category, string Purpose, 
         NodeKind.Delay => "1000 ms = 1 秒；接随机整数可每次改变等待时长。",
         NodeKind.ForRange => "1 到 5，步长 2 → 1、3、5；5 到 1，步长 −2 → 5、3、1。",
         NodeKind.ForEachLoop => "[10, 20] → 索引 0 取 10，索引 1 取 20。",
-        NodeKind.ForLoop => "次数 3 → 索引 0、1、2。要指定起止值，可转为范围循环。",
-        NodeKind.WhileLoop => "条件可接「窗口存在」或「比较」。避免将循环体接回入口。",
+        NodeKind.ForLoop => "次数 3 → 索引 0、1、2。要指定起止值，可右键节点转为范围循环。",
+        NodeKind.WhileLoop => "用「比较」读取变量作为结束条件。循环体内产生的临时结果不跨轮保留。",
         NodeKind.LoopBreak => "找到目标后走「跳出循环」，无需继续检查剩余元素。",
         NodeKind.LoopContinue => "某项为空时跳过它，下一项仍会执行。",
         NodeKind.ArrayLastIndex => "[3, 8, 9] → 2。空数组 → −1。",
@@ -101,9 +101,11 @@ internal sealed record NodeGuide(string Title, string Category, string Purpose, 
     {
         var meta = NodePresentationCatalog.Get(node.NodeKind);
         string title = node.Title == meta.DisplayName ? node.Title : $"{node.Title} · {meta.DisplayName}";
+        if (node is VariableNodeViewModel variable)
+            title = $"{title} · {variable.VariableLabel}（{variable.Binding.ScopeLabel} · {VariableBinding.TypeLabel(variable.Binding.Type)}）";
         string Include(IEnumerable<PinViewModel> pins)
         {
-            var labels = pins.Where(p => !p.IsExecution || !string.IsNullOrWhiteSpace(p.Label))
+            var labels = pins.Where(p => p.IsShownOnCard && (!p.IsExecution || !string.IsNullOrWhiteSpace(p.Label)))
                 .Select(p =>
                 {
                     string type = VariableBinding.TypeLabel(ArrayKinds.Hint(p));

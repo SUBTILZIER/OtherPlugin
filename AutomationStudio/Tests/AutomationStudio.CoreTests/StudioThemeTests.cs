@@ -7,9 +7,70 @@ namespace AutomationStudio.CoreTests;
 public sealed class StudioThemeTests
 {
     [TestMethod]
+    public void NeutralGraphiteLiftsDarkSurfacesOnly()
+    {
+        var dark = AppThemeService.PaletteFor(AppThemeMode.Dark, null, .62);
+        var light = AppThemeService.PaletteFor(AppThemeMode.Light, null, .62);
+        foreach (var (key, night, day) in new[]
+        {
+            ("EditorChromeBrush", "FF1E1E1E", "FFD4D4D3"),
+            ("EditorCanvasBackgroundBrush", "FF242424", "FFE5E5E4"),
+            ("EditorCanvasGridBackgroundBrush", "FF242424", "FFE5E5E4"),
+            ("EditorPanelElevatedBrush", "FF2D2D2D", "FFFDFDFC"),
+            ("InputBackgroundBrush", "FF181818", "FFFFFFFF"),
+            ("EditorNodeBackgroundBrush", "F3202020", "F7FFFFFF"),
+            ("StudioNodeStrokeBrush", "FF101010", "FF999C9E"),
+            ("DisabledNodeSurfaceBrush", "FF272727", "FFF8FAFD"),
+            ("EditorConnectionOutlineBrush", "D6121212", "E6FFFFFF")
+        })
+        {
+            Assert.AreEqual("#" + night, dark[key].ToString(), key);
+            Assert.AreEqual("#" + day, light[key].ToString(), key);
+        }
+    }
+
+    [STATestMethod]
+    public void FirstPaintAndFreshSettingsBothUseLightGraphite()
+    {
+        var startup = new StudioPaletteResources();
+        Assert.AreEqual(AppThemeMode.Light, startup.Key.Mode);
+        Assert.AreEqual("#383D43", startup.Key.Accent);
+        Assert.AreEqual("#FF383D43", ((System.Windows.Media.SolidColorBrush)startup["AccentBrush"]).Color.ToString());
+        var fresh = new AppSettings();
+        Assert.AreEqual(AppThemeMode.Light, fresh.ThemeMode);
+        Assert.AreEqual("#383D43", fresh.AccentColor);
+        fresh.Normalize();
+        Assert.IsTrue(fresh.FollowThemeAccent);
+        var partial = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+        partial.Normalize();
+        Assert.AreEqual(fresh.ThemeMode, partial.ThemeMode);
+        Assert.AreEqual(fresh.AccentColor, partial.AccentColor);
+        fresh.ThemeMode = AppThemeMode.Dark;
+        fresh.Normalize();
+        Assert.AreEqual(AppThemeService.DefaultAccent(AppThemeMode.Dark), fresh.AccentColor);
+        fresh.ThemeMode = AppThemeMode.Light;
+        fresh.Normalize();
+        Assert.AreEqual("#383D43", fresh.AccentColor);
+    }
+
+    [TestMethod]
+    public void SavedDarkOrExplicitAccentRemainUserChoices()
+    {
+        var saved = new AppSettings { ThemeMode = AppThemeMode.Dark, AccentColor = "#226392", FollowThemeAccent = false };
+        var restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(saved))!;
+        restored.Normalize();
+        Assert.AreEqual(AppThemeMode.Dark, restored.ThemeMode);
+        Assert.AreEqual("#226392", restored.AccentColor);
+        restored.AccentColor = "#383D43";
+        restored.Normalize();
+        Assert.IsFalse(restored.FollowThemeAccent);
+        Assert.AreEqual("#383D43", restored.AccentColor);
+    }
+
+    [TestMethod]
     public void AutomaticAccentTracksAppearanceButExplicitSelectionSurvives()
     {
-        var settings = new AppSettings { AccentColor = "#54C9B8" };
+        var settings = new AppSettings { ThemeMode = AppThemeMode.Dark, AccentColor = "#54C9B8" };
         settings.Normalize();
         Assert.IsTrue(settings.FollowThemeAccent);
         var dark = settings.AccentColor;
@@ -18,7 +79,7 @@ public sealed class StudioThemeTests
         Assert.AreNotEqual(dark, settings.AccentColor);
         Assert.AreEqual(AppThemeService.DefaultAccent(AppThemeMode.Light), settings.AccentColor);
 
-        var chosen = new AppSettings { AccentColor = "#f58776" };
+        var chosen = new AppSettings { ThemeMode = AppThemeMode.Dark, AccentColor = "#f58776" };
         chosen.Normalize();
         Assert.IsFalse(chosen.FollowThemeAccent);
         var changed = chosen.Clone();
@@ -49,6 +110,12 @@ public sealed class StudioThemeTests
                 }
                 foreach (string key in new[] { "AccentBrush", "AccentHoverBrush", "AccentPressedBrush" })
                     Check("AccentForegroundBrush", key);
+                Check("WorkspaceAssetLabelBrush", "WorkspaceAssetSelectedBrush");
+                Check("WorkspaceRunBrush", "ToolbarButtonBackgroundBrush");
+                Check("WorkspacePlayIconBrush", "WorkspacePlayFillBrush");
+                Check("WorkspacePlayTextBrush", "WorkspacePlayFillBrush");
+                Check("WorkspaceActiveTitleBrush", "StudioChromeActiveBrush");
+                Check("WorkspaceNodeSelectionBrush", "EditorCanvasBackgroundBrush", 3);
                 Check("EditorTextBrush", "EditorPanelBackgroundBrush");
                 Check("EditorMutedTextBrush", "EditorPanelElevatedBrush");
                 Check("StudioNodeTextBrush", "EditorNodeBackgroundBrush");
@@ -116,7 +183,8 @@ public sealed class StudioThemeTests
     {
         var settings = new AppSettings { ThemeMode = (AppThemeMode)99, AccentColor = "bad", AccentOpacity = double.NaN };
         settings.Normalize();
-        Assert.AreEqual(AppThemeMode.Dark, settings.ThemeMode);
+        Assert.AreEqual(AppThemeMode.Light, settings.ThemeMode);
+        Assert.AreEqual("#383D43", settings.AccentColor);
         Assert.IsTrue(settings.FollowThemeAccent);
         Assert.IsTrue(double.IsFinite(settings.AccentOpacity));
         var custom = new AppSettings { AccentColor = "#00123456" };

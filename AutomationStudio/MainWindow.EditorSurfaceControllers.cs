@@ -598,6 +598,13 @@ public partial class MainWindow
         if (!context.IsConfigured)
         {
             context.Configure(this, CreateEditorSurfaceHostServices(session));
+            context.GraphListController.RequestDeletion = item => DeleteGraph(session, context.GraphListController, item);
+            context.FunctionListController.RequestDeletion = item => DeleteGraph(session, context.FunctionListController, item);
+            context.CommandService.ReplayDeletion = (edit, undo) => ReplayGraphDeletion(session, edit, undo);
+            context.NodeDragSelectionController.AllowNodeRemoval = () => CanDeleteSelectedEvents(session);
+            context.CommandService.AllowGraphRestore = (before, after) => CanRestoreEvents(session, before, after);
+            context.GraphListController.ItemDeleted += () => AfterGraphDeleted(session);
+            context.FunctionListController.ItemDeleted += () => AfterGraphDeleted(session);
             context.NodeDragSelectionController.Router = _editorCommandRouter;
             ApplyLayoutSettings(context.Surface);
         }
@@ -614,7 +621,7 @@ public partial class MainWindow
         () =>
         {
             CommitSessionToAsset(session);
-            CheckpointWorkspace();
+            if (!session.ContentAsset.IsPractice) CheckpointWorkspace();
         },
         () => SnapshotSession(session),
         () => MarkSessionDirty(session),

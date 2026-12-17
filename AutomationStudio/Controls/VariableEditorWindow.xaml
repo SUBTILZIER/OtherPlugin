@@ -1,5 +1,6 @@
 <Window x:Class="AutomationStudioWpf.Controls.VariableEditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:controls="clr-namespace:AutomationStudioWpf.Controls"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="变量" Width="590" Height="612" MinWidth="476" MinHeight="384"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
@@ -104,8 +105,10 @@
                     <TextBlock x:Name="ScalarHint" DockPanel.Dock="Bottom" Style="{StaticResource Field}" TextWrapping="Wrap"
                                Margin="0,7,0,0"/>
                     <Grid>
-                        <TextBox x:Name="ScalarBox" AutomationProperties.Name="初始值" TextChanged="ValueChanged" Margin="0"
+                        <controls:ColorField x:Name="ScalarField">
+                            <TextBox x:Name="ScalarBox" AutomationProperties.Name="初始值" TextChanged="ValueChanged" Margin="0"
                                  MinHeight="33" VerticalContentAlignment="Top" Padding="8,6" VerticalScrollBarVisibility="Auto"/>
+                        </controls:ColorField>
                         <ComboBox x:Name="BoolBox" AutomationProperties.Name="初始布尔值" Margin="0" VerticalAlignment="Top"
                                   Visibility="Collapsed" MinHeight="32" SelectionChanged="ValueChanged">
                             <ComboBoxItem Content="False  ·  假"/><ComboBoxItem Content="True  ·  真"/>
@@ -146,10 +149,12 @@
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{Binding Index}" FontFamily="Consolas" Margin="6,0,0,0" FontSize="13"
                                                        VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}"/>
-                                            <TextBox x:Name="Cell" Grid.Column="1" VerticalContentAlignment="Center"
+                                            <controls:ColorField Grid.Column="1" Active="{Binding IsColor}" Inline="True">
+                                                <TextBox x:Name="Cell" VerticalContentAlignment="Center"
                                                      Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" MinHeight="31" Margin="0,0,6,0"
                                                      MaxLength="65536" Padding="8,4" PreviewKeyDown="Row_KeyDown" GotKeyboardFocus="Row_Focus"
                                                      TextChanged="ValueChanged" AutomationProperties.Name="{Binding Index}"/>
+                                            </controls:ColorField>
                                             <StackPanel Grid.Column="2" Orientation="Horizontal">
                                                 <Button Content="↑" Style="{StaticResource InlineAction}" Click="RowAction" Tag="Up" ToolTip="上移 · Alt+↑"/>
                                                 <Button Content="↓" Style="{StaticResource InlineAction}" Click="RowAction" Tag="Down" ToolTip="下移 · Alt+↓"/>

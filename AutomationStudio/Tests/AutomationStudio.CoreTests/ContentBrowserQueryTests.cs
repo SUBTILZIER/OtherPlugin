@@ -59,7 +59,7 @@ public sealed class ContentBrowserQueryTests
         Assert.IsTrue(changed.Contains(nameof(item.AssetCaption)) && changed.Contains(nameof(item.RunSummary)));
         changed.Clear();
         item.IsScriptEnabled = false;
-        StringAssert.Contains(item.AssetCaption, "禁用");
+        StringAssert.Contains(item.AssetCaption, "禁止响应");
         Assert.IsTrue(changed.Contains(nameof(item.AssetCaption)));
     }
 }

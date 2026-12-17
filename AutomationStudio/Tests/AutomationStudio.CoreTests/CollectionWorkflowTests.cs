@@ -133,15 +133,33 @@ public sealed class CollectionWorkflowTests
     [DataRow(PinKind.BooleanArray, GraphParameterType.BooleanArray)]
     [DataRow(PinKind.PointArray, GraphParameterType.PointArray)]
     [DataRow(PinKind.ColorArray, GraphParameterType.ColorArray)]
+    [DataRow(PinKind.RectArray, GraphParameterType.RectArray)]
+    [DataRow(PinKind.DateTimeArray, GraphParameterType.DateTimeArray)]
+    [DataRow(PinKind.ImageArray, GraphParameterType.ImageArray)]
+    [DataRow(PinKind.WindowArray, GraphParameterType.WindowArray)]
     [DataRow(PinKind.Array, GraphParameterType.Array)]
-    public void ExtractArrayInputAndReturnThenExecute(PinKind kind, GraphParameterType parameterType)
+    [DataRow(PinKind.Color, GraphParameterType.Color)]
+    [DataRow(PinKind.Rect, GraphParameterType.Rect)]
+    [DataRow(PinKind.Image, GraphParameterType.Image)]
+    [DataRow(PinKind.Window, GraphParameterType.Window)]
+    [DataRow(PinKind.DateTime, GraphParameterType.DateTime)]
+    public void ExtractTypedInputAndReturnThenExecute(PinKind kind, GraphParameterType parameterType)
     {
         var script = TestGraphFactory.Script(); var main = GraphStructureNormalizer.CreateMainEventGraph("main");
         script.EventGraphs.Add(main);
         var (g, f, start) = New();
-        var v = new VariableBinding("源", Type: kind, Literal: ArrayKinds.Sample(kind));
+        string example = kind switch
+        {
+            PinKind.Color => "#F45365",
+            PinKind.Rect => "-14,32,10,80",
+            PinKind.Image => "图标.png",
+            PinKind.Window => "notepad.exe",
+            PinKind.DateTime => "2025-05-09T15:00:00+08:00",
+            _ => ArrayKinds.Sample(kind),
+        };
+        var v = new VariableBinding("源", Type: kind, Literal: example);
         var source = new VariableNodeViewModel(f.CreateNodeId(), NodeKind.GetVariable, v);
-        var destination = new VariableNodeViewModel(f.CreateNodeId(), NodeKind.SetVariable, new("接收", VariableScope.Script, kind, "[]"));
+        var destination = new VariableNodeViewModel(f.CreateNodeId(), NodeKind.SetVariable, new("接收", VariableScope.Script, kind, VariableBinding.Default(kind)));
         var log = f.CreateNode(NodeKind.PrintLog, 900, 0);
         foreach (var n in new[] { source, destination, log }) g.AddNode(n);
         Wire(g, start, destination); Wire(g, source, destination, "value", "input"); Wire(g, destination, log); Wire(g, destination, log, "value", "message");
@@ -150,10 +168,12 @@ public sealed class CollectionWorkflowTests
         var change = FunctionExtraction.Plan(g, f, "传递数组");
         Assert.AreEqual(parameterType, change.Call.InputParameters.Single().Type);
         Assert.AreEqual(parameterType, change.Call.OutputParameters.Single().Type);
-        Assert.AreEqual("[]", GraphParameterDefinition.DefaultValueForType(parameterType));
+        Assert.AreEqual(VariableBinding.Default(kind), GraphParameterDefinition.DefaultValueForType(parameterType));
         var history = new GraphCommandService(g, () => GraphAssetKind.EventGraph, () => { }, _ => { });
         history.Extract(change, new(script.Functions, script.EventGraphs, change.Function, main.Id));
         main.Graph = g.ExportGraphModel(main.Name);
+        var json = JsonSerializer.Serialize(GraphLibraryMapper.ToContentAssetModel(script));
+        script = GraphLibraryMapper.ToContentAssetViewModel(JsonSerializer.Deserialize<ContentAssetModel>(json)!);
         var compiled = new GraphCompileService().CompileAsset([script], script);
         Assert.IsTrue(compiled.Success, string.Join("/", compiled.Issues.Select(i => i.Message)));
         Assert.AreEqual(0, compiled.RemovedConnections);

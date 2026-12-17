@@ -30,21 +30,45 @@ public sealed class GraphParameterDefinition : ObservableObject
 
     public PinKind ToPinKind() => PinFor(Type);
 
-    internal static PinKind PinFor(GraphParameterType type) => type switch
-    {
-        GraphParameterType.Boolean => PinKind.Boolean,
-        GraphParameterType.Vector2D => PinKind.Vector2D,
-        GraphParameterType.Integer => PinKind.Integer,
-        GraphParameterType.Real => PinKind.Float,
-        GraphParameterType.Array => PinKind.Array,
-        GraphParameterType.StringArray => PinKind.StringArray,
-        GraphParameterType.IntegerArray => PinKind.IntegerArray,
-        GraphParameterType.FloatArray => PinKind.FloatArray,
-        GraphParameterType.BooleanArray => PinKind.BooleanArray,
-        GraphParameterType.PointArray => PinKind.PointArray,
-        GraphParameterType.ColorArray => PinKind.ColorArray,
-        _ => PinKind.String,
-    };
+    // Keep one reversible contract for variable pins, functions, events and extraction.
+    // Previously serialized Float, Vector3D/4D and ImageAsset still mean text.
+    private static readonly IReadOnlyDictionary<GraphParameterType, PinKind> Types =
+        new Dictionary<GraphParameterType, PinKind>
+        {
+            [GraphParameterType.Boolean] = PinKind.Boolean,
+            [GraphParameterType.Vector2D] = PinKind.Vector2D,
+            [GraphParameterType.Integer] = PinKind.Integer,
+            [GraphParameterType.Real] = PinKind.Float,
+            [GraphParameterType.String] = PinKind.String,
+            [GraphParameterType.Color] = PinKind.Color,
+            [GraphParameterType.Rect] = PinKind.Rect,
+            [GraphParameterType.Image] = PinKind.Image,
+            [GraphParameterType.Window] = PinKind.Window,
+            [GraphParameterType.DateTime] = PinKind.DateTime,
+            [GraphParameterType.Array] = PinKind.Array,
+            [GraphParameterType.StringArray] = PinKind.StringArray,
+            [GraphParameterType.IntegerArray] = PinKind.IntegerArray,
+            [GraphParameterType.FloatArray] = PinKind.FloatArray,
+            [GraphParameterType.BooleanArray] = PinKind.BooleanArray,
+            [GraphParameterType.PointArray] = PinKind.PointArray,
+            [GraphParameterType.ColorArray] = PinKind.ColorArray,
+            [GraphParameterType.RectArray] = PinKind.RectArray,
+            [GraphParameterType.ImageArray] = PinKind.ImageArray,
+            [GraphParameterType.WindowArray] = PinKind.WindowArray,
+            [GraphParameterType.DateTimeArray] = PinKind.DateTimeArray,
+        };
+
+    private static readonly IReadOnlyDictionary<PinKind, GraphParameterType> Reverse =
+        Types.ToDictionary(pair => pair.Value, pair => pair.Key);
+
+    internal static PinKind PinFor(GraphParameterType type) => Types.GetValueOrDefault(type, PinKind.String);
+
+    internal static GraphParameterType ForPin(PinKind kind) =>
+        Reverse.TryGetValue(kind, out var type) ? type :
+            throw new InvalidOperationException($"函数边界不支持{VariableBinding.TypeLabel(kind)}引脚。");
+
+    internal static bool UsesVariableParser(PinKind type) =>
+        ArrayKinds.IsArray(type) || type is PinKind.Rect or PinKind.Color or PinKind.DateTime or PinKind.Image or PinKind.Window;
 
     public static string Label(GraphParameterType type) => type switch
     {
@@ -54,10 +78,10 @@ public sealed class GraphParameterDefinition : ObservableObject
         GraphParameterType.Real => "浮点数",
         GraphParameterType.Float => "浮点文本",
         GraphParameterType.String => "文本",
-        GraphParameterType.ImageAsset => "图片路径",
+        GraphParameterType.ImageAsset => "图片路径（旧版文本）",
         GraphParameterType.Vector3D => "三维向量",
         GraphParameterType.Vector4D => "四维向量",
-        _ when ArrayKinds.IsArray(PinFor(type)) => VariableBinding.TypeLabel(PinFor(type)),
+        _ when UsesVariableParser(PinFor(type)) => VariableBinding.TypeLabel(PinFor(type)),
         _ => type.ToString(),
     };
 
@@ -97,7 +121,7 @@ public sealed class GraphParameterDefinition : ObservableObject
         GraphParameterType.Real or GraphParameterType.Float => "0.0",
         GraphParameterType.Vector3D => "0,0,0",
         GraphParameterType.Vector4D => "0,0,0,0",
-        _ when ArrayKinds.IsArray(PinFor(type)) => "[]",
+        _ when UsesVariableParser(PinFor(type)) => VariableBinding.Default(PinFor(type)),
         _ => string.Empty,
     };
 }

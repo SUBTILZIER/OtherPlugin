@@ -192,8 +192,7 @@ public partial class MainWindow
 
             if (!string.Equals(item.Name, newName, StringComparison.Ordinal))
             {
-                item.Name = newName;
-                item.IsDirty = true;
+                ApplyRename(item, newName);
                 CheckpointWorkspace();
                 RefreshRecentItems();
                 SetStatus($"已重命名资产：{newName}");

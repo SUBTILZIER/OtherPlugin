@@ -16,6 +16,8 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel>
+            <Button x:Name="SwitchToEditor" DockPanel.Dock="Right" Visibility="Collapsed" Margin="8,0,0,0"
+                    Content="打开编辑器" Style="{StaticResource PlainAction}" ToolTip="关闭独立运行器，打开节点喵编辑器"/>
             <TextBlock x:Name="ScriptCount" DockPanel.Dock="Right" Foreground="{DynamicResource EditorMutedTextBrush}"
                        FontSize="12" VerticalAlignment="Center"/>
             <Border Width="32" Height="32" CornerRadius="9" Margin="0,0,10,0"

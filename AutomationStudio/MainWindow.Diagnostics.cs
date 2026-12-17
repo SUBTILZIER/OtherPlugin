@@ -15,7 +15,7 @@ public partial class MainWindow
     {
         var debug = _executionController?.DebugSession;
         DebugRunTools.Visibility = debug is null ? Visibility.Collapsed : Visibility.Visible;
-        if (debug is null) { _lastPause = null; return; }
+        if (debug is null) { _lastPause = null; ClearNotice(NoticeKind.Paused); return; }
         var paused = debug.Current;
         DebugPauseButton.Content = debug.PausePending ? "继续" : "暂停";
         DebugPauseButton.ToolTip = $"切换暂停或继续    {ShortcutText(Interaction.EditorShortcutAction.PauseDebug)}";
@@ -27,18 +27,15 @@ public partial class MainWindow
             if (session.Surface is { } surface) surface.ExecutionFreezeMessage = message;
         if (ReferenceEquals(paused, _lastPause)) return;
         _lastPause = paused;
-        if (paused is null) { SetStatus(message); return; }
-        if (!DrawerPinned && _drawer != Drawer.Trace) OpenDrawer(Drawer.Trace);
-        if (_drawer == Drawer.Trace)
+        if (paused is null) { ClearNotice(NoticeKind.Paused); SetStatus(message); return; }
+        PumpJournal();
+        if (!DrawerPinned && !Showing(Drawer.Trace)) OpenDrawer(Drawer.Trace);
+        if (Showing(Drawer.Trace) && !ShowingSnapshot)
         {
-            ResetDiagnosticFilters();
-            if (DiagnosticsList.Items.OfType<ResultRow>().FirstOrDefault(r =>
-                    r.Step?.State == StepState.Paused && r.NodeId == paused.NodeId && r.GraphId == paused.GraphId) is { } stopped)
-            {
-                DiagnosticsList.SelectedItem = stopped;
-                DiagnosticsList.ScrollIntoView(stopped);
-            }
+            ClearNotice(NoticeKind.Paused);
+            SelectPausedStep(paused);
         }
+        else Notice(NoticeKind.Paused, message, "查看暂停步骤");
         SetStatus(message);
         if (_activeAssetController?.ActiveItem?.Id == paused.GraphId &&
             _editorService.Nodes.FirstOrDefault(n => n.Id == paused.NodeId) is { } target)
@@ -57,6 +54,7 @@ public partial class MainWindow
     }
 
     private readonly ExecutionJournal _journal = new();
+    internal ExecutionJournal Journal => _journal;
     private readonly DispatcherTimer _journalTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private long _journalVersion;
     private ExecutionStep[] _steps = [];
@@ -79,7 +77,7 @@ public partial class MainWindow
     private void CapturePreflight(IReadOnlyList<GraphValidationIssue> issues) =>
         ShowIssues(issues, "运行前检查");
 
-    private void ShowIssues(IReadOnlyList<GraphValidationIssue> issues, string source, bool reveal = true)
+    internal void ShowIssues(IReadOnlyList<GraphValidationIssue> issues, string source, bool reveal = true)
     {
         _issues = issues;
         _issueSource = source;
@@ -88,29 +86,41 @@ public partial class MainWindow
         IssuesTab.SetResourceReference(ForegroundProperty, errors ? "LogErrorBrush" :
             issues.Count > 0 ? "CompileDirtyBorderBrush" : "EditorTextBrightBrush");
         if (reveal && errors && !DrawerPinned && !_scriptRunManager.IsAnyHotkeyRunActive) OpenDrawer(Drawer.Issues);
-        else if (_drawer == Drawer.Issues) RefreshDiagnostics();
+        else if (Showing(Drawer.Issues)) RefreshIssues();
+        if (!errors) ClearNotice(NoticeKind.Issues);
+        else if (reveal && !Showing(Drawer.Issues)) OfferIssueDetails();
+        else if (reveal) ResetIssueFilters();
+        else if (_notice == NoticeKind.Issues) OfferIssueDetails();
     }
+
+    private long _lastPumpMillis;
 
     private void JournalTimer_Tick(object? sender, EventArgs e)
     {
-        PumpJournal();
+        // Long runs should not reformat thousands of rows ten times a second.
+        // Pause and final state changes always bypass this presentation throttle.
+        int interval = _steps.Length >= 5000 ? 400 : _steps.Length >= 1500 ? 220 : 0;
+        if (Environment.TickCount64 - _lastPumpMillis >= interval) PumpJournal();
         if (_executionController?.DebugSession is not null) RefreshDebugControls();
     }
 
-    private void PumpJournal()
+    internal void PumpJournal()
     {
         long version = _journal.Version;
         if (version == _journalVersion) return;
         _journalVersion = version;
+        _lastPumpMillis = Environment.TickCount64;
         _steps = _journal.Snapshot();
         if (_steps.Length == 0)
         {
             TraceTab.Content = "运行记录";
-            if (_drawer == Drawer.Trace) RefreshDiagnostics();
+            if (Showing(Drawer.Trace)) RefreshDiagnostics();
             return;
         }
 
         TraceTab.Content = $"运行记录 {_steps.Length}";
+        if (_notice == NoticeKind.Failed && _noticeStep?.RunId < _steps[^1].RunId) ClearNotice(NoticeKind.Failed);
+        ReportTraceFailures();
         foreach (var session in _editorSessions)
         {
             if (GetSessionActiveAssetController(session)?.ActiveItem is not { } item) continue;
@@ -132,6 +142,11 @@ public partial class MainWindow
                 if (node is NumberNodeViewModel or ValueToolNodeViewModel && calculations.TryGetValue(node.Id, out var actual))
                 {
                     var singleLine = actual.ReplaceLineEndings(" ↵ ");
+                    if (node is NumberNodeViewModel && singleLine.Length > 12 &&
+                        double.TryParse(singleLine, System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)
+                        && singleLine.IndexOfAny(['.', 'e', 'E']) >= 0)
+                        singleLine = number.ToString("G9", System.Globalization.CultureInfo.InvariantCulture);
                     node.ExecutionLabel = "= " + (singleLine.Length <= 18 ? singleLine : singleLine[..17] + "…");
                     node.ExecutionHint = "最近实际取值：" + actual;
                     if (node.OutputPins.Count == 1) node.OutputPins[0].RuntimeValue = actual;
@@ -146,7 +161,7 @@ public partial class MainWindow
             }
         }
 
-        if (_drawer == Drawer.Trace) RefreshDiagnostics();
+        if (Showing(Drawer.Trace) && !ShowingSnapshot) RefreshDiagnostics();
     }
 
     private static string StepLabel(ExecutionStep step) => step.State switch
@@ -163,15 +178,45 @@ public partial class MainWindow
 
     private void Diagnostic_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: ResultRow row }) LocateDiagnostic(row);
+        if (sender is not FrameworkElement { DataContext: ResultRow row }) return;
+        if (row.Step is null) LocateDiagnostic(row);
+        else SelectTraceRow(row);
     }
+
+    private void Diagnostic_DoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ResultRow { Step: not null } row })
+        {
+            LocateDiagnostic(row);
+            e.Handled = true;
+        }
+    }
+
+    private void LocateStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (DiagnosticsList.SelectedItem is ResultRow row) LocateDiagnostic(row);
+    }
+
+    private IEnumerable<ContentAssetViewModel> DiagnosticAssets() =>
+        ContentBrowserItems.Concat(_editorSessions.Select(s => s.ContentAsset).Where(a => a.IsPractice));
+
+    private Dictionary<string, (ContentAssetViewModel asset, GraphListItemViewModel graph)> DiagnosticLocations() =>
+        DiagnosticAssets().SelectMany(asset => asset.EventGraphs.Concat(asset.Functions)
+                .Select(graph => (asset, graph))).GroupBy(pair => pair.graph.Id)
+            .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+
+    private static string ResultLocation(string? id, (ContentAssetViewModel asset, GraphListItemViewModel graph) entry) =>
+        string.IsNullOrEmpty(id) ? "工作区" : entry.graph is null ? "图表已移除" : $"{entry.asset.Name} / {entry.graph.Name}";
 
     private void LocateDiagnostic(ResultRow row)
     {
-        _pinnedRow = row.Id;
-        DiagnosticsList.SelectedItem = row;
-        ShowDiagnosticDetails(row);
-        var asset = ContentBrowserItems.FirstOrDefault(a => a.Id == row.AssetId);
+        if (row.Step is null)
+        {
+            IssueList.SelectedItem = row;
+            ShowIssueDetails(row);
+        }
+        else SelectTraceRow(row);
+        var asset = DiagnosticAssets().FirstOrDefault(a => a.Id == row.AssetId);
         var graph = asset?.EventGraphs.Concat(asset.Functions).FirstOrDefault(g => g.Id == row.GraphId);
         if (asset is null || graph is null)
         {

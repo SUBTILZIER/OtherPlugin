@@ -8,7 +8,6 @@ namespace AutomationStudioWpf.Help;
 internal static class DemoLibrary
 {
     public const string RootId = "nodemeow.lessons";
-    private const string ArchiveId = RootId + ".legacy";
     public static string GroupId(int group) => $"{RootId}.group{group}";
 
     internal static GraphFileModel Preview(Lesson lesson)
@@ -22,6 +21,27 @@ internal static class DemoLibrary
         using var stream = typeof(DemoLibrary).Assembly.GetManifestResourceStream("NodeMeow.Lessons." + lesson.Key)
             ?? throw new InvalidDataException($"缺少案例资源：{lesson.Title}");
         return ProjectArchive.Read(stream);
+    }
+
+    internal static ContentAssetViewModel Reference(Lesson lesson)
+    {
+        var source = lesson.Number < 24
+            ? GraphLibraryMapper.ToContentAssetViewModel(Read(lesson).Manifest.Assets.Single())
+            : BuildExercise(lesson.Number, legacy: true);
+        source.Name = lesson.Title;
+        source.RunSettings = new ScriptRunSettings();
+        source.IsScriptEnabled = false;
+        return source;
+    }
+
+    internal static ContentAssetViewModel Practice(Lesson lesson)
+    {
+        var asset = Fresh(lesson);
+        asset.PracticeKey = lesson.Key;
+        asset.Name = "练习 · " + lesson.Title;
+        asset.IsDirty = false;
+        foreach (var graph in asset.Functions.Concat(asset.EventGraphs)) graph.IsDirty = graph.IsCompileDirty = false;
+        return asset;
     }
 
     internal static ContentAssetViewModel Fresh(Lesson lesson)
@@ -40,7 +60,7 @@ internal static class DemoLibrary
         return source;
     }
 
-    private static ContentAssetViewModel BuildExercise(int number)
+    private static ContentAssetViewModel BuildExercise(int number, bool legacy = false)
     {
         var asset = new ContentAssetViewModel { Kind = ContentAssetKind.Script };
         var main = GraphStructureNormalizer.CreateMainEventGraph("主事件图");
@@ -69,70 +89,22 @@ internal static class DemoLibrary
         }
         graph.AddNode(start); graph.AddNode(action); graph.AddNode(print);
         graph.CreateConnection(start.FindPin("exec_out")!, action.FindPin("exec_in")!);
-        graph.CreateConnection(action.FindPin("exec_out")!, print.FindPin("exec_in")!);
+        if (number == 24 && !legacy)
+        {
+            // A locked desktop can deny GetCursorPos. Do not read a missing coordinate.
+            var branch = factory.CreateNode(NodeKind.If, 666, 120);
+            var fallback = (PrintLogNodeViewModel)factory.CreateNode(NodeKind.PrintLog, 972, 272);
+            print.X = 972; print.Y = 28;
+            fallback.Message = "未读到坐标，请在可交互的 Windows 桌面上重试。";
+            graph.AddNode(branch); graph.AddNode(fallback);
+            graph.CreateConnection(action.FindPin("exec_out")!, branch.FindPin("exec_in")!);
+            graph.CreateConnection(action.FindPin("result")!, branch.FindPin("condition")!);
+            graph.CreateConnection(branch.FindPin("exec_true")!, print.FindPin("exec_in")!);
+            graph.CreateConnection(branch.FindPin("exec_false")!, fallback.FindPin("exec_in")!);
+        }
+        else graph.CreateConnection(action.FindPin("exec_out")!, print.FindPin("exec_in")!);
         if (number == 24) graph.CreateConnection(action.FindPin("position")!, print.FindPin("message")!);
         main.Graph = graph.ExportGraphModel(main.Name);
         return asset;
-    }
-
-    private static ContentAssetViewModel Folder(string id, string name, string? parent = null) =>
-        new() { Kind = ContentAssetKind.Folder, Id = id, Name = name, ParentFolderId = parent };
-
-    // Add missing IDs in one batch. Never overwrite an edited lesson, or adopt a user folder by name.
-    internal static List<ContentAssetViewModel> Missing(IEnumerable<ContentAssetViewModel> current)
-    {
-        var assets = current.ToList();
-        var ids = assets.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
-        var result = new List<ContentAssetViewModel>();
-        void Add(ContentAssetViewModel item)
-        {
-            if (!ids.Add(item.Id)) return;
-            string name = item.Name;
-            int suffix = 1;
-            while (assets.Any(a => a.ParentFolderId == item.ParentFolderId &&
-                string.Equals(a.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
-                item.Name = $"{name}（内置 {suffix++}）";
-            result.Add(item);
-            assets.Add(item);
-        }
-        Add(Folder(RootId, "演示案例"));
-        for (int i = 0; i < Lessons.Groups.Length; i++)
-            Add(Folder(GroupId(i), $"{i + 1:00} · {Lessons.Groups[i]}", RootId));
-        foreach (var lesson in Lessons.All.Where(l => !ids.Contains(l.AssetId)))
-        {
-            var model = GraphLibraryMapper.ToContentAssetModel(Fresh(lesson));
-            model.Id = lesson.AssetId;
-            model.ParentFolderId = GroupId(lesson.Group);
-            Add(GraphLibraryMapper.ToContentAssetViewModel(model));
-        }
-        return result;
-    }
-
-    // These are not shipped originals. Only regroup known legacy layouts; preserve IDs, contents and references.
-    internal static int ArchiveLegacy(ICollection<ContentAssetViewModel> assets, string libraryPath)
-    {
-        if (assets.Any(x => x.Id == ArchiveId)) return 0;
-        var candidates = assets.Where(a => a.ParentFolderId is null && !a.IsEditing && !a.IsDirty).ToArray();
-        static string Signature(ContentAssetViewModel a) => string.Join(",", a.EventGraphs.Concat(a.Functions)
-            .SelectMany(g => g.Graph.Nodes).Select(n => n.NodeTypeKey));
-        var move = candidates.Where(a => a.Kind == ContentAssetKind.Script && (a.Name, Signature(a)) is
-            ("屏幕找图1", "start,find_image,print_log,string_concat,mouse_move") or
-            ("条件判断示例1", "start,delay,if,print_log,print_log")).ToList();
-        var demo = candidates.FirstOrDefault(a => a.Name == "演示脚本" && a.Kind == ContentAssetKind.Script &&
-            Signature(a) == "start,function_call,function_call,multi_thread,function_call,print_log,function_entry,function_return,print_log");
-        var library = candidates.FirstOrDefault(a => a.Name == "演示函数库" && a.Kind == ContentAssetKind.FunctionLibrary &&
-            Signature(a) == "function_entry,function_return,get_mouse_position,string_concat,print_log");
-        if (demo != null && library != null && library.Functions.Count == 1 &&
-            demo.EventGraphs.Any(g => g.Graph.Nodes.Any(node => node.FunctionId == library.Functions[0].Id)))
-        {
-            move.Add(library);
-            move.Add(demo);
-        }
-        if (move.Count == 0 || !File.Exists(libraryPath)) return 0;
-        string backup = libraryPath + ".pre-1.6.0.bak";
-        if (!File.Exists(backup)) File.Copy(libraryPath, backup);
-        assets.Add(Folder(ArchiveId, "旧版保留", RootId));
-        foreach (var item in move) item.ParentFolderId = ArchiveId;
-        return move.Count;
     }
 }

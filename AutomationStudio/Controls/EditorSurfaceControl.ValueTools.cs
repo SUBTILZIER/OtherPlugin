@@ -20,25 +20,9 @@ public partial class EditorSurfaceControl
         if (_valueTool is not null) _valueTool.PropertyChanged -= ValueToolChanged;
         _previewRequest?.Cancel();
         _valueTool = node as ValueToolNodeViewModel;
-        string? shortcut = node switch
-        {
-            CommonNodeViewModel { NodeKind: NodeKind.StringConcat, VariadicInputCount: <= TextPattern.MaxArguments }
-                => "转为格式化文本",
-            PrintLogNodeViewModel log when !log.FindPin("message")!.HasConnection &&
-                log.Message.Length <= TextPattern.MaxLength => "＋ 连接格式化文本",
-            { NodeKind: NodeKind.FindImage or NodeKind.WaitImage } when Session is not null =>
-                FormatActions.CanLog(Session.EditorService, node) ? "＋ 添加格式化日志" : "＋ 格式化结果与坐标",
-            _ => null
-        };
-        FormatActionPanel.Visibility = shortcut is null ? Visibility.Collapsed : Visibility.Visible;
-        FormatShortcut.Content = shortcut;
-        FormatShortcut.ToolTip = node?.NodeKind switch
-        {
-            NodeKind.StringConcat => "保留输入值、连线和拼接顺序。转换后可选择「找图示例」。",
-            NodeKind.PrintLog => "将日志原文用作模板，断开连线后保留原文。",
-            _ => "自动连接结果和中心点。已有执行连线时只创建文本，不改动执行顺序。"
-        };
-
+        DockPanel.SetDock(ValueTools, node?.NodeKind == NodeKind.BreakColor ? Dock.Bottom : Dock.Top);
+        ComposedColor.Pin = _valueTool?.NodeKind == NodeKind.MakeColor ? _valueTool.OutputPins[0] : null;
+        ComposedColor.Visibility = ComposedColor.Pin is null ? Visibility.Collapsed : Visibility.Visible;
         FormatPanel.Visibility = _valueTool?.IsFormat == true ? Visibility.Visible : Visibility.Collapsed;
         ValueTools.Visibility = _valueTool is null ? Visibility.Collapsed : Visibility.Visible;
         if (_valueTool is not { } tool) return;
@@ -51,7 +35,7 @@ public partial class EditorSurfaceControl
         finally { _syncPattern = false; }
         tool.PropertyChanged += ValueToolChanged;
         ToolDescription.Text = tool.Spec.Hint;
-        ToolDescription.Visibility = tool.IsFormat ? Visibility.Collapsed : Visibility.Visible;
+        ToolDescription.Visibility = tool.IsFormat || tool.NodeKind is NodeKind.BreakColor or NodeKind.MakeColor ? Visibility.Collapsed : Visibility.Visible;
         RefreshToolPreview(tool);
     }
 
@@ -147,13 +131,6 @@ public partial class EditorSurfaceControl
         FormatTemplateBox.Select(start + 1, name.Length);
     }
 
-    private void FormatExample_Click(object sender, RoutedEventArgs e)
-    {
-        if (IsExecutionFrozen || _valueTool is not { IsFormat: true }) return;
-        FormatTemplateBox.Text = TextPattern.ImageExample;
-        FocusPattern();
-    }
-
     private void FocusPattern()
     {
         if (!InspectorOpen) SetPanel(false, true);
@@ -189,25 +166,6 @@ public partial class EditorSurfaceControl
             catch (FormatException) { return false; }
         }
         return SurfaceContext.InspectorController.ApplyExternal(node, () => node.SetDefault(key, value));
-    }
-
-    private void FormatShortcut_Click(object sender, RoutedEventArgs e)
-    {
-        if (IsExecutionFrozen || _displayed is not { IsSelected: true } target ||
-            SurfaceContext is not { } ctx || Session is not { } session) return;
-        ctx.ApplyInspectorChanges();
-        ValueToolNodeViewModel? result = null;
-        var graph = session.EditorService;
-        ctx.CommandService.Execute("创建格式化文本", () => result = target switch
-        {
-            CommonNodeViewModel { NodeKind: NodeKind.StringConcat } concat => FormatActions.ConvertConcat(graph, concat),
-            PrintLogNodeViewModel log => FormatActions.ForLog(graph, session.NodeFactory, log),
-            _ => FormatActions.FromImage(graph, session.NodeFactory, target),
-        });
-        if (result is null) return;
-        ctx.SelectNode(result);
-        ctx.FitGraphToView();
-        FocusPattern();
     }
 
     private async void ToolTest_Click(object sender, RoutedEventArgs e)

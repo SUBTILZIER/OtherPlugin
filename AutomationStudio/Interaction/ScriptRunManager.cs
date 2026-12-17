@@ -20,7 +20,9 @@ internal sealed class ScriptRunManager : IDisposable
     private readonly object _stateGate = new();
     private readonly object _callbackGate = new();
     private readonly Dictionary<string, ScriptRunState> _running = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _startGenerations = new(StringComparer.Ordinal);
+    // Only the latest reservation may start after waiting for an old run to exit.
+    // Unique tickets prevent an old continuation matching a subsequent fresh start.
+    private readonly Dictionary<string, object> _pendingStarts = new(StringComparer.Ordinal);
     private bool _disposed;
     public event Action? RunningStateChanged;
     public bool IsAnyHotkeyRunActive
@@ -28,14 +30,14 @@ internal sealed class ScriptRunManager : IDisposable
         get
         {
             lock (_stateGate)
-                return _running.Count > 0;
+                return _running.Count > 0 || _pendingStarts.Count > 0;
         }
     }
 
     public bool IsHotkeyRunActive(ContentAssetViewModel asset)
     {
         lock (_stateGate)
-            return _running.ContainsKey(asset.Id);
+            return _running.ContainsKey(asset.Id) || _pendingStarts.ContainsKey(asset.Id);
     }
 
     public ScriptRunManager(
@@ -48,16 +50,16 @@ internal sealed class ScriptRunManager : IDisposable
         _setStatus = setStatus;
     }
 
-    public Task StartFromHotkeyAsync(ContentAssetViewModel asset) => StartConfiguredAsync(asset);
+    public Task StartFromHotkeyAsync(ContentAssetViewModel asset) => StartConfiguredAsync(asset, fromHotkey: true);
 
-    internal async Task StartConfiguredAsync(ContentAssetViewModel asset)
+    internal async Task StartConfiguredAsync(ContentAssetViewModel asset, bool fromHotkey = false)
     {
         if (RuntimeShutdownGate.IsShutdownStarted || asset.Kind != ContentAssetKind.Script || !asset.IsScriptEnabled)
             return;
 
         var settings = asset.RunSettings.Clone();
         settings.Normalize();
-        if (settings.LoopMode == ScriptLoopMode.UntilStopped && !settings.StopHotkey.IsConfigured)
+        if (settings.RequiresStopHotkey || (fromHotkey && settings.LoopMode == ScriptLoopMode.UntilStopped && !settings.StopHotkey.IsConfigured))
         {
             string message = $"脚本未启动：{asset.Name} 的循环到终止键模式必须配置终止热键。";
             Logger.Warn(message);
@@ -66,7 +68,7 @@ internal sealed class ScriptRunManager : IDisposable
         }
 
         ScriptRunState? existing;
-        long generation;
+        var ticket = new object();
         bool duplicateBlocked;
         lock (_stateGate)
         {
@@ -74,8 +76,8 @@ internal sealed class ScriptRunManager : IDisposable
                 return;
 
             _running.TryGetValue(asset.Id, out existing);
-            duplicateBlocked = existing is not null && settings.PreventDuplicateRun;
-            generation = duplicateBlocked ? 0 : NextGenerationLocked(asset.Id);
+            duplicateBlocked = settings.PreventDuplicateRun && (existing != null || _pendingStarts.ContainsKey(asset.Id));
+            if (!duplicateBlocked) _pendingStarts[asset.Id] = ticket;
         }
 
         if (duplicateBlocked)
@@ -104,15 +106,11 @@ internal sealed class ScriptRunManager : IDisposable
         ScriptRunState state;
         lock (_stateGate)
         {
-            if (_disposed || RuntimeShutdownGate.IsShutdownStarted ||
-                !_startGenerations.TryGetValue(asset.Id, out long currentGeneration) ||
-                currentGeneration != generation)
-            {
-                return;
-            }
+            if (!ReferenceEquals(_pendingStarts.GetValueOrDefault(asset.Id), ticket)) return;
+            _pendingStarts.Remove(asset.Id);
+            if (_disposed || RuntimeShutdownGate.IsShutdownStarted) return;
 
-            var cts = new CancellationTokenSource();
-            state = new ScriptRunState(asset, cts, generation);
+            state = new ScriptRunState(asset);
             _running[asset.Id] = state;
             state.RunningTask = RunManagedStateAsync(state, settings);
         }
@@ -125,11 +123,15 @@ internal sealed class ScriptRunManager : IDisposable
     public bool StopFromHotkey(ContentAssetViewModel asset)
     {
         ScriptRunState? state;
+        bool revoked;
         lock (_stateGate)
+        {
+            revoked = _pendingStarts.Remove(asset.Id);
             _running.TryGetValue(asset.Id, out state);
-
-        if (state is null || !state.TryCancel())
-            return false;
+        }
+        // Cancel outside the lock; callbacks can synchronously re-enter the manager.
+        if (state?.TryCancel() != true && !revoked) return false;
+        if (revoked && state is null) NotifyRunningStateChanged();
 
         Logger.Info($"终止热键请求停止脚本：{asset.Name}");
         PublishStatus($"正在停止脚本：{asset.Name}");
@@ -139,10 +141,15 @@ internal sealed class ScriptRunManager : IDisposable
     public void StopAll(ScriptRunStopReason reason)
     {
         List<ScriptRunState> states;
+        bool revoked;
         lock (_stateGate)
+        {
+            revoked = _pendingStarts.Count > 0;
+            _pendingStarts.Clear();
             states = _running.Values.ToList();
-        if (states.Count == 0)
-            return;
+        }
+        if (revoked) NotifyRunningStateChanged();
+        if (states.Count == 0) return;
 
         string reasonText = reason switch
         {
@@ -165,8 +172,7 @@ internal sealed class ScriptRunManager : IDisposable
                 return;
 
             _disposed = true;
-            foreach (string assetId in _startGenerations.Keys.ToList())
-                _startGenerations[assetId]++;
+            _pendingStarts.Clear();
             states = _running.Values.ToList();
         }
 
@@ -252,13 +258,6 @@ internal sealed class ScriptRunManager : IDisposable
         }
     }
 
-    private long NextGenerationLocked(string assetId)
-    {
-        long next = _startGenerations.TryGetValue(assetId, out long current) ? current + 1 : 1;
-        _startGenerations[assetId] = next;
-        return next;
-    }
-
     private async Task RunLoopAsync(ContentAssetViewModel asset, ScriptRunSettings settings, CancellationToken ct)
     {
         if (settings.LoopMode == ScriptLoopMode.Duration && GetDuration(settings) <= TimeSpan.Zero)
@@ -268,7 +267,9 @@ internal sealed class ScriptRunManager : IDisposable
             return;
         }
 
+        ct.ThrowIfCancellationRequested();
         GraphWorkspaceReadModel? readModel = await _compileScript(asset, ct);
+        ct.ThrowIfCancellationRequested();
         if (readModel is null)
             return;
 
@@ -280,8 +281,9 @@ internal sealed class ScriptRunManager : IDisposable
             durationCancellation.CancelAfter(duration);
         CancellationToken runToken = durationCancellation?.Token ?? ct;
 
-        var startedAt = DateTime.UtcNow;
-        int iteration = 0;
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        long iteration = 0;
+        Logger.Info($"正式版本开始：{asset.Name} · {asset.RunSummary}");
         Runtime.GraphExecutionResult? fatalResult = null;
         try
         {
@@ -291,10 +293,11 @@ internal sealed class ScriptRunManager : IDisposable
                 if (settings.LoopMode == ScriptLoopMode.Count && iteration > settings.LoopCount)
                     break;
 
-                if (settings.LoopMode == ScriptLoopMode.Duration && DateTime.UtcNow - startedAt >= duration)
+                if (settings.LoopMode == ScriptLoopMode.Duration && elapsed.Elapsed >= duration)
                     break;
 
-                Logger.Info($"脚本循环开始：{asset.Name} 第 {iteration} 次");
+                if (iteration == 1 || iteration % 100 == 0) PublishStatus($"正在运行：{asset.Name} · 第 {iteration} 次");
+                runToken.ThrowIfCancellationRequested();
                 var result = await _runOnce(asset, readModel, runToken);
                 if (!result.Success)
                 {
@@ -331,16 +334,14 @@ internal sealed class ScriptRunManager : IDisposable
             return;
         }
 
+        Logger.Info($"正式版本结束：{asset.Name} · 已运行 {iteration} 次");
         PublishStatus($"脚本执行结束：{asset.Name}");
     }
 
     private static TimeSpan GetDuration(ScriptRunSettings settings) =>
         new(settings.DurationHours, settings.DurationMinutes, settings.DurationSeconds);
 
-    private sealed class ScriptRunState(
-        ContentAssetViewModel asset,
-        CancellationTokenSource cancellation,
-        long generation) : IDisposable
+    private sealed class ScriptRunState(ContentAssetViewModel asset) : IDisposable
     {
         private readonly object _cancellationGate = new();
         private readonly TaskCompletionSource _startSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -348,9 +349,7 @@ internal sealed class ScriptRunManager : IDisposable
 
         public ContentAssetViewModel Asset { get; } = asset;
 
-        public CancellationTokenSource Cancellation { get; } = cancellation;
-
-        public long Generation { get; } = generation;
+        public CancellationTokenSource Cancellation { get; } = new();
 
         public Task RunningTask { get; set; } = Task.CompletedTask;
 

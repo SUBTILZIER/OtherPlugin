@@ -27,7 +27,7 @@ public partial class MainWindow
         QueueLayoutSave();
     }
 
-    internal Controls.FrameColorPicker CreateFramePicker(System.Windows.Media.Color initial, int opacity, FrameworkElement anchor) =>
+    internal Controls.FrameColorPicker CreateFramePicker(System.Windows.Media.Color initial, int? opacity, FrameworkElement anchor) =>
         new(initial, opacity, anchor, _appSettings.FramePicker, QueueLayoutSave, _mousePickController);
 
     private void QueueLayoutSave()
@@ -41,6 +41,7 @@ public partial class MainWindow
     private void LoadAppSettings()
     {
         _appSettings = _layoutStateService.Normalize(_appSettingsService.Load());
+        _journal.Limit = _appSettings.TraceLimit;
         AppThemeService.Apply(_appSettings);
     }
 
@@ -65,7 +66,7 @@ public partial class MainWindow
     {
         if (!_layoutLoaded) return;
         var current = surface?.ReadLayout() ?? (_appSettings.GraphSidebarWidth, _appSettings.InspectorWidth);
-        double tree = ContentTreeColumn.ActualWidth > 0 ? ContentTreeColumn.ActualWidth : _appSettings.ContentTreeWidth;
+        double tree = ContentTreeColumn.Width.IsAbsolute ? ContentTreeColumn.Width.Value : _appSettings.ContentTreeWidth;
         _layoutStateService.UpdateSettings(_appSettings, _layoutStateService.ReadSnapshot(current.Sidebar, current.Inspector, _preferredDrawerHeight, tree));
         QueueLayoutSave();
     }
@@ -78,9 +79,10 @@ public partial class MainWindow
 
     private void GridSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
+        if (ReferenceEquals(sender, ContentBrowserTreeSplitter)) LayoutAssetBrowser();
         if (ReferenceEquals(sender, LogPanelSplitter)) _preferredDrawerHeight = LogRow.ActualHeight;
         if (ReferenceEquals(sender, ContentLogSplitter))
-            _appSettings.DrawerSplitFraction = AssetsColumn.ActualWidth / Math.Max(1, AssetsColumn.ActualWidth + LogColumn.ActualWidth);
+            _appSettings.DrawerSplitFraction = LeftDockColumn.ActualWidth / Math.Max(1, LeftDockColumn.ActualWidth + RightDockColumn.ActualWidth);
         NotifyLayoutChanged(_activeEditorSession?.SurfaceContext?.Surface);
     }
 
@@ -92,7 +94,7 @@ public partial class MainWindow
         var next = _appSettings.Clone();
         next.ThemeMode = next.ThemeMode == AppThemeMode.Dark ? AppThemeMode.Light : AppThemeMode.Dark;
         if (ApplyAndSaveAppSettings(next))
-            SetStatus(next.ThemeMode == AppThemeMode.Light ? "已切换到瓷白 · 亮色" : "已切换到夜幕 · 暗色");
+            SetStatus(next.ThemeMode == AppThemeMode.Light ? "已切换到浅石墨 · 亮色" : "已切换到深石墨 · 暗色");
     }
 
     private void RefreshThemeSwitch()
@@ -117,11 +119,14 @@ public partial class MainWindow
             _appSettingsService.Save(settings);
             bool libraryChanged = _appSettings.HideDemoFolder != settings.HideDemoFolder;
             _appSettings = _layoutStateService.Normalize(settings);
-            if (libraryChanged) { RefreshContentBrowserViews(); RefreshRecentItems(); }
+            _journal.Limit = _appSettings.TraceLimit;
+            PumpJournal();
+            if (libraryChanged) RefreshShelfVisibility();
             foreach (var session in _editorSessions)
                 if (session.SurfaceContext is { IsConfigured: true } context)
                     context.NodeDragSelectionController.Router = _editorCommandRouter;
             RefreshCommandHints();
+            RefreshAssetUndo();
             RefreshThemeSwitch();
             SetStatus("设置已保存。");
             return true;
@@ -143,7 +148,8 @@ public partial class MainWindow
         {
             // Menus already use dynamic resource references. Traversing the
             // entire canvas to set the same references stalls large documents.
-            if (_drawer is Drawer.Trace or Drawer.Issues) RefreshDiagnostics();
+            RefreshDiagnostics();
+            RefreshIssues();
             _logPanelController?.Refresh();
             _finalCodePreviewWindow?.RefreshTheme();
             foreach (var session in _editorSessions)

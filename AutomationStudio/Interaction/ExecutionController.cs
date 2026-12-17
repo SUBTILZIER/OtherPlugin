@@ -139,8 +139,7 @@ public sealed class ExecutionController
             return GraphExecutionResult.Fatal("只能执行脚本资产。");
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(externalCancellationToken);
-        GraphExecutionPreflightResult preflight = _preflightService.Prepare(readModel, asset.Id);
-        LogPreflightIssues(preflight.Issues);
+        GraphExecutionPreflightResult preflight = readModel.ConfiguredPlan(asset.Id);
         if (!preflight.Success)
             return GraphExecutionResult.Fatal("执行前检查失败，执行已取消。");
 

@@ -95,7 +95,7 @@ public sealed class WorkflowPreview : PaletteDrawingElement
         void Node(double x, double cy, string header, bool selected = false)
         {
             double height = selected ? 32 : 22;
-            dc.DrawRoundedRectangle(Ink("EditorNodeBackgroundBrush"), new Pen(selected ? accent : ctrl, selected ? 1.6 : 1),
+            dc.DrawRoundedRectangle(Ink("EditorNodeBackgroundBrush"), new Pen(selected ? Ink("WorkspaceNodeSelectionBrush") : ctrl, selected ? 1.6 : 1),
                 new Rect(x, cy - height / 2, width, height), 3, 3);
             Block(Ink(header), x + 1, cy - height / 2 + 1, width - 2, 8);
             Block(System.Windows.Media.Brushes.White, x + 4, cy - height / 2 + 4, width * .5, 3);

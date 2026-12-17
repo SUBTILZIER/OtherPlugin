@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using Help = AutomationStudioWpf.Help;
 using System.Text.Json;
 using AutomationStudioWpf.Adapters;
 using AutomationStudioWpf.Graph;
@@ -397,6 +398,26 @@ public sealed class VisionWorkspaceTests
     }
 
     // No call in this fixture touches OS input, real windows or Python.
+    [STATestMethod]
+    [DataRow(true, "(-144, 325)")]
+    [DataRow(false, "未读到坐标")]
+    public void CursorLessonReadsOnlyOnSuccessAndGracefullyExplainsMissingDesktop(bool success, string text)
+    {
+        var device = new StubDevice { Pointer = success ? new Point(-144, 325) : null };
+        var lesson = Help.DemoLibrary.Practice(Help.Lessons.All.Single(l => l.Number == 24));
+        var build = ScriptBuild.Prepare(GraphWorkspaceReadModel.Create([lesson]), lesson.Id);
+        Assert.IsTrue(build.Success, string.Join(";", build.Issues.Select(i => i.Message)));
+        var plan = build.ReadModel!.ConfiguredPlan(lesson.Id);
+        var journal = new ExecutionJournal();
+        var executor = new GraphRuntimeExecutor(device.Adapters, NodeRegistry.CreateDefault()) { Journal = journal };
+        Assert.IsTrue(executor.Execute(plan.MainPlan!, ".", plan.AssetLibrary!).Success);
+        var last = journal.Snapshot().Last();
+        Assert.AreEqual(StepState.Completed, last.State);
+        StringAssert.Contains(last.Message, text);
+        Assert.IsEmpty(device.Moves);
+        Assert.AreEqual(0, device.ClickCount);
+    }
+
     private sealed class StubDevice : IMouseAdapter, IKeyboardAdapter, IWindowAdapter, IProcessAdapter,
         IPythonScriptAdapter, IScreenshotAdapter
     {
@@ -409,7 +430,13 @@ public sealed class VisionWorkspaceTests
         public TimeSpan Timeout { get; private set; }
         public void MoveTo(Point point) => Moves.Add(point);
         public void ExecuteButton(MouseButton button, PressReleaseMode mode) => ClickCount++;
-        public Point GetPosition() => Point.Empty;
+        public Point? Pointer { get; init; } = Point.Empty;
+        public Point GetPosition() => Pointer.GetValueOrDefault();
+        public bool TryGetPosition(out Point point)
+        {
+            point = GetPosition();
+            return Pointer.HasValue;
+        }
         public void ExecuteScroll(ScrollWheelAction action, int speed, int intervalMs, int durationMs, CancellationToken ct) => throw new NotSupportedException();
         public void ExecuteKey(string key, PressReleaseMode mode) => throw new NotSupportedException();
         public void ReleaseAllKeys() { }

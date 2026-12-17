@@ -42,6 +42,7 @@ internal sealed class ScriptHotkeyService : IDisposable
     private IntPtr _keyboardHook;
     private IntPtr _mouseHook;
     private int _triggerSuspendCount;
+    private long _inputEpoch;
     private bool _disposed;
 
     public ScriptHotkeyService(Window owner, Action<ScriptHotkeyTrigger> onTrigger)
@@ -175,6 +176,14 @@ internal sealed class ScriptHotkeyService : IDisposable
         UninstallHooks();
     }
 
+    internal bool IsListeningForStart(ContentAssetViewModel saved)
+    {
+        var key = saved.RunSettings.StartHotkey;
+        return key.IsConfigured && (key.InputKind == ScriptHotkeyInputKind.Keyboard ? _keyboardHook : _mouseHook) != IntPtr.Zero &&
+            _bindings.TryGetValue(ToMatchKey(key), out var binding) && binding.Action == ScriptHotkeyAction.Start &&
+            ReferenceEquals(binding.Asset, saved);
+    }
+
     private void AddBinding(ContentAssetViewModel asset, ScriptHotkeyAction action, ScriptHotkeySettings hotkey)
     {
         if (!hotkey.IsConfigured)
@@ -302,8 +311,10 @@ internal sealed class ScriptHotkeyService : IDisposable
         var now = DateTime.UtcNow;
         var keysToRemove = new List<ScriptHotkeyPressKey>();
 
-        foreach (var (pressKey, state) in _pressStates)
+        // Dispatching a command can synchronously refresh bindings or cancel queued presses.
+        foreach (var (pressKey, state) in _pressStates.ToArray())
         {
+            if (!_pressStates.ContainsKey(pressKey)) continue;
             var candidates = _bindings
                 .Where(pair => pair.Key.InputKind == pressKey.InputKind && pair.Key.Key == pressKey.Key)
                 .ToArray();
@@ -361,6 +372,14 @@ internal sealed class ScriptHotkeyService : IDisposable
                 continue;
 
             _pressStates.Remove(key);
+            if (binding.Action == ScriptHotkeyAction.Stop)
+            {
+                // A delayed one-press start may still be waiting for a possible
+                // second press. Stopping this script cancels that gesture too.
+                foreach (var pair in _bindings.Where(p => p.Value.Asset.Id == binding.Asset.Id &&
+                             p.Value.Action == ScriptHotkeyAction.Start))
+                    _pressStates.Remove(new ScriptHotkeyPressKey(pair.Key.InputKind, pair.Key.Key));
+            }
             _onTrigger(new ScriptHotkeyTrigger(binding.Asset, binding.Action));
             return true;
         }
@@ -471,8 +490,15 @@ internal sealed class ScriptHotkeyService : IDisposable
             _pressStates.Clear();
     }
 
+    internal void CancelQueuedPresses()
+    {
+        Interlocked.Increment(ref _inputEpoch);
+        _pressStates.Clear();
+    }
+
     private void PostToOwner(Action action)
     {
+        long epoch = Interlocked.Read(ref _inputEpoch);
         if (_disposed || _owner.Dispatcher.HasShutdownStarted || _owner.Dispatcher.HasShutdownFinished)
             return;
 
@@ -480,7 +506,8 @@ internal sealed class ScriptHotkeyService : IDisposable
         {
             _owner.Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_disposed || _owner.Dispatcher.HasShutdownStarted || _owner.Dispatcher.HasShutdownFinished)
+                if (epoch != Interlocked.Read(ref _inputEpoch) || _disposed ||
+                    _owner.Dispatcher.HasShutdownStarted || _owner.Dispatcher.HasShutdownFinished)
                     return;
 
                 try

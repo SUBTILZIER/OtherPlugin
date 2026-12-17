@@ -49,7 +49,7 @@ public sealed class ConnectionLayeringTests
         StringAssert.Contains(appXaml, "<services:StudioPaletteResources/>");
         var startup = new StudioPaletteResources();
         var brush = (System.Windows.Media.SolidColorBrush)startup["EditorNodeBackgroundBrush"];
-        Assert.AreEqual(dark, brush.Color);
+        Assert.AreEqual(light, brush.Color);
         Assert.IsTrue(brush.IsFrozen);
 
         string surfaceXaml = File.ReadAllText(FindProjectFile("Controls/EditorSurfaceControl.xaml"));

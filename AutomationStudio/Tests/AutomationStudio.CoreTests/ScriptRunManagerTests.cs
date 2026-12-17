@@ -158,6 +158,100 @@ public sealed class ScriptRunManagerTests
         Assert.IsFalse(statuses.Any(status => status.Contains("脚本执行结束", StringComparison.Ordinal)));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task StopInvalidatesAllWaitingRestartsEvenDuringCleanup(bool toolbar)
+    {
+        var asset = CreateScript(preventDuplicateRun: false);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleaning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count = 0;
+        using var manager = CreateManager(asset, async (_, _, ct) =>
+        {
+            if (Interlocked.Increment(ref count) == 1)
+            {
+                started.TrySetResult();
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+                finally
+                {
+                    cleaning.TrySetResult();
+                    await release.Task;
+                }
+            }
+            return GraphExecutionResult.Completed("ok");
+        });
+        var timeout = TimeSpan.FromSeconds(5);
+        var first = manager.StartFromHotkeyAsync(asset);
+        await started.Task.WaitAsync(timeout);
+        var restart = manager.StartFromHotkeyAsync(asset);
+        var newest = manager.StartFromHotkeyAsync(asset);
+        try
+        {
+            await cleaning.Task.WaitAsync(timeout);
+            if (toolbar) manager.StopAll(ScriptRunStopReason.Toolbar);
+            else Assert.IsTrue(manager.StopFromHotkey(asset));
+            Assert.IsFalse(manager.StopFromHotkey(asset));
+        }
+        finally { release.TrySetResult(); }
+        await Task.WhenAll(first, restart, newest).WaitAsync(timeout);
+        Assert.AreEqual(1, count);
+        Assert.IsFalse(manager.IsAnyHotkeyRunActive);
+        await manager.StartFromHotkeyAsync(asset).WaitAsync(timeout);
+        Assert.AreEqual(2, count, "A new, explicit start must still work.");
+    }
+
+    [TestMethod]
+    public async Task StopDuringRegistrationNeverCompilesOrRuns()
+    {
+        var asset = CreateScript(false);
+        int compiled = 0, runs = 0;
+        using var manager = new ScriptRunManager(
+            (_, _) => { compiled++; return Task.FromResult<GraphWorkspaceReadModel?>(GraphWorkspaceReadModel.Create([asset])); },
+            (_, _, _) => { runs++; return Task.FromResult(GraphExecutionResult.Completed("ok")); }, _ => { });
+        manager.RunningStateChanged += () =>
+        {
+            if (manager.IsHotkeyRunActive(asset)) manager.StopAll(ScriptRunStopReason.Toolbar);
+        };
+        await manager.StartConfiguredAsync(asset).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(0, compiled);
+        Assert.AreEqual(0, runs);
+        Assert.IsFalse(manager.IsAnyHotkeyRunActive);
+    }
+
+    [TestMethod]
+    public async Task SingleStopDoesNotRevokeAnotherScriptsRestart()
+    {
+        var a = CreateScript(false);
+        var b = CreateScript(false);
+        var active = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int runsA = 0, runsB = 0, started = 0;
+        using var manager = CreateManager(a, async (asset, _, token) =>
+        {
+            if (asset.Id == a.Id) Interlocked.Increment(ref runsA);
+            else Interlocked.Increment(ref runsB);
+            if (Interlocked.Increment(ref started) <= 2)
+            {
+                if (started == 2) active.TrySetResult();
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+                finally { await finish.Task; }
+            }
+            return GraphExecutionResult.Completed("ok");
+        });
+        var first = manager.StartFromHotkeyAsync(a);
+        var second = manager.StartFromHotkeyAsync(b);
+        await active.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var nextA = manager.StartFromHotkeyAsync(a);
+        var nextB = manager.StartFromHotkeyAsync(b);
+        try { Assert.IsTrue(manager.StopFromHotkey(a)); }
+        finally { finish.TrySetResult(); }
+        await Task.WhenAll(first, second, nextA, nextB).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(1, runsA);
+        Assert.AreEqual(2, runsB);
+    }
+
     private static ScriptRunManager CreateManager(
         ContentAssetViewModel asset,
         Func<ContentAssetViewModel, GraphWorkspaceReadModel, CancellationToken, Task<GraphExecutionResult>> runOnce) =>

@@ -16,7 +16,12 @@ public sealed record GraphCallEdge(
     GraphCallKind Kind,
     string TargetId,
     string? TargetAssetId,
-    string? TargetGraphId);
+    string? TargetGraphId)
+{
+    // Keep disabled references in caller lists for rename, delete and export.
+    // They are not execution dependencies until re-enabled.
+    public bool Disabled { get; init; }
+}
 
 public sealed record GraphFunctionTarget(
     string Id,
@@ -208,6 +213,7 @@ public sealed class GraphDependencyIndex
 
             foreach (var edge in edges)
             {
+                if (edge.Disabled) continue;
                 if (string.IsNullOrWhiteSpace(edge.TargetGraphId))
                 {
                     issues.Add(Error(
@@ -413,8 +419,8 @@ internal sealed class GraphDependencyIndexBuilder
                             GraphCallKind.Function,
                             targetId,
                             target?.OwnerAssetId,
-                            target?.Graph.Id));
-                        if (target is null)
+                            target?.Graph.Id) { Disabled = node.Disabled });
+                        if (target is null && !node.Disabled)
                             issues.Add(InvalidCallIssue(asset.Id, graph.Id, node.Id, "函数", targetId));
                     }
                     else if (string.Equals(node.NodeTypeKey, "custom_event_call", StringComparison.OrdinalIgnoreCase))
@@ -428,8 +434,8 @@ internal sealed class GraphDependencyIndexBuilder
                             GraphCallKind.CustomEvent,
                             targetId,
                             target?.OwnerAssetId,
-                            target?.Graph.Id));
-                        if (target is null)
+                            target?.Graph.Id) { Disabled = node.Disabled });
+                        if (target is null && !node.Disabled)
                             issues.Add(InvalidCallIssue(asset.Id, graph.Id, node.Id, "自定义事件", targetId));
                     }
                 }

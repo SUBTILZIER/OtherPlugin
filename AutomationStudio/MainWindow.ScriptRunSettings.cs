@@ -8,28 +8,36 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
+    private readonly PublishedWorkspace _published = new();
+
+    private ContentAssetViewModel? PublishedFor(ContentAssetViewModel? asset) =>
+        _restoredWorkspace || _recoveryPending ? null : _published.Enabled(asset);
+
     private void RunOptions_Opened(object sender, RoutedEventArgs e)
     {
         var asset = _activeContentAsset;
+        EditRunSettingsItem.IsEnabled = asset is { IsPractice: false };
         StepStartItem.InputGestureText = ShortcutText(EditorShortcutAction.StepDebug);
         RunSelectedItem.InputGestureText = ShortcutText(EditorShortcutAction.RunFromSelection);
         RunSelectedItem.IsEnabled = !IsExecuting && _activeAssetController?.ActiveItem is { Kind: GraphAssetKind.EventGraph, EntryRole: GraphEntryRole.MainEvent } &&
             _editorService.Nodes.Count(n => n.IsSelected && n.CanBreak && !n.Disabled) == 1;
-        RunConfiguredItem.IsEnabled = !IsExecuting && asset is { Kind: ContentAssetKind.Script, IsScriptEnabled: true };
-        RunConfiguredItem.Header = asset?.IsScriptEnabled == true
-            ? $"按已保存配置运行 · {asset.RunSummary}" : "按配置运行（请先启用脚本）";
+        var saved = PublishedFor(asset);
+        RunConfiguredItem.IsEnabled = !IsExecuting && saved is not null;
+        RunConfiguredItem.Header = saved is not null
+            ? $"运行正式版本 · {saved.RunSummary}" : "运行正式版本（需开启快捷键响应并保存）";
+        RunConfiguredItem.ToolTip = "执行上次保存的图表和循环配置，不使用未保存改动。";
     }
 
     private void ActiveScriptSettings_Click(object sender, RoutedEventArgs e)
     {
-        if (!IsExecuting && _activeContentAsset is { Kind: ContentAssetKind.Script } asset)
+        if (!IsExecuting && _activeContentAsset is { Kind: ContentAssetKind.Script, IsPractice: false } asset)
             ShowScriptProperties(asset);
     }
 
     private async void RunConfigured_Click(object sender, RoutedEventArgs e)
     {
         if (IsExecuting || _executionController.IsManualDebugRunning || _scriptRunManager.IsAnyHotkeyRunActive ||
-            _activeContentAsset is not { Kind: ContentAssetKind.Script, IsScriptEnabled: true } asset)
+            PublishedFor(_activeContentAsset) is not { } asset)
             return;
 
         await _scriptRunManager.StartConfiguredAsync(asset);
@@ -46,7 +54,7 @@ public partial class MainWindow
 
     private bool ShowScriptProperties(ContentAssetViewModel asset)
     {
-        if (asset.Kind != ContentAssetKind.Script)
+        if (asset.Kind != ContentAssetKind.Script || asset.IsPractice)
             return false;
 
         asset.RunSettings.Normalize();
@@ -78,18 +86,21 @@ public partial class MainWindow
 
         var previous = asset.RunSettings;
         bool wasDirty = asset.IsDirty;
+        var existingDraft = RunEditFor(asset);
+        _pendingRunSettings.Remove(asset);
         asset.RunSettings = newSettings;
         asset.IsDirty = true;
         if (!TryCheckpointWorkspace(showPrompt: true))
         {
+            if (existingDraft != null) _pendingRunSettings.AddOrUpdate(asset, existingDraft);
             asset.RunSettings = previous;
             asset.IsDirty = wasDirty;
             return false;
         }
         UpdateEditorSessionChrome();
-        RememberRunEdit(asset, null);
+        RefreshRunEditBadge();
         RefreshScriptPropertiesSummaries(asset);
-        SetStatus($"已应用脚本属性：{asset.Name} · 保存全部后写入正式库");
+        SetStatus($"已应用「{asset.Name}」的编辑设置，保存全部后更新热键和正式版本。");
         return true;
     }
 
@@ -117,8 +128,18 @@ public partial class MainWindow
     private void RefreshScriptHotkeys()
     {
         var refreshResult = _scriptHotkeyService.Refresh(
-            _recoveryPending || _restoredWorkspace ? [] : ContentBrowserItems,
+            _recoveryPending || _restoredWorkspace ? [] : _published.Bindings(ContentBrowserItems),
             asset => _scriptRunManager.IsHotkeyRunActive(asset));
+
+        foreach (var asset in ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script))
+        {
+            var saved = PublishedFor(asset);
+            bool configured = saved?.RunSettings.StartHotkey.IsConfigured == true;
+            bool listening = configured && _scriptHotkeyService.IsListeningForStart(saved!);
+            asset.UpdateResponse(listening ? saved!.RunSettings.StartHotkey.ToString() : null, configured && !listening);
+        }
+
+        if (AssetsMaximized) RefreshAssetDetails();
 
         foreach (string conflict in refreshResult.Conflicts)
             Logging.Logger.Warn(conflict);
@@ -159,6 +180,8 @@ public partial class MainWindow
             return;
         }
 
+        var working = ContentBrowserItems.FirstOrDefault(a => a.Id == trigger.Asset.Id);
+        if (!ReferenceEquals(PublishedFor(working), trigger.Asset) || _projectBusy || _executionController.IsManualDebugRunning) return;
         PlayHotkeyTone(800, 150);
         _ = _scriptRunManager.StartFromHotkeyAsync(trigger.Asset);
     }
@@ -177,23 +200,27 @@ public partial class MainWindow
         });
     }
 
-    private async Task<GraphWorkspaceReadModel?> CompileScriptAssetForRunAsync(ContentAssetViewModel asset, CancellationToken ct)
+    private Task<GraphWorkspaceReadModel?> CompileScriptAssetForRunAsync(ContentAssetViewModel asset, CancellationToken ct)
     {
-        CommitInspectorAndSnapshotAllSessions();
         ct.ThrowIfCancellationRequested();
-        var result = _assetCompileCoordinator.CompileAsset(asset, commitSessions: false);
-        foreach (var item in ContentBrowserItems.Where(item => result.ChangedAssetIds.Contains(item.Id)))
-            item.IsDirty = true;
-        SyncAffectedEditorSessions(result);
-
-        if (!HandleCompileResult(result, showPrompt: false))
-            return null;
-
-        if (!TryCheckpointWorkspace(showPrompt: false)) return null;
-        UpdateGraphSectionVisibility();
-        UpdateEditorSessionChrome();
-        await Task.CompletedTask;
-        return result.ReadModel;
+        var build = _published.Prepare(asset);
+        if (build is null)
+        {
+            SetStatus("正式版本已变化，请重新启动脚本。");
+            return Task.FromResult<GraphWorkspaceReadModel?>(null);
+        }
+        var preflight = build.Success ? build.ReadModel?.ConfiguredPlan(asset.Id) : null;
+        var issues = build.Issues.Concat(preflight?.Issues ?? []).Distinct().ToArray();
+        if (preflight?.Success != true || issues.Length != 0)
+        {
+            ShowIssues(issues, "正式版本 · 运行前检查");
+            foreach (var issue in issues)
+            {
+                if (issue.Severity == GraphValidationSeverity.Error) Logging.Logger.Error(issue.Message);
+                else Logging.Logger.Warn(issue.Message);
+            }
+        }
+        if (preflight?.Success != true) SetStatus("正式版本检查失败，详情见「问题」。");
+        return Task.FromResult(preflight?.Success == true ? build.ReadModel : null);
     }
-
 }

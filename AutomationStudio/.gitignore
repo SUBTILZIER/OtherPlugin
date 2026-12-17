@@ -1,6 +1,7 @@
 bin/
 obj/
 Tests/CodexSmoke/
+Tests/**/TestResults/
 .idea/
 .codegraph/
 Packaging/.cache/

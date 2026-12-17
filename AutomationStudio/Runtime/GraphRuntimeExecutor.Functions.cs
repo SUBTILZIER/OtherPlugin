@@ -103,7 +103,9 @@ public sealed partial class GraphRuntimeExecutor
         {
             string entryPinName = MapParameterPin(input.TargetPinName, callNode.Parameters, entryNode.Parameters, connectedPins);
             connectedPins.Add(entryPinName);
-            if (callerContext.TryResolveConnectionRaw(callerPlan, input, out object value))
+            if (input.TargetPinKind == PinKind.Boolean)
+                childContext.Set(entryNode.Id, entryPinName, callerContext.ReadBoolean(callerPlan, callNode, input.TargetPinName, false));
+            else if (callerContext.TryResolveConnectionRaw(callerPlan, input, out object value))
                 childContext.Set(entryNode.Id, entryPinName, value);
         }
 
@@ -117,8 +119,12 @@ public sealed partial class GraphRuntimeExecutor
         // Read while the return step owns the evaluation scope. The caller copies
         // these results, not a second random sample, when the chain has ended.
         foreach (var input in plan.Index.GetNonExecutionInputs(node.Id))
-            if (context.TryResolveConnectionRaw(plan, input, out object value))
+        {
+            if (input.TargetPinKind == PinKind.Boolean)
+                context.Set(node.Id, "__return_" + input.TargetPinName, context.ReadBoolean(plan, node, input.TargetPinName, false));
+            else if (context.TryResolveConnectionRaw(plan, input, out object value))
                 context.Set(node.Id, "__return_" + input.TargetPinName, value);
+        }
         context.Set(node.Id, "__returned", true);
         return NodeExecutionResult.Ok(string.Empty, null);
     }
@@ -248,7 +254,7 @@ public sealed partial class GraphRuntimeExecutor
     {
         string value = parameter.DefaultValue ?? string.Empty;
         var type = GraphParameterDefinition.PinFor(parameter.Type);
-        if (ArrayKinds.IsArray(type))
+        if (GraphParameterDefinition.UsesVariableParser(type))
         {
             try { return RuntimeVariables.Parse(new(parameter.Name, Type: type, Literal: value)); }
             catch (FormatException e) { throw new PureNodeEvaluationException(e.Message); }

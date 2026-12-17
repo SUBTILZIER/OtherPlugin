@@ -126,7 +126,7 @@ public sealed class SettingsWindow : Window
         var interfacePage = new StackPanel();
         interfacePage.Children.Add(BuildPageHeader("外观", "选择亮暗风格，直接预览画布、连线和属性面板。"));
         var windowPage = new StackPanel();
-        windowPage.Children.Add(BuildPageHeader("窗口行为", "控制关闭窗口后的运行策略"));
+        windowPage.Children.Add(BuildPageHeader("运行与窗口", "设置记录保留的步数和关闭窗口后的行为。"));
         var shortcutPage = BuildShortcutPage();
 
         var pageHost = new Border
@@ -156,8 +156,8 @@ public sealed class SettingsWindow : Window
         themeRows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _darkThemeRadio = new WpfRadioButton { GroupName = "Appearance", IsChecked = _draft.ThemeMode == AppThemeMode.Dark };
         _lightThemeRadio = new WpfRadioButton { GroupName = "Appearance", IsChecked = _draft.ThemeMode == AppThemeMode.Light };
-        _darkThemeCard = BuildThemeChoiceCard("暗色", "夜幕", _darkSample, _darkThemeRadio);
-        _lightThemeCard = BuildThemeChoiceCard("亮色", "瓷白", _lightSample, _lightThemeRadio);
+        _darkThemeCard = BuildThemeChoiceCard("暗色", "深石墨", _darkSample, _darkThemeRadio);
+        _lightThemeCard = BuildThemeChoiceCard("亮色", "浅石墨", _lightSample, _lightThemeRadio);
         Grid.SetColumn(_lightThemeCard, 2);
         themeRows.Children.Add(_darkThemeCard);
         themeRows.Children.Add(_lightThemeCard);
@@ -320,14 +320,13 @@ public sealed class SettingsWindow : Window
         {
             Margin = new Thickness(0, 12, 0, 0),
         };
-        AddPresetButton(presetRow, "靛蓝", "#637FF1");
-        AddPresetButton(presetRow, "天青", "#429BE3");
-        AddPresetButton(presetRow, "薄荷", "#54C9B8");
-        AddPresetButton(presetRow, "青柠", "#87BE68");
-        AddPresetButton(presetRow, "琥珀", "#EBA74A");
-        AddPresetButton(presetRow, "珊瑚", "#F37D78");
-        AddPresetButton(presetRow, "藤紫", "#AD8AF1");
-        AddPresetButton(presetRow, "石墨", "#76849E");
+        AddPresetButton(presetRow, "石墨", "#383D43");
+        AddPresetButton(presetRow, "海蓝", "#226392");
+        AddPresetButton(presetRow, "松石", "#087B72");
+        AddPresetButton(presetRow, "松绿", "#28754E");
+        AddPresetButton(presetRow, "苔青", "#6A793E");
+        AddPresetButton(presetRow, "赭金", "#AC7326");
+        AddPresetButton(presetRow, "豆沙", "#9D5B67");
         accentCardBody.Children.Insert(0, presetRow);
         var accentHelp = new TextBlock
         {
@@ -343,9 +342,15 @@ public sealed class SettingsWindow : Window
         canvas.Children.Add(AppearanceChoice("节点色彩", _draft.NodeTint,
             selected => _draft.NodeTint = selected, "柔和", "标准", "鲜明"));
         interfacePage.Children.Add(canvas);
+        var trace = AppearanceChoice("记录上限", (TraceCapacity)_draft.TraceLimit,
+            selected => _draft.TraceLimit = (int)selected, "500", "2,000", "5,000", "10,000");
+        trace.ToolTip = "全部运行共享上限（步）。超出后移除最旧步骤，固定的快照不受影响。";
+        var retention = BuildFlatSection("运行记录", "全部批次共享上限。达到上限后，移出最早的步骤；固定快照不受影响。", out var retentionBody);
+        retentionBody.Children.Add(trace);
+        windowPage.Children.Add(retention);
         var hideExamples = new System.Windows.Controls.CheckBox
         {
-            Content = "在资产浏览器隐藏「演示案例」及其内容",
+            Content = "在资产浏览器隐藏内置案例入口（不影响帮助中心）",
             IsChecked = _draft.HideDemoFolder, Margin = new Thickness(0, 16, 0, 0)
         };
         hideExamples.Click += (_, _) =>
@@ -354,22 +359,6 @@ public sealed class SettingsWindow : Window
             UpdateApplyButtonState();
         };
         interfacePage.Children.Add(hideExamples);
-        var restoreExamples = new WpfButton
-        {
-            Content = "恢复缺失的内置案例", Margin = new Thickness(0, 8, 0, 0),
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
-            ToolTip = "只补回缺失的内置案例，不覆盖现有内容"
-        };
-        restoreExamples.Click += (_, _) =>
-        {
-            if (Owner is MainWindow studio)
-            {
-                restoreExamples.Content = studio.RestoreLessons();
-                hideExamples.IsChecked = _draft.HideDemoFolder = false;
-                UpdateApplyButtonState();
-            }
-        };
-        interfacePage.Children.Add(restoreExamples);
 
         var closeSection = BuildFlatSection("关闭窗口时", "选择点击右上角关闭按钮后的行为。", out var closeSectionBody);
         _closeMinimizeRadio = BuildOptionRadio(
@@ -581,6 +570,8 @@ public sealed class SettingsWindow : Window
         };
         return card;
     }
+
+    private enum TraceCapacity { Small = 500, Standard = 2000, Large = 5000, Extended = 10000 }
 
     private FrameworkElement AppearanceChoice<T>(string title, T current, Action<T> change, params string[] labels)
         where T : struct, Enum
@@ -838,7 +829,7 @@ public sealed class SettingsWindow : Window
         SetResource(border, Border.BorderBrushProperty, "EditorPanelBorderBrush");
         var navigation = new StackPanel();
         navigation.Children.Add(CreateCategoryButton("界面", "主题与颜色", "Sun"));
-        navigation.Children.Add(CreateCategoryButton("窗口行为", "关闭与后台运行", "Window"));
+        navigation.Children.Add(CreateCategoryButton("运行与窗口", "运行记录与后台运行", "Window"));
         navigation.Children.Add(CreateCategoryButton("快捷键", "编辑和检查组合键", "Keys"));
         border.Child = navigation;
         return border;
@@ -1071,6 +1062,7 @@ public sealed class SettingsWindow : Window
         bool changed = validColor
             && (_draft.ThemeMode != _baselineSettings.ThemeMode
                 || _draft.HideDemoFolder != _baselineSettings.HideDemoFolder
+                || _draft.TraceLimit != _baselineSettings.TraceLimit
                 || _draft.NodeTint != _baselineSettings.NodeTint
             || _draft.CanvasPattern != _baselineSettings.CanvasPattern
             || _draft.FollowThemeAccent != _baselineSettings.FollowThemeAccent

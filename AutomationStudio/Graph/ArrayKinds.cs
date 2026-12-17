@@ -5,10 +5,12 @@ namespace AutomationStudioWpf.Graph;
 public static class ArrayKinds
 {
     public static IReadOnlyList<PinKind> Typed { get; } =
-        [PinKind.StringArray, PinKind.IntegerArray, PinKind.FloatArray, PinKind.BooleanArray, PinKind.PointArray, PinKind.ColorArray];
+        [PinKind.StringArray, PinKind.IntegerArray, PinKind.FloatArray, PinKind.BooleanArray, PinKind.PointArray, PinKind.ColorArray,
+         PinKind.RectArray, PinKind.ImageArray, PinKind.WindowArray, PinKind.DateTimeArray];
 
     public static bool IsTyped(PinKind kind) => kind is PinKind.StringArray or PinKind.IntegerArray or
-        PinKind.FloatArray or PinKind.BooleanArray or PinKind.PointArray or PinKind.ColorArray;
+        PinKind.FloatArray or PinKind.BooleanArray or PinKind.PointArray or PinKind.ColorArray or
+        PinKind.RectArray or PinKind.ImageArray or PinKind.WindowArray or PinKind.DateTimeArray;
     public static bool IsArray(PinKind kind) => kind == PinKind.Array || IsTyped(kind);
 
     public static PinKind Element(PinKind kind) => kind switch
@@ -19,6 +21,10 @@ public static class ArrayKinds
         PinKind.BooleanArray => PinKind.Boolean,
         PinKind.PointArray => PinKind.Vector2D,
         PinKind.ColorArray => PinKind.Color,
+        PinKind.DateTimeArray => PinKind.DateTime,
+        PinKind.WindowArray => PinKind.Window,
+        PinKind.ImageArray => PinKind.Image,
+        PinKind.RectArray => PinKind.Rect,
         _ => throw new ArgumentException("请先选择数组元素类型。")
     };
 
@@ -30,6 +36,10 @@ public static class ArrayKinds
         PinKind.Boolean => PinKind.BooleanArray,
         PinKind.Vector2D => PinKind.PointArray,
         PinKind.Color => PinKind.ColorArray,
+        PinKind.DateTime => PinKind.DateTimeArray,
+        PinKind.Window => PinKind.WindowArray,
+        PinKind.Image => PinKind.ImageArray,
+        PinKind.Rect => PinKind.RectArray,
         _ => PinKind.Array,
     };
 
@@ -40,6 +50,10 @@ public static class ArrayKinds
         PinKind.BooleanArray => "[true, false, true]",
         PinKind.PointArray => "[[320,180], [640,360]]",
         PinKind.ColorArray => "[\"#4FA3FF\", \"#62DFBC\"]",
+        PinKind.RectArray => "[[10,20,320,240],[-80,40,80,50]]",
+        PinKind.WindowArray => "[\"notepad.exe\",\"explorer.exe\"]",
+        PinKind.ImageArray => "[\"button.png\",\"icon.png\"]",
+        PinKind.DateTimeArray => "[\"2026-01-02T12:00:00Z\",\"2026-01-02T14:30:00Z\"]",
         PinKind.StringArray => "[\"青松\", \"远山\", \"微雨\"]",
         _ => "[1, \"文本\", true]",
     };

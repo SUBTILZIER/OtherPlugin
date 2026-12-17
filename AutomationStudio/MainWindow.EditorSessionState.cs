@@ -51,7 +51,7 @@ public partial class MainWindow
         if (controller?.ActiveItem is { } graph && !controller.IsLoadingGraph) InvalidateGraphFeedback(session, graph.Id);
         controller?.MarkLogicDirty();
         session.ContentAsset.IsDirty = true;
-        ScheduleDraft();
+        if (!session.ContentAsset.IsPractice) ScheduleDraft();
         session.RefreshDirtyState();
         if (ReferenceEquals(session, _activeEditorSession))
             UpdateGraphSectionVisibility();
@@ -63,7 +63,7 @@ public partial class MainWindow
         var controller = GetSessionActiveAssetController(session);
         controller?.MarkLayoutDirty();
         session.ContentAsset.IsDirty = true;
-        ScheduleDraft();
+        if (!session.ContentAsset.IsPractice) ScheduleDraft();
         session.RefreshDirtyState();
         if (ReferenceEquals(session, _activeEditorSession))
             UpdateGraphSectionVisibility();
@@ -182,8 +182,9 @@ public partial class MainWindow
     private bool SaveAllAssets()
     {
         CommitAllSessionsToAssets(applyInspectorForActive: true);
-        if (!PersistIncludingRunEdits())
+        if (!ConfirmSavePractices() || !PersistIncludingRunEdits())
             return false;
+        _trash?.CompleteSave();
         _draftTimer.Stop();
         _savedStructure = WorkspaceKeys().ToArray();
         if (_restoredWorkspace)
@@ -195,16 +196,18 @@ public partial class MainWindow
         foreach (var item in ContentBrowserItems
                      .Where(asset => asset.Kind != ContentAssetKind.Folder)
                      .SelectMany(asset => asset.EventGraphs.Concat(asset.Functions))
-                     .Concat(GraphListItems)
-                     .Concat(FunctionListItems))
+                     .Concat(_activeContentAsset?.IsPractice == true ? [] : GraphListItems)
+                     .Concat(_activeContentAsset?.IsPractice == true ? [] : FunctionListItems))
         {
             item.IsDirty = false;
         }
 
         foreach (var item in ContentBrowserItems)
             item.IsDirty = false;
-        foreach (var session in _editorSessions)
+        foreach (var session in _editorSessions.Where(s => !s.ContentAsset.IsPractice))
             SyncSessionGraphStateFromAsset(session);
+        foreach (var asset in ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script))
+            RefreshScriptPropertiesSummaries(asset);
         UpdateGraphSectionVisibility();
         UpdateEditorSessionChrome();
         SetStatus($"已保存全部内容资产：{ContentBrowserItems.Count} 个。");
@@ -214,16 +217,96 @@ public partial class MainWindow
     private GraphWorkspaceReadModel? PrepareActiveScriptForRun(ContentAssetViewModel asset)
     {
         CommitInspectorAndSnapshotAllSessions();
-        if (!HasCompileDirtyAssets())
-        {
-            GraphWorkspaceReadModel cleanReadModel = BuildGraphWorkspaceReadModel();
-            return cleanReadModel.DependencyIndex.FindAsset(asset.Id) is null ? null : cleanReadModel;
-        }
+        var result = ScriptBuild.Prepare(BuildGraphWorkspaceReadModel(), asset.Id);
+        if (!HandleCompileResult(result, showPrompt: false, source: "试跑 · 当前脚本及依赖")) return null;
+        return result.ReadModel;
+    }
 
-        SetStatus("执行前检测到未编译修改，正在自动编译...");
-        return CompileAllAssets(showPrompt: false, out GraphWorkspaceReadModel? compiledReadModel)
-            ? compiledReadModel
-            : null;
+    private void CheckDependencies_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecuting || _assetCompileCoordinator.ResolveActiveAsset() is not { Kind: ContentAssetKind.Script } asset)
+        {
+            SetStatus("请打开要检查的脚本。");
+            return;
+        }
+        if (PrepareActiveScriptForRun(asset) is { } model)
+        {
+            var preflight = new GraphExecutionPreflightService().Prepare(model, asset.Id);
+            ShowIssues(_issues.Concat(preflight.Issues).Distinct().ToArray(), "当前脚本及依赖");
+            SetStatus(preflight.Success
+                ? $"检查通过 · {asset.Name} 及其依赖共 {preflight.Reachability.GraphIds.Count} 张图表。"
+                : "当前脚本的运行前检查失败。");
+        }
+        OpenDrawer(Drawer.Issues, peek: true);
+        ResetIssueFilters();
+    }
+
+    private void CompileWorkspace_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecuting || _isClosing) return;
+        CommitInspectorAndSnapshotAllSessions();
+        if (ConfirmCompile(null)) CompileAllAssets(showPrompt: true, out _);
+    }
+
+    // Preview structural edits using copies only. Losing a connection is never a side
+    // effect of F5, and explicit compiles show which graphs will change before proceeding.
+    private bool ConfirmCompile(ContentAssetViewModel? owner)
+    {
+        try
+        {
+            var source = owner is { IsPractice: true } ? new[] { owner } : ContentBrowserItems.ToArray();
+            var copies = source.Select(a => GraphLibraryMapper.ToContentAssetViewModel(
+                GraphLibraryMapper.ToContentAssetModel(a))).ToArray();
+            var preview = owner is null ? _graphCompileService.Compile(copies) :
+                _graphCompileService.CompileAsset(copies, copies.Single(a => a.Id == owner.Id));
+            if (preview.RemovedConnections == 0) return true;
+            // Report actual endpoints instead of a generic "some links will change".
+            var affected = LostWires(source, copies).Take(6).ToArray();
+            bool practice = owner is { IsPractice: true };
+            using var suspend = _scriptHotkeyService.SuspendTriggers();
+            if (ThemedDialog.ShowCustom(this,
+                $"函数或事件的参数已变化。编译会移除 {preview.RemovedConnections} 条失效连线。\n" +
+                string.Join("\n", affected) + (preview.RemovedConnections > affected.Length ? "\n…" : "") +
+                (practice ? "\n临时练习不留历史。需要保留时请先另存。" : "\n操作前自动备份到「文件 → 保存历史 → 编译前」。"),
+                "确认同步调用节点", MessageBoxImage.Warning,
+                new ThemedDialogButton("同步并编译", MessageBoxResult.Yes),
+                new ThemedDialogButton("取消", MessageBoxResult.Cancel, true)) != MessageBoxResult.Yes) return false;
+            if (!practice) _workspacePersistenceService.Checkpoint(beforeCompile: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"编译预览或备份失败：{ex.Message}");
+            Logger.Error($"已取消同步，原连线保留：{ex.Message}");
+            return false;
+        }
+    }
+
+    private static IEnumerable<string> LostWires(IEnumerable<ContentAssetViewModel> before,
+        IEnumerable<ContentAssetViewModel> after)
+    {
+        var graphs = after.SelectMany(a => a.EventGraphs.Concat(a.Functions))
+            .ToDictionary(g => g.Id, StringComparer.Ordinal);
+        foreach (var asset in before)
+        foreach (var graph in asset.EventGraphs.Concat(asset.Functions))
+        {
+            if (!graphs.TryGetValue(graph.Id, out var copy) ||
+                copy.Graph.Connections.Count >= graph.Graph.Connections.Count) continue;
+            var kept = copy.Graph.Connections.Select(c =>
+                (c.SourceNodeId, c.SourcePinName, c.TargetNodeId, c.TargetPinName)).ToHashSet();
+            string Label(string nodeId, string pin)
+            {
+                var node = graph.Graph.Nodes.FirstOrDefault(n => n.Id == nodeId);
+                if (node == null) return nodeId;
+                string name = node.InputParameters.Concat(node.OutputParameters)
+                    .FirstOrDefault(p => p.Id == pin)?.Name ?? pin;
+                return $"{node.Title} {node.NodeNumber} · {name}";
+            }
+            foreach (var c in graph.Graph.Connections)
+                if (!kept.Contains((c.SourceNodeId, c.SourcePinName, c.TargetNodeId, c.TargetPinName)))
+                    yield return $"{asset.Name} / {graph.Name}：{Label(c.SourceNodeId, c.SourcePinName)} → " +
+                        Label(c.TargetNodeId, c.TargetPinName);
+        }
     }
 
     private bool CompileActiveAsset(bool showPrompt)
@@ -238,7 +321,11 @@ public partial class MainWindow
             return false;
         }
 
-        var result = _assetCompileCoordinator.CompileAsset(targetAsset, commitSessions: true);
+        CommitInspectorAndSnapshotAllSessions();
+        if (!ConfirmCompile(targetAsset)) return false;
+        var result = targetAsset.IsPractice
+            ? _graphCompileService.CompileAsset([targetAsset], targetAsset)
+            : _assetCompileCoordinator.CompileAsset(targetAsset, commitSessions: false);
         foreach (var item in ContentBrowserItems.Where(item => result.ChangedAssetIds.Contains(item.Id)))
             item.IsDirty = true;
         SyncAffectedEditorSessions(result);
@@ -273,12 +360,12 @@ public partial class MainWindow
         return result.Success;
     }
 
-    private bool HandleCompileResult(GraphCompileResult result, bool showPrompt)
+    private bool HandleCompileResult(GraphCompileResult result, bool showPrompt, string source = "编译")
     {
         foreach (string repairMessage in result.RepairMessages)
             Logger.Info($"编译修复：{repairMessage}");
 
-        ShowIssues(result.Issues, "编译");
+        ShowIssues(result.Issues, source);
         foreach (var issue in result.Issues)
         {
             if (issue.Severity == GraphValidationSeverity.Error)
@@ -361,16 +448,6 @@ public partial class MainWindow
             sessionItem.IsPublicToLibrary = assetItem.IsPublicToLibrary;
             sessionItem.Name = assetItem.Name;
         }
-    }
-
-    private bool HasCompileDirtyAssets()
-    {
-        return ContentBrowserItems
-            .Where(asset => asset.Kind != ContentAssetKind.Folder)
-            .SelectMany(asset => asset.EventGraphs.Concat(asset.Functions))
-            .Concat(GraphListItems)
-            .Concat(FunctionListItems)
-            .Any(item => item.IsCompileDirty);
     }
 
     private void UpdateCompileButtonState()

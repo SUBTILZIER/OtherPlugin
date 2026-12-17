@@ -10,63 +10,22 @@ public partial class MainWindow
 {
     private HelpCenter? _helpCenter;
     private Lesson? _menuLesson;
-    private string? _lessonLoadError;
-
-    private bool HiddenLesson(ContentAssetViewModel asset) =>
-        _appSettings.HideDemoFolder && (asset.Id == DemoLibrary.RootId ||
-            GetContentBrowserIndex().IsInScope(asset, DemoLibrary.RootId));
-
-    private int InstallLessons(bool organizeLegacy)
+    private void SeparateLegacyLessons(bool fromDisk, IReadOnlySet<string>? pending = null)
     {
         try
         {
-            _lessonLoadError = null;
-            bool first = !ContentBrowserItems.Any(a => a.Id == DemoLibrary.RootId);
-            var additions = DemoLibrary.Missing(ContentBrowserItems);
-            foreach (var asset in additions) ContentBrowserItems.Add(asset);
-            if (organizeLegacy && first)
-            {
-                int archived = DemoLibrary.ArchiveLegacy(ContentBrowserItems, _graphLibraryService.LibraryPath);
-                if (archived > 0) SetStatus($"已整理 {archived} 个原有资产至演示案例 / 旧版保留。保存全部后生效。");
-            }
-            return additions.Count(a => !a.IsFolder);
+            int removed = LessonUpgrade.Separate(ContentBrowserItems, fromDisk ? _graphLibraryService.LibraryPath : null, pending);
+            if (removed > 0)
+                SetStatus($"已将 {removed} 个未修改的内置案例迁到独立案例库，个人改动已保留。保存全部后生效。");
         }
         catch (Exception ex)
         {
-            _lessonLoadError = ex.Message;
-            Logging.Logger.Warn("载入演示案例：" + ex.Message);
-            SetStatus("演示案例未完整载入，可从帮助中心恢复。");
-            return 0;
+            Logging.Logger.Warn("保留旧版案例：" + ex.Message);
+            SetStatus("未完成旧版案例整理，已保留原始资产。");
         }
     }
 
-    internal string RestoreLessons()
-    {
-        if (IsExecuting || _isClosing || _recoveryPending) return "请在工作台空闲时恢复";
-        int count = InstallLessons(false);
-        RefreshContentBrowserViews();
-        if (count > 0) TryCheckpointWorkspace(showPrompt: false);
-        return _lessonLoadError is null ? count > 0 ? $"已补回 {count} 个案例" : "所有案例均已就绪" : "恢复失败：" + _lessonLoadError;
-    }
-
-    internal void BrowseLessons()
-    {
-        if (IsExecuting) throw new InvalidOperationException("请先停止执行。");
-        if (_appSettings.HideDemoFolder)
-        {
-            _appSettings.HideDemoFolder = false;
-            QueueLayoutSave();
-        }
-        if (!ContentBrowserItems.Any(a => a.Id == DemoLibrary.RootId)) RestoreLessons();
-        var folder = ContentBrowserItems.FirstOrDefault(a => a.Id == DemoLibrary.RootId && a.IsFolder)
-            ?? throw new InvalidOperationException(_lessonLoadError ?? "请在设置中恢复案例库。");
-        if (_focusMode) ToggleFocusMode();
-        OpenDrawer(Drawer.Assets);
-        SetContentSearch();
-        folder.IsTreeExpanded = true;
-        EnterContentFolder(folder);
-        ContentBrowserListBox.Focus();
-    }
+    internal void BrowseLessons() => ShowShelf(false);
 
     internal void SwitchHelpTheme() => ThemeToggle_Click(this, new RoutedEventArgs());
 
@@ -115,7 +74,7 @@ public partial class MainWindow
         var node = _activeEditorSession?.Nodes.FirstOrDefault(n => n.IsSelected);
         if (node is not null && NodePresentationCatalog.TryGet(node.NodeKind, out _))
             HelpWindow().ReadNode(node.NodeKind, node);
-        else if (Lessons.All.FirstOrDefault(l => l.AssetId == _activeContentAsset?.Id) is { } lesson)
+        else if (ActiveLesson is { } lesson)
             HelpWindow().ReadLesson(lesson);
         else HelpWindow().Home();
     }
@@ -124,25 +83,22 @@ public partial class MainWindow
     {
         if (IsExecuting || _isClosing || _projectBusy || _recoveryPending)
             throw new InvalidOperationException("工作台忙，请稍后再打开案例。");
-        var asset = ContentBrowserItems.FirstOrDefault(a => a.Id == lesson.AssetId);
+        var asset = copy ? DemoLibrary.Fresh(lesson) :
+            _editorSessions.Select(s => s.ContentAsset).FirstOrDefault(a => a.PracticeKey == lesson.Key) ??
+            DemoLibrary.Practice(lesson);
         if (copy)
         {
-            asset = DemoLibrary.Fresh(lesson);
-            asset.Name = CreateUniqueContentName(lesson.Title + " · 练习", null);
+            asset.Name = MakeUniqueContentName(lesson.Title + " · 练习", null);
             asset.ParentFolderId = null;
             asset.IsDirty = true;
             ContentBrowserItems.Add(asset);
+            RememberAdded([asset], "复制演示案例");
+            ShowPersonalAssets();
             SetContentSearch();
             EnterContentFolder(null);
         }
-        else if (asset is null)
-        {
-            RestoreLessons();
-            asset = ContentBrowserItems.FirstOrDefault(a => a.Id == lesson.AssetId);
-        }
-        if (asset is null) throw new InvalidOperationException(_lessonLoadError ?? "缺少演示案例。");
         var session = OpenOrActivateAsset(asset, asset.EventGraphs.First(), GraphAssetKind.EventGraph);
-        if (copy) TryCheckpointWorkspace(showPrompt: true);
+        if (copy && !TryCheckpointWorkspace(showPrompt: true)) return;
         if (session.SurfaceContext is { } context)
         {
             context.FitGraphToView();
@@ -153,7 +109,90 @@ public partial class MainWindow
                 context.Surface.RevealNode(node);
             }
         }
-        SetStatus("已打开 " + asset.Name + " · 试跑一次后在日志中核对结果。");
+        SetStatus("已打开 " + asset.Name + (copy ? " · 副本默认停用，请保存全部。" : " · 临时练习，按 F5 手动试跑。"));
+    }
+
+    private Lesson? ActiveLesson => Lessons.All.FirstOrDefault(l => l.Key == _activeContentAsset?.PracticeKey);
+    private void CurrentLesson_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveLesson is { } lesson) HelpWindow().ReadLesson(lesson);
+    }
+
+    private void KeepPractice_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecuting || _activeEditorSession is not { ContentAsset.IsPractice: true } session) return;
+        CommitSessionToAsset(session, applyInspector: true);
+        PromotePractice(session);
+        RefreshContentBrowserViews();
+        LocateContentAsset(session.ContentAsset);
+        UpdateEditorSessionChrome();
+        TryShowActiveScriptPropertiesInInspector();
+        if (TryCheckpointWorkspace(showPrompt: true))
+            SetStatus("已另存为用户脚本，按 Ctrl+S 写入正式版本。");
+    }
+
+    private void PromotePractice(EditorSessionViewModel session)
+    {
+        var asset = session.ContentAsset;
+        if (!asset.IsPractice) return;
+        var lesson = Lessons.All.FirstOrDefault(l => l.Key == asset.PracticeKey);
+        asset.PracticeKey = null;
+        asset.Name = MakeUniqueContentName(lesson is not null && asset.Name == "练习 · " + lesson.Title
+            ? lesson.Title : asset.Name, null);
+        asset.IsScriptEnabled = false;
+        asset.RunSettings = new ScriptRunSettings();
+        asset.IsDirty = true;
+        ContentBrowserItems.Add(asset);
+        RememberAdded([asset], "另存临时练习");
+        RememberRecent(asset);
+    }
+
+    private IEnumerable<EditorSessionViewModel> EditedPractices() =>
+        _editorSessions.Where(s => s.ContentAsset.IsPractice && (s.IsDirty || s.ContentAsset.IsDirty));
+
+    private bool ConfirmSavePractices()
+    {
+        var edited = EditedPractices().ToList();
+        if (edited.Count == 0) return true;
+        var answer = ThemedDialog.ShowCustom(this,
+            $"{edited.Count} 个临时练习有改动。是否另存为停用的个人脚本？原版案例不受影响。",
+            "保存全部", MessageBoxImage.Question,
+            new ThemedDialogButton("另存并保存", MessageBoxResult.Yes, true),
+            new ThemedDialogButton("只保存我的资产", MessageBoxResult.No),
+            new ThemedDialogButton("取消", MessageBoxResult.Cancel));
+        if (answer == MessageBoxResult.Cancel) return false;
+        if (answer == MessageBoxResult.Yes)
+        {
+            foreach (var session in edited) PromotePractice(session);
+            RefreshContentBrowserViews();
+            TryShowActiveScriptPropertiesInInspector();
+        }
+        return true;
+    }
+
+    private bool ConfirmClosePractice(EditorSessionViewModel session)
+    {
+        if (!session.ContentAsset.IsPractice || !(session.IsDirty || session.ContentAsset.IsDirty) || _loadingWorkspace || _isClosing) return true;
+        var choice = ThemedDialog.ShowCustom(this, $"「{session.ContentAsset.Name}」的修改只在本页保留。", "关闭临时练习",
+            MessageBoxImage.Question, new ThemedDialogButton("另存到我的资产", MessageBoxResult.Yes, true),
+            new ThemedDialogButton("放弃练习", MessageBoxResult.No), new ThemedDialogButton("取消", MessageBoxResult.Cancel));
+        if (choice == MessageBoxResult.Yes) { PromotePractice(session); RefreshContentBrowserViews(); }
+        return choice is MessageBoxResult.Yes or MessageBoxResult.No;
+    }
+
+    private void ResetPractice_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecuting || _activeEditorSession is not { } session || ActiveLesson is not { } lesson) return;
+        if (ThemedDialog.Show(this, "放弃本次练习的改动，重新打开内置原版？", "还原案例",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        try
+        {
+            var clean = DemoLibrary.Practice(lesson);
+            CloseEditorSessionCore(session, discardPractice: true);
+            var opened = OpenOrActivateAsset(clean);
+            opened.SurfaceContext?.FitGraphToView();
+        }
+        catch (Exception ex) { SetStatus($"还原失败：{ex.Message}"); }
     }
 
     internal void AddFromHandbook(NodeKind kind)

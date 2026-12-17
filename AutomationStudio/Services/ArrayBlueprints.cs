@@ -6,9 +6,6 @@ namespace AutomationStudioWpf.Services;
 /// Callers put each expansion inside one GraphCommandService transaction.</summary>
 internal static class ArrayBlueprints
 {
-    internal static PinViewModel? Output(NodeBaseViewModel node) =>
-        node.OutputPins.FirstOrDefault(p => ArrayKinds.IsArray(p.Kind));
-
     internal static PinKind ArrayType(PinViewModel pin)
     {
         var type = ArrayKinds.Hint(pin);

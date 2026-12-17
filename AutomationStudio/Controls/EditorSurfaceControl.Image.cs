@@ -71,7 +71,7 @@ public partial class EditorSurfaceControl
             ? Visibility.Visible : Visibility.Collapsed;
         var binding = node is VariableNodeViewModel { IsWrite: false } read && DefinitionFor(read.Binding) is not null
             ? null : NodePickBinding.Describe(node);
-        ParameterPickButton.Visibility = node is not FindImageNodeViewModel && binding.HasValue
+        ParameterPickButton.Visibility = node is not FindImageNodeViewModel && binding.HasValue && binding.Value.Purpose != PickPurpose.Color
             ? Visibility.Visible : Visibility.Collapsed;
         if (node is not null && binding is { } option)
         {
@@ -111,12 +111,6 @@ public partial class EditorSurfaceControl
         if (IsExecutionFrozen || _displayed is null || NodePickBinding.Describe(_displayed) is not { } option) return;
         _imageTest?.Cancel();
         SurfaceContext?.Pick(_displayed, sender == CaptureRegionButton ? PickPurpose.Region : option.Purpose);
-    }
-
-    private void ConnectImageAction_Click(object sender, RoutedEventArgs e)
-    {
-        if (!IsExecutionFrozen && _displayed is FindImageNodeViewModel find)
-            SurfaceContext?.AttachImageAction(find);
     }
 
     private void MatchSettings_Changed(object sender, RoutedEventArgs e)
@@ -175,9 +169,6 @@ public partial class EditorSurfaceControl
         string target = FindImagePathTextBox.Text.Trim();
         CaptureTemplateButton.Content = string.IsNullOrWhiteSpace(target) ? "屏幕框选" : "重新框选";
         CaptureRegionButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
-        ConnectImageActionButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
-        bool free = find.FindPin("exec_out") is { HasConnection: false };
-        ConnectImageActionButton.IsEnabled = free && (connected || target.Length > 0);
         bool ready = !provided && valid && ValidImageRegion() && target.Length > 0 &&
             (!manual || !string.IsNullOrWhiteSpace(FindImageSourcePathTextBox.Text));
         CaptureTemplateButton.SetResourceReference(BackgroundProperty, target.Length == 0 && !connected ?
@@ -192,7 +183,6 @@ public partial class EditorSurfaceControl
             TestImageButton.ClearValue(ForegroundProperty);
         }
         TestImageButton.ToolTip = provided ? "图片取自上游，请试跑整条流程。" : "只测试当前找图，不触发点击动作。";
-        ConnectImageActionButton.Content = free ? "＋ 添加命中后点击" : "执行输出已有连接";
         ImageHint.Text = !valid ? "相似度应为 1 到 100 的整数。" :
             !ValidImageRegion() ? "范围使用整数坐标，宽度和高度必须为正整数。" :
             provided ? "图片由上游节点提供，需在流程中测试。" :

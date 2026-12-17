@@ -173,6 +173,9 @@ internal sealed partial class FinalCodePreviewGenerator
         {
             GraphParameterType.Boolean => bool.TryParse(fallback, out bool value) && value ? "true" : "false",
             GraphParameterType.Vector2D => FormatVectorDefault(fallback),
+            GraphParameterType.Color => $"Color({Quote(fallback)})",
+            GraphParameterType.Rect => $"Rect({Quote(fallback)})",
+            GraphParameterType.DateTime => $"DateTime({Quote(fallback)})",
             GraphParameterType.Integer or GraphParameterType.Real => fallback,
             _ when ArrayKinds.IsArray(GraphParameterDefinition.PinFor(type)) => fallback,
             _ => Quote(fallback),

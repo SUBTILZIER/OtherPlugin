@@ -218,7 +218,7 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    private void ContentAssetScriptEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
+    private void ContentAssetScriptEnabledCheckBox_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.CheckBox { DataContext: ContentAssetViewModel { Kind: ContentAssetKind.Script } asset } checkBox)
             return;
@@ -271,20 +271,21 @@ public partial class MainWindow
         }
         UpdateEditorSessionChrome();
         UpdateScriptEnabledMenuItem(asset);
-        SetStatus(enabled
-            ? $"已启用脚本热键监听：{asset.Name}"
-            : $"已禁用脚本热键监听：{asset.Name}");
+        RefreshScriptHotkeys();
+        RefreshAssetDetails();
+        SetStatus($"「{asset.Name}」{asset.ScriptEnabledToolTip}" +
+            (!enabled && _published.Find(asset.Id)?.IsScriptEnabled == true ? "保存全部后保留此设置。" : ""));
         return true;
     }
 
     private void UpdateScriptEnabledMenuItem(ContentAssetViewModel? asset)
     {
         bool enabled = asset?.Kind == ContentAssetKind.Script && asset.IsScriptEnabled;
-        ContentBrowserToggleScriptEnabledMenuItem.Header = enabled ? "关闭脚本" : "启用脚本";
+        ContentBrowserToggleScriptEnabledMenuItem.Header = enabled ? "禁止响应全局快捷键" : "开启全局快捷键响应";
         ContentBrowserToggleScriptEnabledMenuItem.IsChecked = enabled;
         ContentBrowserToggleScriptEnabledMenuItem.ToolTip = enabled
             ? "关闭后，该脚本不再监听全局热键。"
-            : "启用后，该脚本才有资格监听全局热键。";
+            : "开启后，监听已保存的启动快捷键。";
     }
 
     private void ContentAssetNameTextBox_KeyDown(object sender, KeyEventArgs e)
@@ -329,6 +330,7 @@ public partial class MainWindow
         var asset = CreateContentAsset(kind, CreateUniqueContentName(namePrefix, _currentContentFolderId));
         asset.ParentFolderId = _currentContentFolderId;
         ContentBrowserItems.Add(asset);
+        RememberAdded([asset], "新建资产");
         asset.IsEditing = true;
         RefreshContentBrowserViews();
         ContentBrowserListBox.SelectedItem = asset;
@@ -384,16 +386,14 @@ public partial class MainWindow
             _currentContentFolderId = null;
         }
 
-        if (_currentContentFolderId is { } folderId && assetById.TryGetValue(folderId, out var target) && HiddenLesson(target))
-            _currentContentFolderId = null;
         ExpandFolderPath(_currentContentFolderId, assetById);
         var folderChildrenByParent = BuildContentChildrenLookup(foldersOnly: true);
 
         _rootContentFolder.ViewDepth = 0;
         _rootContentFolder.IsTreeExpanded = true;
-        _rootContentFolder.HasFolderChildren = folderChildrenByParent[null].Any(item => !HiddenLesson(item));
+        _rootContentFolder.HasFolderChildren = folderChildrenByParent[null].Any();
         ContentFolderItems.ReplaceAll(new[] { _rootContentFolder }
-            .Concat(BuildFolderTree(null, 1, new HashSet<string>(), folderChildrenByParent).Where(item => !HiddenLesson(item))));
+            .Concat(BuildFolderTree(null, 1, new HashSet<string>(), folderChildrenByParent)));
         RefreshContentResults(CurrentContentQuery());
         UpdateContentBreadcrumb();
 
@@ -497,8 +497,7 @@ public partial class MainWindow
         item.RenameError = string.Empty;
         if (!string.Equals(item.Name, newName, StringComparison.Ordinal))
         {
-            item.Name = newName;
-            item.IsDirty = true;
+            ApplyRename(item, newName);
             CheckpointWorkspace();
             SetStatus($"已重命名资产：{newName}");
         }
@@ -553,7 +552,7 @@ public partial class MainWindow
             return;
 
         if (choice == ContentDropAction.Move)
-            MoveContentAsset(source, targetFolderId);
+            RememberMove([source], targetFolderId);
         else if (choice == ContentDropAction.Copy)
         {
             var result = TryCloneContentAssets([source], targetFolderId);
@@ -561,6 +560,7 @@ public partial class MainWindow
                 return;
             foreach (var clone in result.AllClones)
                 ContentBrowserItems.Add(clone);
+            RememberAdded(result.AllClones, "复制资产");
         }
 
         RefreshContentBrowserViews();
@@ -573,6 +573,7 @@ public partial class MainWindow
     {
         try
         {
+            CommitInspectorAndSnapshotAllSessions();
             return _assetCloneService.CloneTree(sources, ContentBrowserItems, targetFolderId);
         }
         catch (Exception ex)

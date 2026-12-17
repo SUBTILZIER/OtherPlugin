@@ -34,6 +34,99 @@ public sealed class RuntimeContext : IDisposable
     internal HashSet<string> ActiveLoops { get; } = new(StringComparer.Ordinal);
     internal NodeKind? LoopSignal { get; set; }
 
+    // Only values produced in the body expire. Inputs evaluated before the loop
+    // and the variable store belong to the enclosing execution context.
+    private sealed class IterationFrame(string loopId, IterationFrame? parent)
+    {
+        internal string Id { get; } = loopId;
+        internal IterationFrame? Parent { get; } = parent;
+        internal HashSet<string> Writes { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, object>? Previous { get; set; }
+    }
+
+    private IterationFrame? _iteration;
+
+    // A backwards execution wire or ToDo can also form a loop without a
+    // loop node. Start tracking lazily at potential return points, not on
+    // ordinary straight-line scripts. Stamps are local to this context.
+    private long _clock;
+    private Dictionary<string, long>? _writes;
+    private Dictionary<string, (long Start, long End)>? _jumpResults;
+
+    private void Store(string key, object value)
+    {
+        _values[key] = value;
+        if (_writes != null) _writes[key] = ++_clock;
+    }
+
+    internal long MarkOutputBoundary()
+    {
+        _writes ??= new(StringComparer.Ordinal);
+        return ++_clock;
+    }
+
+    internal void DiscardSince(long start, long end = long.MaxValue)
+    {
+        lock (_gate)
+        {
+            if (_writes == null) return;
+            foreach (var pair in _writes)
+            {
+                if (pair.Value <= start || pair.Value > end) continue;
+                _values.Remove(pair.Key);
+                _writes.Remove(pair.Key);
+            }
+        }
+    }
+
+    internal long BeginReturnTarget(string id)
+    {
+        _jumpResults ??= new(StringComparer.Ordinal);
+        if (_jumpResults.Remove(id, out var prior)) DiscardSince(prior.Start, prior.End);
+        return MarkOutputBoundary();
+    }
+
+    internal void EndReturnTarget(string id, long start) => _jumpResults![id] = (start, _clock);
+
+    internal void EnterLoop(string id) => _iteration = new IterationFrame(id, _iteration);
+
+    internal void LeaveLoop()
+    {
+        var inner = _iteration!;
+        _iteration = inner.Parent;
+        // The final inner results are valid in this outer pass, never the next one.
+        _iteration?.Writes.UnionWith(inner.Writes);
+    }
+
+    internal void PrepareIteration(bool hasCondition)
+    {
+        BeginDataEvaluation();
+        var frame = _iteration!;
+        lock (_gate)
+        {
+            // Do not let a condition itself read the previous body's transient
+            // values. Only retain a copy when a condition could end the loop here.
+            foreach (var key in frame.Writes)
+                if (_values.Remove(key, out var value) && hasCondition)
+                    (frame.Previous ??= new(StringComparer.Ordinal))[key] = value;
+            frame.Writes.Clear();
+        }
+    }
+
+    internal void FinishCondition(bool exit)
+    {
+        var frame = _iteration!;
+        if (frame.Previous is not { Count: > 0 } prior) return;
+        lock (_gate)
+        {
+            // When no new body runs, completion still exposes the last actual pass.
+            if (exit)
+                foreach (var (key, value) in prior)
+                    if (_values.TryAdd(key, value)) frame.Writes.Add(key);
+            prior.Clear();
+        }
+    }
+
     // Only immutable literal lists are cached. Wired arrays (including reads
     // of variables written by the loop body) are still resolved for each step.
     private Dictionary<(PinKind Type, string Text), ArrayValue>? _arrays;
@@ -58,7 +151,14 @@ public sealed class RuntimeContext : IDisposable
     {
         lock (_gate)
         {
-            _values[MakeKey(nodeId, pinName)] = value;
+            var key = MakeKey(nodeId, pinName);
+            Store(key, value);
+            if (_iteration is { } frame)
+            {
+                // The loop controls its own index, element and count. A nested
+                // loop's control pins are outputs of its parent's body.
+                (nodeId == frame.Id ? frame.Parent : frame)?.Writes.Add(key);
+            }
         }
     }
 
@@ -181,7 +281,10 @@ public sealed class RuntimeContext : IDisposable
                 if (ReferenceEquals(pair.Value, RemovedValueMarker))
                     _values.Remove(pair.Key);
                 else
-                    _values[pair.Key] = pair.Value;
+                {
+                    Store(pair.Key, pair.Value);
+                    _iteration?.Writes.Add(pair.Key);
+                }
             }
         }
 
@@ -300,6 +403,25 @@ public sealed class RuntimeContext : IDisposable
 
         point = default;
         return false;
+    }
+
+    internal bool ReadBoolean(GraphExecutionPlan plan, GraphRuntimeNode node, string pinName, bool fallback)
+    {
+        if (!TryResolveInputRaw(plan, node, pinName, out object raw, out bool wired))
+        {
+            if (!wired) return fallback;
+            var source = plan.Index.GetInputConnection(node.Id, pinName);
+            var producer = source == null ? null : plan.Index.GetNode(source.SourceNodeId);
+            string label = pinName switch
+            {
+                "condition" when node.NodeKind != NodeKind.WhileLoop => "判断条件",
+                "condition" or "end_condition" => "结束条件",
+                _ => "布尔输入"
+            };
+            throw new PureNodeEvaluationException($"「{node.Title}」的{label}已连接，但「{producer?.Title ?? "上游"}」本次未提供布尔值。请检查执行顺序、分支与循环连线。");
+        }
+        return raw is bool value ? value :
+            throw new PureNodeEvaluationException($"「{node.Title}」的输入 {pinName} 不是布尔值。");
     }
 
     public bool TryResolveBoolInput(GraphExecutionPlan plan, GraphRuntimeNode node, string pinName, out bool value)

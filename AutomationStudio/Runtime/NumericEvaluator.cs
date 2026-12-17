@@ -15,14 +15,10 @@ internal static class NumericEvaluator
         // an execution result that may not exist on this branch.
         if (node.NodeKind is NodeKind.SelectInteger or NodeKind.SelectFloat)
         {
-            bool takeA;
-            if (!context.TryResolveBoolInput(plan, node, "condition", out takeA, out var wired))
-            {
-                if (wired) throw Error(node, "条件已连接，但上游没有提供布尔值。");
-                double fallback = node.NumericInputs?.GetValueOrDefault("condition", 1) ?? 1;
-                if (spec.Arguments[0].Check(fallback) is { } issue) throw Error(node, issue);
-                takeA = fallback == 1;
-            }
+            double fallback = node.NumericInputs?.GetValueOrDefault("condition", 1) ?? 1;
+            if (!plan.Index.HasInputConnection(node.Id, "condition") && spec.Arguments[0].Check(fallback) is { } issue)
+                throw Error(node, issue);
+            bool takeA = context.ReadBoolean(plan, node, "condition", fallback == 1);
             double chosen = Argument(plan, node, context, spec.Arguments[takeA ? 1 : 2]);
             context.Set(node.Id, "value", spec.Output == PinKind.Integer ? (object)AsInt(node, chosen) : chosen);
             return true;

@@ -187,6 +187,11 @@ public sealed class ScriptRunSettings
 
     public void Normalize()
     {
+        if (!Enum.IsDefined(LoopMode))
+        {
+            LoopMode = ScriptLoopMode.Count;
+            LoopCount = 1;
+        }
         LoopCount = Math.Max(1, LoopCount);
         DurationHours = Math.Clamp(DurationHours, 0, 999);
         DurationMinutes = Math.Clamp(DurationMinutes, 0, 59);
@@ -218,6 +223,13 @@ public sealed class ContentAssetViewModel : ObservableObject
     private bool _isScriptEnabled = true;
 
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
+
+    // Session-only, never serialized by GraphLibraryMapper. No working script can acquire
+    // practice privileges by importing a crafted display name or ID.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? PracticeKey { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsPractice => PracticeKey is not null;
 
     public string? ParentFolderId
     {
@@ -259,7 +271,7 @@ public sealed class ContentAssetViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(TriggerSummary));
                 OnPropertyChanged(nameof(RunSummary));
-                OnPropertyChanged(nameof(AssetCaption));
+                NotifyResponseChanged();
             }
         }
     }
@@ -294,8 +306,7 @@ public sealed class ContentAssetViewModel : ObservableObject
             bool next = Kind == ContentAssetKind.Script && value;
             if (SetProperty(ref _isScriptEnabled, next))
             {
-                OnPropertyChanged(nameof(ScriptEnabledToolTip));
-                OnPropertyChanged(nameof(AssetCaption));
+                NotifyResponseChanged();
             }
         }
     }
@@ -400,13 +411,42 @@ public sealed class ContentAssetViewModel : ObservableObject
     public bool ShowScriptEnableToggle => Kind == ContentAssetKind.Script;
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public string AssetCaption => !ShowScriptEnableToggle ? KindLabel : !IsScriptEnabled ? "脚本  ·  已禁用" :
+    public string AssetCaption => !ShowScriptEnableToggle ? KindLabel : !IsScriptEnabled ? "禁止响应" :
         RunSettings.StartHotkey.IsConfigured ? $"脚本  ·  {RunSettings.StartHotkey}" : $"脚本  ·  {RunSummary}";
 
+    // Runtime-only: the editor can still be listening to a saved key while the draft changes.
+    private string? _listeningKey;
+    private bool _registrationFailed;
+    internal void UpdateResponse(string? key, bool failed)
+    {
+        if (_listeningKey == key && _registrationFailed == failed) return;
+        _listeningKey = key;
+        _registrationFailed = failed;
+        NotifyResponseChanged();
+    }
+
+    private void NotifyResponseChanged()
+    {
+        OnPropertyChanged(nameof(AssetCaption));
+        OnPropertyChanged(nameof(ResponseLabel));
+        OnPropertyChanged(nameof(ResponseKey));
+        OnPropertyChanged(nameof(ScriptEnabledToolTip));
+    }
+
     [System.Text.Json.Serialization.JsonIgnore]
-    public string ScriptEnabledToolTip => IsScriptEnabled
-        ? "是否启用：已启用。启用后可监听全局热键。"
-        : "是否启用：已禁用。禁用后不会监听全局热键。";
+    public string ResponseLabel => !IsScriptEnabled ? "禁止响应" : _registrationFailed ? "监听失败" :
+        _listeningKey != null ? "响应中" : RunSettings.StartHotkey.IsConfigured ? "待生效" : "未设热键";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ResponseKey => IsScriptEnabled && _listeningKey != null ? _listeningKey :
+        RunSettings.StartHotkey.IsConfigured ? RunSettings.StartHotkey.ToString() : "";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ScriptEnabledToolTip => !IsScriptEnabled ? "已禁止响应全局快捷键，仍可手动试跑。" :
+        _registrationFailed ? "全局快捷键监听失败，请检查热键冲突和日志。" :
+        _listeningKey != null ? $"正在监听全局快捷键 {_listeningKey}，触发时运行已保存的版本。" :
+        RunSettings.StartHotkey.IsConfigured ? "已开启响应，尚未监听。请保存全部并检查热键设置。" :
+        "已开启响应，尚未设置启动快捷键。设置并保存后生效。";
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string TileGlyph => Kind switch

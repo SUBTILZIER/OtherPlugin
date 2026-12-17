@@ -2,10 +2,31 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AutomationStudioWpf.Logging;
+using AutomationStudioWpf.Interaction;
 
 namespace AutomationStudioWpf.Services;
 
-internal sealed record WorkspaceDraft(int Version, DateTime SavedUtc, string BaseHash, GraphLibraryState Library);
+internal sealed record WorkspaceDraft(int Version, DateTime SavedUtc, string BaseHash, GraphLibraryState Library,
+    Dictionary<string, ScriptRunEdit>? PendingRunEdits = null);
+
+internal sealed record WorkspaceRevision(string Path, string Kind, bool IsDraft)
+{
+    public DateTime When => File.GetLastWriteTime(Path);
+    internal WorkspaceDraft Read()
+    {
+        byte[] data = File.ReadAllBytes(Path);
+        if (IsDraft)
+        {
+            var draft = JsonSerializer.Deserialize<WorkspaceDraft>(data);
+            if (draft?.Version != 1 || draft.Library?.ContentAssets is null)
+                throw new InvalidDataException("历史草稿不完整。");
+            return draft;
+        }
+        var state = JsonSerializer.Deserialize<GraphLibraryState>(data);
+        if (state?.ContentAssets is null) throw new InvalidDataException("历史版本为空。");
+        return new WorkspaceDraft(1, When.ToUniversalTime(), "history", state);
+    }
+}
 
 /// <summary>A draft is never read by runners or by GraphLibraryRepository. A save,
 /// discard or later draft invalidates any queued write before it can resurrect a draft.</summary>
@@ -46,20 +67,21 @@ internal sealed class WorkspaceRecoveryStore
         return draft;
     }
 
-    public void Write(GraphLibraryState state) => Write(Interlocked.Increment(ref _revision), state);
+    public void Write(GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending = null) =>
+        Write(Interlocked.Increment(ref _revision), state, pending);
 
-    public Task WriteAsync(GraphLibraryState snapshot)
+    public Task WriteAsync(GraphLibraryState snapshot, Dictionary<string, ScriptRunEdit>? pending = null)
     {
         var revision = Interlocked.Increment(ref _revision);
-        return Task.Run(() => Write(revision, snapshot));
+        return Task.Run(() => Write(revision, snapshot, pending));
     }
 
-    private void Write(long revision, GraphLibraryState state)
+    private void Write(long revision, GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending)
     {
         lock (_gate)
         {
             if (revision != Volatile.Read(ref _revision)) return;
-            var draft = new WorkspaceDraft(1, DateTime.UtcNow, _baseHash, state);
+            var draft = new WorkspaceDraft(1, DateTime.UtcNow, _baseHash, state, pending);
             AtomicJsonFileStore.Write(DraftPath, draft, _options);
         }
     }
@@ -98,6 +120,42 @@ internal sealed class WorkspaceRecoveryStore
                 File.Delete(old);
         }
         catch (Exception ex) { Logger.Warn($"创建保存历史失败：{ex.Message}"); }
+    }
+
+    private string Copies => Path.Combine(Path.GetDirectoryName(DraftPath)!, "Recovery");
+
+    // Separate rotation: an automatic checkpoint must never evict a manually kept
+    // recovery copy, or any of the twelve regular saved versions.
+    private IEnumerable<string> Checkpoints() => !Directory.Exists(Copies)
+        ? [] : Directory.EnumerateFiles(Copies, "safety-*.json")
+            .Where(p => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(p),
+                @"^safety-\d{8}-\d{6}-\d{7}-(compile|restore|delete)-[a-f0-9]{32}\.json$"))
+            .OrderDescending(StringComparer.Ordinal);
+
+    internal void Checkpoint(GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending, bool beforeCompile, bool beforeDelete = false)
+    {
+        var now = DateTime.UtcNow;
+        string reason = beforeDelete ? "delete" : beforeCompile ? "compile" : "restore";
+        string path = Path.Combine(Copies, $"safety-{now:yyyyMMdd-HHmmss-fffffff}-{reason}-{Guid.NewGuid():N}.json");
+        AtomicJsonFileStore.Write(path, new WorkspaceDraft(1, now, _baseHash, state, pending), _options);
+        try
+        {
+            foreach (var old in Checkpoints().Skip(12)) File.Delete(old);
+        }
+        catch (Exception ex) { Logger.Warn($"清理旧保护副本失败：{ex.Message}"); }
+    }
+
+    internal IEnumerable<WorkspaceRevision> Revisions()
+    {
+        foreach (string path in History()) yield return new(path, "保存版本", false);
+        foreach (string path in Checkpoints())
+            yield return new(path, Path.GetFileName(path).Contains("-delete-") ? "删除主图前" :
+                Path.GetFileName(path).Contains("-compile-") ? "编译前" : "恢复前", true);
+        if (Directory.Exists(Copies))
+            foreach (string path in Directory.EnumerateFiles(Copies, "draft-*.json")
+                         .Where(p => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(p),
+                             @"^draft-\d{8}-\d{6}-[a-f0-9]{32}\.json$")).OrderDescending(StringComparer.Ordinal))
+                yield return new(path, "保留的草稿", true);
     }
 
     public IEnumerable<string> History() => !Directory.Exists(HistoryDirectory)

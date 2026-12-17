@@ -31,6 +31,36 @@ internal sealed record ExecutionStep(
 internal sealed class ExecutionJournal
 {
     internal const int Capacity = 500;
+    private int _limit = Capacity;
+    private long _dropped;
+
+    internal int Limit
+    {
+        get { lock (_gate) return _limit; }
+        set
+        {
+            int limit = NormalizeLimit(value);
+            lock (_gate)
+            {
+                if (limit == _limit) return;
+                _limit = limit;
+                Trim();
+                Interlocked.Increment(ref _version);
+            }
+        }
+    }
+
+    internal long Dropped { get { lock (_gate) return _dropped; } }
+    internal static int NormalizeLimit(int limit) => limit is 500 or 2000 or 5000 or 10000 ? limit : 2000;
+
+    private void Trim()
+    {
+        while (_steps.Count > _limit)
+        {
+            _steps.RemoveFirst();
+            _dropped++;
+        }
+    }
     private readonly LinkedList<ExecutionStep> _steps = new();
     private readonly object _gate = new();
     private long _runId;
@@ -50,6 +80,7 @@ internal sealed class ExecutionJournal
         lock (_gate)
         {
             _steps.Clear();
+            _dropped = 0;
             Interlocked.Increment(ref _version);
         }
     }
@@ -76,8 +107,8 @@ internal sealed class ExecutionJournal
                 node.NodeNumber, node.Title, StepState.Running, "", null, TimeSpan.Zero) { Offset = _clock.Elapsed };
             lock (owner._gate)
             {
-                if (owner._steps.Count >= Capacity) owner._steps.RemoveFirst();
                 var handle = owner._steps.AddLast(step with { Sequence = ++owner._sequence, RunStep = ++_step });
+                owner.Trim();
                 Interlocked.Increment(ref owner._version);
                 return handle;
             }

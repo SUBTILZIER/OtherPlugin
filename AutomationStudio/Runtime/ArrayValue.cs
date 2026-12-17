@@ -36,6 +36,7 @@ internal sealed class ArrayValue
     private static object ForJson(object value) => value switch
     {
         Point p => new[] { p.X, p.Y },
+        Rectangle r => new[] { r.X, r.Y, r.Width, r.Height },
         Color c => RuntimeContext.FormatValue(c),
         _ => value
     };
@@ -125,7 +126,11 @@ internal sealed class ArrayValue
                                          item[0].ValueKind == JsonValueKind.Number && item[0].TryGetInt32(out int x) &&
                                          item[1].ValueKind == JsonValueKind.Number && item[1].TryGetInt32(out int y):
                 return new Point(x, y);
-            case PinKind.ColorArray when item.ValueKind == JsonValueKind.String:
+            case PinKind.RectArray when item.ValueKind == JsonValueKind.Array && item.GetArrayLength() == 4 &&
+                                         item.EnumerateArray().All(v => v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out _)):
+                return ReadLiteral(kind, string.Join(",", item.EnumerateArray().Select(v => v.GetRawText())), index);
+            case PinKind.ImageArray or PinKind.WindowArray or PinKind.DateTimeArray or PinKind.ColorArray
+                when item.ValueKind == JsonValueKind.String:
                 return ReadLiteral(kind, item.GetString()!, index);
             default:
                 throw BadItem(kind, index);
@@ -157,6 +162,8 @@ internal sealed class ArrayValue
         (PinKind.IntegerArray, long n) when n >= int.MinValue && n <= int.MaxValue => (int)n,
         (PinKind.FloatArray, double d) when double.IsFinite(d) => d,
         (PinKind.IntegerArray, int) or (PinKind.PointArray, Point)
+            or (PinKind.RectArray, Rectangle) or (PinKind.DateTimeArray, DateTimeOffset)
+            or (PinKind.ImageArray or PinKind.WindowArray, string)
             or (PinKind.BooleanArray, bool) or (PinKind.ColorArray, Color) => raw,
         (PinKind.StringArray, _) => RuntimeContext.FormatValue(raw),
         _ => throw new FormatException($"无效的{VariableBinding.TypeLabel(kind)}元素。")

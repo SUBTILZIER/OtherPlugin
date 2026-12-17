@@ -22,9 +22,9 @@ public partial class MainWindow
     private IEnumerable<string> WorkspaceKeys() => ContentBrowserItems.SelectMany(a =>
         a.EventGraphs.Concat(a.Functions).Select(g => $"{a.Id}/{g.Id}").Prepend($"{a.ParentFolderId}/{a.Kind}/{a.Id}"));
 
-    private bool HasUnsavedAssets() => _restoredWorkspace ||
+    private bool HasUnsavedAssets() => _restoredWorkspace || PendingRunAssets().Any() ||
         ContentBrowserItems.Any(a => a.IsDirty || a.EventGraphs.Concat(a.Functions).Any(g => g.IsDirty)) ||
-        _editorSessions.Any(s => s.GraphListItems.Concat(s.FunctionListItems).Any(g => g.IsDirty)) ||
+        _editorSessions.Any(s => !s.ContentAsset.IsPractice && s.GraphListItems.Concat(s.FunctionListItems).Any(g => g.IsDirty)) ||
         !WorkspaceKeys().SequenceEqual(_savedStructure);
 
     private void InitializeDrafts()
@@ -116,7 +116,10 @@ public partial class MainWindow
                 new ThemedDialogButton("恢复草稿", MessageBoxResult.Yes, recovery.MatchesBase(draft)),
                 new ThemedDialogButton("保留副本", MessageBoxResult.Cancel, !recovery.MatchesBase(draft)),
                 new ThemedDialogButton("放弃草稿", MessageBoxResult.No));
-            if (decision == MessageBoxResult.Yes) RestoreWorkspace(draft.Library);
+            if (decision == MessageBoxResult.Yes)
+            {
+                RestoreDraft(draft);
+            }
             else recovery.Discard(archive: decision != MessageBoxResult.No);
         }
         catch (Exception ex)
@@ -131,13 +134,27 @@ public partial class MainWindow
         }
     }
 
-    private void RestoreWorkspace(GraphLibraryState state)
+    private void RestoreDraft(WorkspaceDraft draft)
+    {
+        RestoreWorkspace(draft.Library, draft.PendingRunEdits?.Keys.ToHashSet(StringComparer.Ordinal));
+        foreach (var asset in ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script))
+            if (draft.PendingRunEdits?.TryGetValue(asset.Id, out var edit) == true &&
+                edit is { Start: not null, Stop: not null })
+                _pendingRunSettings.AddOrUpdate(asset, edit);
+        RefreshRunEditBadge();
+    }
+
+    private void RestoreWorkspace(GraphLibraryState state, IReadOnlySet<string>? pending = null)
     {
         var restored = GraphLibraryService.MapContentLibrary(state);
         _loadingWorkspace = true;
         try
         {
             CloseAllEditorSessions();
+            _trash?.ForgetPending();
+            _assetHistory.Clear();
+            _contentClipboardAssets.Clear();
+            ShowPersonalAssets();
             ContentBrowserItems.Clear();
             foreach (var asset in restored)
             {
@@ -146,7 +163,7 @@ public partial class MainWindow
                     item.IsDirty = item.IsCompileDirty = true;
                 ContentBrowserItems.Add(asset);
             }
-            InstallLessons(organizeLegacy: false);
+            SeparateLegacyLessons(false, pending);
             _restoredWorkspace = true;
             ShowDraftStatus("已恢复 · 未保存");
             _currentContentFolderId = null;
@@ -165,34 +182,50 @@ public partial class MainWindow
         menu.Items.Clear();
         try
         {
-            foreach (var file in _workspacePersistenceService.Recovery.History())
+            foreach (var group in _workspacePersistenceService.Recovery.Revisions().GroupBy(r => r.Kind))
             {
-                var entry = new MenuItem { Header = File.GetLastWriteTime(file).ToString("yyyy-MM-dd  HH:mm:ss"), IsEnabled = !IsExecuting };
-                entry.Click += (_, _) => LoadSavedVersion(file);
-                menu.Items.Add(entry);
+                var category = new MenuItem { Header = $"{group.Key}   ·   {group.Count()}" };
+                foreach (var revision in group)
+                {
+                    var entry = new MenuItem
+                    {
+                        Header = revision.When.ToString("yyyy-MM-dd  HH:mm:ss"),
+                        ToolTip = "仅载入为草稿 · 保存全部后更新正式版本",
+                        IsEnabled = !IsExecuting && !_recoveryPending,
+                    };
+                    entry.Click += (_, _) => LoadSavedVersion(revision);
+                    category.Items.Add(entry);
+                }
+                menu.Items.Add(category);
             }
         }
         catch (Exception ex) { Logger.Warn($"读取保存历史失败：{ex.Message}"); }
         if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "暂无历史版本", IsEnabled = false });
     }
 
-    private void LoadSavedVersion(string file)
+    private void LoadSavedVersion(WorkspaceRevision revision)
     {
-        if (_isClosing || IsExecuting || _recoveryPending) return;
+        if (_isClosing || IsExecuting || _recoveryPending || _projectBusy) return;
         try
         {
-            var state = JsonSerializer.Deserialize<GraphLibraryState>(File.ReadAllBytes(file))
-                ?? throw new InvalidDataException("历史版本为空。");
+            using var suspend = _scriptHotkeyService.SuspendTriggers();
+            var draft = revision.Read();
             CommitInspectorAndSnapshotAllSessions();
-            bool dirty = HasUnsavedAssets() || PendingRunAssets().Any();
+            if (EditedPractices().Any())
+            {
+                SetStatus("请先关闭或另存修改过的临时练习。");
+                return;
+            }
+            bool dirty = HasUnsavedAssets();
             if (ThemedDialog.ShowCustom(this,
-                (dirty ? "将先保存当前修改，再" : "将") + "关闭编辑页，并把所选版本作为未保存草稿打开。\n" +
-                $"版本时间：{File.GetLastWriteTime(file):yyyy-MM-dd HH:mm:ss} · {state.ContentAssets.Count} 个资产",
+                $"{revision.Kind}  ·  {revision.When:yyyy-MM-dd HH:mm:ss}  ·  {draft.Library.ContentAssets.Count} 个资产\n" +
+                (dirty ? "当前未保存的个人修改将保留在「保存历史 → 恢复前」。\n" : "") +
+                "将关闭编辑页，以草稿方式载入。保存全部前，不替换正式库，也不监听脚本热键。",
                 "恢复历史版本", MessageBoxImage.Question,
-                new ThemedDialogButton(dirty ? "保存并恢复" : "载入草稿", MessageBoxResult.Yes, true),
-                new ThemedDialogButton("取消", MessageBoxResult.Cancel)) != MessageBoxResult.Yes) return;
-            if (dirty && !SaveAllAssets()) return;
-            RestoreWorkspace(state);
+                new ThemedDialogButton("载入草稿", MessageBoxResult.Yes),
+                new ThemedDialogButton("取消", MessageBoxResult.Cancel, true)) != MessageBoxResult.Yes) return;
+            if (dirty) _workspacePersistenceService.Checkpoint(beforeCompile: false);
+            RestoreDraft(draft);
             TryCheckpointWorkspace(showPrompt: true);
         }
         catch (Exception ex) { ThemedDialog.Show(this, ex.Message, "恢复失败", MessageBoxButton.OK, MessageBoxImage.Error); }

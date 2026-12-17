@@ -1,46 +1,57 @@
-name: Build AutomationStudio
+name: NodeMeow Windows
 
 on:
   push:
-    branches:
-      - master
-    paths:
-      - 'AutomationStudio/**'
-      - '.github/workflows/build-automationstudio.yml'
+    branches: [main, master]
+    paths: ['AutomationStudio/**', '.github/workflows/build-automationstudio.yml']
   pull_request:
-    branches:
-      - master
-    paths:
-      - 'AutomationStudio/**'
-      - '.github/workflows/build-automationstudio.yml'
+    branches: [main, master]
+    paths: ['AutomationStudio/**', '.github/workflows/build-automationstudio.yml']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    name: Build WPF app
+  windows:
+    name: WPF, offline samples and release checks
     runs-on: windows-latest
-
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: AutomationStudio
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-
-      - name: Restore AutomationStudio
-        working-directory: AutomationStudio
-        run: dotnet restore AutomationStudioWpf.csproj
-
-      - name: Build AutomationStudio
-        working-directory: AutomationStudio
-        run: dotnet build AutomationStudioWpf.csproj --configuration Release --no-restore
-
-      - name: Restore smoke tests
-        working-directory: AutomationStudio/Tests/CodexSmoke
-        run: dotnet restore AutomationStudioSmoke.csproj
-
-      - name: Build smoke tests
-        working-directory: AutomationStudio/Tests/CodexSmoke
-        run: dotnet build AutomationStudioSmoke.csproj --configuration Release --no-restore
+      - name: Build editor
+        run: dotnet build AutomationStudioWpf.csproj -c Release
+      - name: Core tests (including all embedded lesson graphs)
+        run: dotnet test Tests/AutomationStudio.CoreTests/AutomationStudio.CoreTests.csproj -c Release --results-directory ./artifacts/tests --logger "trx;LogFileName=core.trx"
+      - name: WPF editor - variable creation after keyboard and menu deletion
+        timeout-minutes: 3
+        run: dotnet run --project Tests/AutomationStudio.EditorSmoke -c Release
+      - name: Stage self-contained win-x64 without installing or signing
+        run: ./Packaging/build-release.ps1 -AllowUnsigned -SkipInstaller -SkipVerification
+      - name: Verify staged application, Python and offline resources
+        run: |
+          $release = Get-ChildItem Packaging/artifacts/release -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $stage = Join-Path $release.FullName 'stage'
+          $root = Join-Path $env:TEMP ("AutomationStudio.ReleaseVerify/" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory $root -Force | Out-Null
+          Set-Content (Join-Path $root '.automationstudio-release-test') 'AutomationStudio.ReleaseVerify.v1'
+          $report = Join-Path $root 'self-test.json'
+          $proc = Start-Process (Join-Path $stage 'NodeMeow.exe') -ArgumentList "--release-self-test --release-test-root `"$root`" --report `"$report`"" -PassThru -Wait -WindowStyle Hidden
+          New-Item -ItemType Directory ./artifacts/tests -Force | Out-Null
+          if (!(Test-Path $report)) { throw "Missing release test report, exit code $($proc.ExitCode)" }
+          Copy-Item $report ./artifacts/tests/self-test.json
+          $result = Get-Content $report -Raw | ConvertFrom-Json
+          if ($proc.ExitCode -ne 0 -or $result.passed -ne $true) { throw 'Release self-test failed' }
+          & (Join-Path $stage 'Runtime/Python/python.exe') -I -B Tests/Vision/test_matching.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test-results
+          path: AutomationStudio/artifacts/tests/

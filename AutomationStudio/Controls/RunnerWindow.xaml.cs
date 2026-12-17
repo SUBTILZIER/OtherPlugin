@@ -27,16 +27,26 @@ public partial class RunnerWindow : Window
     private bool _closeAfterRun;
     private long _version;
 
-    internal RunnerWindow()
+    private readonly IReadOnlySet<string>? _allowedIds;
+
+    internal RunnerWindow(IReadOnlySet<string>? allowedIds = null)
     {
+        _allowedIds = allowedIds;
         InitializeComponent();
         Icon = WindowIconHelper.AppIcon;
+        _journal.Limit = new AppSettingsService().Load().TraceLimit;
         var ui = new WpfRuntimeUiAdapter(this);
         _python.SetNotificationSink(ui);
         _executor = new GraphRuntimeExecutor(new RuntimeAdapters(_python, ui), NodeRegistry.CreateDefault()) { Journal = _journal };
         LoadScripts();
         _timer.Tick += (_, _) => RefreshTrace();
         Closed += (_, _) => { _timer.Stop(); _python.Dispose(); };
+    }
+
+    internal void EnableSwitchToEditor(Action open)
+    {
+        SwitchToEditor.Visibility = Visibility.Visible;
+        SwitchToEditor.Click += (_, _) => { if (_cancel is null) open(); };
     }
 
     private void SetState(string text, string role)
@@ -62,7 +72,8 @@ public partial class RunnerWindow : Window
         {
             var assets = new GraphLibraryService().LoadContentLibrary().ToArray();
             var index = new ContentBrowserIndex(assets);
-            var entries = assets.Where(a => a.Kind == ContentAssetKind.Script && a.IsScriptEnabled)
+            var entries = assets.Where(a => a.Kind == ContentAssetKind.Script && a.IsScriptEnabled &&
+                    (_allowedIds == null || _allowedIds.Contains(a.Id)))
                 .Select(a => new Entry(a, index.GetContentAssetPath(a).Replace("/", "  /  ")))
                 .OrderBy(a => a.Path, StringComparer.CurrentCultureIgnoreCase).ToArray();
             _model = GraphWorkspaceReadModel.Create(assets);
@@ -72,7 +83,7 @@ public partial class RunnerWindow : Window
             if (entries.Length == 0)
             {
                 SetState("暂无可运行的脚本", "EditorMutedTextBrush");
-                Details.Text = "在编辑器中启用脚本并保存全部，然后刷新此列表。";
+                Details.Text = "在编辑器中开启全局快捷键响应并保存全部，然后刷新此列表。";
                 Footer.Text = "不读取恢复草稿";
                 return;
             }
@@ -114,7 +125,7 @@ public partial class RunnerWindow : Window
         var asset = entry.Script;
         using var cts = new CancellationTokenSource();
         _cancel = cts;
-        Scripts.IsEnabled = RefreshButton.IsEnabled = false;
+        SwitchToEditor.IsEnabled = Scripts.IsEnabled = RefreshButton.IsEnabled = false;
         Stop.IsEnabled = true;
         _journal.Clear();
         _watch.Restart();
@@ -126,7 +137,14 @@ public partial class RunnerWindow : Window
         Details.Text = "";
         try
         {
-            var check = new GraphExecutionPreflightService().Prepare(_model, asset.Id);
+            var build = ScriptBuild.Prepare(_model, asset.Id);
+            if (!build.Success || build.ReadModel is null)
+            {
+                SetState("依赖编译失败", "LogErrorBrush");
+                Details.Text = string.Join("\n", build.Issues.Take(12).Select(i => i.Message));
+                return;
+            }
+            var check = new GraphExecutionPreflightService().Prepare(build.ReadModel, asset.Id);
             if (!check.Success)
             {
                 SetState("执行前检查失败", "LogErrorBrush");
@@ -158,9 +176,9 @@ public partial class RunnerWindow : Window
             _watch.Stop();
             RefreshTrace();
             _cancel = null;
-            Scripts.IsEnabled = RefreshButton.IsEnabled = true;
+            SwitchToEditor.IsEnabled = Scripts.IsEnabled = RefreshButton.IsEnabled = true;
             int count = _journal.Snapshot().Length;
-            Footer.Text = count == 0 ? "未执行任何步骤" : $"记录 {count}{(count == ExecutionJournal.Capacity ? "+" : "")} 步  ·  {(count > 20 ? "显示最近 20 步  ·  " : "")}按执行顺序";
+            Footer.Text = count == 0 ? "未执行任何步骤" : $"共 {count + _journal.Dropped} 步  ·  {(count > 20 ? "显示最近 20 步  ·  " : "")}按执行顺序";
             Stop.Visibility = Visibility.Collapsed;
             RunOnce.Visibility = Visibility.Visible;
             if (_closeAfterRun) _ = Dispatcher.BeginInvoke(Close);
@@ -179,7 +197,7 @@ public partial class RunnerWindow : Window
             .Select(s => $"{s.RunStep}.  {s.Number}  {s.Title}   ·   {(s.State == StepState.Running
                 ? "执行中" : $"{s.Message}   [{s.Duration.TotalMilliseconds:0.##} ms]")}"));
         Details.ScrollToEnd();
-        if (_watch.IsRunning) Footer.Text = $"已记录 {steps.Length} 步  ·  Esc 停止";
+        if (_watch.IsRunning) Footer.Text = $"已记录 {steps.Length + _journal.Dropped} 步  ·  Esc 停止";
     }
 
     private void Stop_Click(object sender, RoutedEventArgs e) => RequestStop();

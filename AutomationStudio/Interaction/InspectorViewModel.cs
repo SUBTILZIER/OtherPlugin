@@ -30,6 +30,7 @@ public sealed class InspectorFieldViewModel : ObservableObject
     }
 
     public string Key { get; }
+    public PinViewModel? ColorPin { get; internal set; }
 
     public string Label { get; }
 

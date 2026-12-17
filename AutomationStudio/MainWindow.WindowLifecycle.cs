@@ -113,7 +113,7 @@ public partial class MainWindow
         if (_activeEditorSession?.SurfaceContext?.Surface is { } layoutSurface)
             NotifyLayoutChanged(layoutSurface);
         LayoutSaveTimer_Tick(null, EventArgs.Empty);
-        if (!HasUnsavedAssets() && !PendingRunAssets().Any()) ClearUnneededDraft();
+        if (!HasUnsavedAssets() && !EditedPractices().Any()) ClearUnneededDraft();
         else
         {
             bool resumeMousePickOnCancel = _mousePickController.IsActive;
@@ -122,7 +122,9 @@ public partial class MainWindow
 
             MessageBoxResult result = ThemedDialog.ShowCustom(
                 this,
-                "当前工作区有未保存的修改。保存将包括已关闭的编辑页和待应用的脚本设置。\n选择「不保存」会放弃草稿，保留上次保存的版本。",
+                "当前工作区有未保存的修改。保存包含已关闭的编辑页和待应用的脚本设置。\n" +
+                (EditedPractices().Any() ? "临时练习未另存的改动将在退出时丢失。\n" : "") +
+                "选择「不保存」会放弃草稿，保留上次保存的版本。",
                 "是否保存",
                 MessageBoxImage.Question,
                 new ThemedDialogButton("保存", MessageBoxResult.Yes, true),

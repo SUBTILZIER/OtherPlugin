@@ -206,6 +206,7 @@ public static class PinCompatibility
     public static bool Accepts(PinKind output, PinKind input) =>
         output == input || (input == PinKind.String && output != PinKind.Execution) ||
         (output == PinKind.Integer && input == PinKind.Float) ||
+        (output == PinKind.String && input is PinKind.Image or PinKind.Window) ||
         (ArrayKinds.IsArray(output) && ArrayKinds.IsArray(input) &&
             (input == PinKind.Array || output == PinKind.Array));
 }

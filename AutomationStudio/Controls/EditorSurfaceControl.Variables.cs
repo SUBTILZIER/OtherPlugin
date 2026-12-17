@@ -3,9 +3,6 @@ using System.Windows.Input;
 using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
-using DragEventArgs = System.Windows.DragEventArgs;
-using DragDropEffects = System.Windows.DragDropEffects;
-using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using Point = System.Windows.Point;
 
 namespace AutomationStudioWpf.Controls;
@@ -13,7 +10,6 @@ namespace AutomationStudioWpf.Controls;
 public partial class EditorSurfaceControl
 {
     private bool _syncVariable;
-    private Point? _variableDown;
     private sealed record TypeChoice(PinKind Kind, string Label);
     private sealed record VariableRow(VariableBinding Binding)
     {
@@ -21,7 +17,7 @@ public partial class EditorSurfaceControl
         public System.Windows.Media.Brush Color => PinBrushes.ForKind(Binding.Type);
         public string Summary => $"{Binding.ScopeLabel} · {VariableBinding.TypeLabel(Binding.Type)}";
         public string Marker => ArrayKinds.IsArray(Binding.Type) ? "[]" : "●";
-        public string Hint => $"{Name}  ·  {Summary}\n{(Binding.Literal.Length > 85 ? Binding.Literal[..85] + "…" : Binding.Literal)}\n双击编辑 · 拖动读取 · Ctrl 拖动写入";
+        public string Hint => $"{Name}  ·  {Summary}\n{(Binding.Literal.Length > 85 ? Binding.Literal[..85] + "…" : Binding.Literal)}\n双击编辑 · 拖动读取 GET · Alt 拖动设置 SET · Esc 取消";
     }
 
     private void InitializeVariables()
@@ -31,6 +27,7 @@ public partial class EditorSurfaceControl
         ElementTypeBox.ItemsSource = ArrayKinds.Typed.Select(t =>
             new TypeChoice(t, VariableBinding.TypeLabel(ArrayKinds.Element(t)))).ToList();
         Loaded += (_, _) => RefreshVariables();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) CancelVariableDrag(); };
         GraphSidebar.IsVisibleChanged += (_, _) => RefreshVariables();
     }
 
@@ -47,17 +44,32 @@ public partial class EditorSurfaceControl
     internal IEnumerable<VariableBinding> AvailableVariables() => Variables().Where(v => v.Name.Length > 0)
         .DistinctBy(v => (v.Scope, v.Type, v.Name.ToUpperInvariant()));
 
+    private void RefreshVariableEntry()
+    {
+        bool hasGraph = SurfaceContext?.ActiveAssetController?.ActiveItem != null;
+        string empty = Session?.ContentAsset.Kind == ContentAssetKind.FunctionLibrary
+            ? "请先新建函数，再添加局部变量。" : "请先打开事件图或函数，再添加变量。";
+        NewVariableButton.IsEnabled = hasGraph;
+        VariableList.IsEnabled = hasGraph;
+        NewVariableButton.ToolTip = hasGraph ? "新建变量 · 选择类型、作用域和初始值" : empty;
+        VariablesHint.Text = hasGraph ? "拖动读取变量，按住 Alt 拖动设置变量。" : empty;
+        VariablesHint.Visibility = hasGraph && VariableList.Items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void RefreshVariables()
     {
+        RefreshColors();
         if (_displayed is IterationNodeViewModel) ResetLoopPreview();
         if (!IsLoaded || Session is null || !GraphSidebar.IsVisible) return;
         var rows = AvailableVariables().Select(v => new VariableRow(v)).ToList();
+        CancelVariableDrag();
         VariableList.ItemsSource = rows;
-        VariablesHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RefreshVariableEntry();
     }
 
     private void DisplayVariable(NodeBaseViewModel? node)
     {
+        VariableColor.Pin = null;
         VariableEditor.Visibility = node is VariableNodeViewModel ? Visibility.Visible : Visibility.Collapsed;
         if (node is not VariableNodeViewModel variable) return;
         var binding = variable.Binding;
@@ -88,6 +100,8 @@ public partial class EditorSurfaceControl
             EditVariableArray.Visibility = ArrayKinds.IsArray(binding.Type) && !linked ? Visibility.Visible : Visibility.Collapsed;
             EditVariableArray.IsEnabled = variable.IsWrite || !defined || DefinitionAction.IsEnabled;
             EditVariableArray.Content = !variable.IsWrite && defined ? "编辑数组初始值…" : "编辑数组元素…";
+            if (binding.Type == PinKind.Color)
+                VariableColor.Pin = variable.FindPin(variable.IsWrite ? "input" : "value");
             ValidateVariable(variable);
         }
         finally { _syncVariable = false; }
@@ -143,55 +157,24 @@ public partial class EditorSurfaceControl
         }
     }
 
-    private void AddVariable(VariableBinding binding, bool write, Point point)
+    private void AddVariable(VariableBinding binding, bool write, Point center, bool fromDrag = false)
     {
-        if (IsExecutionFrozen || SurfaceContext is null || Session is null ||
-            SurfaceContext.ActiveAssetController?.ActiveItem is null) return;
+        if (!CanEditVariables || SurfaceContext is not { } ctx || Session is null) return;
         var node = new VariableNodeViewModel(Session.NodeFactory.CreateNodeId(),
-            write ? NodeKind.SetVariable : NodeKind.GetVariable, binding)
+            write ? NodeKind.SetVariable : NodeKind.GetVariable, binding);
+        node.CenterAt(center);
+        // Only clicks lack a user-chosen point. Never nudge a drag after previewing it.
+        if (!fromDrag)
         {
-            X = point.X - 125, Y = point.Y - 35,
-        };
-        while (Session.Nodes.Any(n => Math.Abs(n.X - node.X) < 55 && Math.Abs(n.Y - node.Y) < 40))
-        {
-            node.X += 24;
-            node.Y += 80;
+            while (Session.Nodes.Any(n => Math.Abs(n.X - node.X) < 55 && Math.Abs(n.Y - node.Y) < 40))
+            {
+                node.X += 24;
+                node.Y += 80;
+            }
         }
-        SurfaceContext.CommandService.Execute("添加变量节点", () => Session.EditorService.AddNode(node));
-        SurfaceContext.SelectNode(node);
-        if (!InspectorOpen) SetPanel(false, true);
-        RefreshVariables();
-    }
-
-    private void VariableRow_Down(object sender, MouseButtonEventArgs e)
-    {
-        _variableDown = e.GetPosition(this);
-        if (e.ClickCount != 2 || sender is not FrameworkElement { DataContext: VariableRow row }) return;
-        _variableDown = null;
-        e.Handled = true;
-        EditDefinition(row.Binding, true);
-    }
-
-    private void VariableRow_Move(object sender, MouseEventArgs e)
-    {
-        if (e.LeftButton != MouseButtonState.Pressed || _variableDown is not { } down || IsExecutionFrozen ||
-            sender is not FrameworkElement { DataContext: VariableRow row } source ||
-            (e.GetPosition(this) - down).Length < SystemParameters.MinimumHorizontalDragDistance) return;
-        _variableDown = null;
-        System.Windows.DragDrop.DoDragDrop(source, row, DragDropEffects.Copy);
-    }
-
-    private void Variable_DragOver(object sender, DragEventArgs e)
-    {
-        e.Effects = !IsExecutionFrozen && e.Data.GetDataPresent(typeof(VariableRow)) ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
-    }
-
-    private void Variable_Drop(object sender, DragEventArgs e)
-    {
-        if (!IsExecutionFrozen && e.Data.GetData(typeof(VariableRow)) is VariableRow row && SurfaceContext is not null)
-            AddVariable(row.Binding, e.KeyStates.HasFlag(DragDropKeyStates.ControlKey),
-                SurfaceContext.ViewportToGraph(e.GetPosition(GraphViewport)));
-        e.Handled = true;
+        ctx.CommandService.Execute("添加变量节点", () => Session.EditorService.AddNode(node));
+        ctx.SelectNode(node);
+        // Opening the inspector can resize and refit the canvas under the pointer.
+        if (!fromDrag && !InspectorOpen) SetPanel(false, true);
     }
 }

@@ -116,6 +116,7 @@ public sealed partial class GraphRuntimeExecutor
         terminalNode = null;
         GraphRuntimeNode? currentNode = firstNode;
         int stepCount = 0;
+        Dictionary<string, long>? visits = null;
 
         while (currentNode is not null)
         {
@@ -132,6 +133,20 @@ public sealed partial class GraphRuntimeExecutor
             {
                 Logger.Error($"执行链超过安全步数 {MaxChainSteps}，疑似执行环路，已停止。");
                 return GraphExecutionResult.Fatal("执行失败：执行链疑似存在环路。");
+            }
+
+            if (plan.Index.CanReenter(currentNode.Id) || state.Debug?.Launch.NodeId == currentNode.Id)
+            {
+                visits ??= new(StringComparer.Ordinal);
+                if (visits.TryGetValue(currentNode.Id, out long prior))
+                {
+                    context.DiscardSince(prior);
+                    // Forget inner joins, otherwise they could erase freshly
+                    // produced values from the beginning of this new pass.
+                    foreach (var pair in visits)
+                        if (pair.Value >= prior) visits.Remove(pair.Key);
+                }
+                visits[currentNode.Id] = context.MarkOutputBoundary();
             }
 
             NodeExecutionResult result = ExecuteNode(plan, currentNode, context, baseDirectory, assets, state, ct);
@@ -201,12 +216,14 @@ public sealed partial class GraphRuntimeExecutor
             return GraphExecutionResult.Fatal(loopMessage);
         }
 
+        long start = context.BeginReturnTarget(jumpTarget.Id);
         try
         {
             return ExecuteFromNode(plan, jumpTarget, context, baseDirectory, assets, state, ct, out _, sourceNode.Id);
         }
         finally
         {
+            context.EndReturnTarget(jumpTarget.Id, start);
             state.ActiveToDoReturnJumps.Remove(jumpKey);
         }
     }
@@ -380,9 +397,7 @@ public sealed partial class GraphRuntimeExecutor
 
     private static NodeExecutionResult ExecuteIfNode(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
     {
-        bool condition = node.ConditionValue;
-        if (context.TryResolveBoolInput(plan, node, "condition", out bool inputCondition))
-            condition = inputCondition;
+        bool condition = context.ReadBoolean(plan, node, "condition", node.ConditionValue);
 
         string nextPin = condition ? "exec_true" : "exec_false";
         Logger.Info($"分支：{(condition ? "True" : "False")}");
@@ -406,18 +421,12 @@ public sealed partial class GraphRuntimeExecutor
         {
             ct.ThrowIfCancellationRequested();
 
-            context.BeginDataEvaluation();
-            bool shouldEnd = node.ConditionValue;
-            if (context.TryResolveBoolInput(plan, node, "end_condition", out bool endCondition))
-                shouldEnd = endCondition;
-
-            if (shouldEnd)
+            if (ShouldExitLoop(plan, node, context, i, i == 0 ? null : i - 1))
             {
                 Logger.Info($"For 循环提前结束：结束条件为真（第 {i} 次）");
                 break;
             }
 
-            context.Set(node.Id, "index", i);
             GraphExecutionResult bodyResult = ExecuteChain(plan, node.Id, "exec_loop_body", context, baseDirectory, assets, state, ct, out _);
             if (!bodyResult.ContinueExecution)
                 return NodeExecutionResult.Fatal(bodyResult.Message);
@@ -449,15 +458,9 @@ public sealed partial class GraphRuntimeExecutor
         {
             ct.ThrowIfCancellationRequested();
 
-            context.BeginDataEvaluation();
-            bool exit = node.ConditionValue;
-            if (context.TryResolveBoolInput(plan, node, "condition", out bool condition))
-                exit = condition;
-
-            if (exit)
+            if (ShouldExitLoop(plan, node, context, iteration, iteration == 0 ? null : iteration - 1))
                 break;
 
-            context.Set(node.Id, "index", iteration);
             GraphExecutionResult bodyResult = ExecuteChain(plan, node.Id, "exec_loop_body", context, baseDirectory, assets, state, ct, out _);
             if (!bodyResult.ContinueExecution)
                 return NodeExecutionResult.Fatal(bodyResult.Message);
@@ -555,15 +558,11 @@ public sealed partial class GraphRuntimeExecutor
 
     private static bool EvaluateBooleanPure(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context, string mode)
     {
-        bool value = node.Flag;
-        if (context.TryResolveBoolInput(plan, node, "value", out bool inputValue))
-            value = inputValue;
-
         bool result = mode switch
         {
             "and" => ResolveVariadicBoolInputs(plan, node, context, andMode: true),
             "or" => ResolveVariadicBoolInputs(plan, node, context, andMode: false),
-            "not" => !value,
+            "not" => !context.ReadBoolean(plan, node, "value", node.Flag),
             _ => false,
         };
         context.Set(node.Id, "result", result);
@@ -603,20 +602,7 @@ public sealed partial class GraphRuntimeExecutor
         bool result = andMode;
         foreach (var pinName in GetVariadicInputNames(node))
         {
-            bool fallback = GetVariadicBoolDefault(node, pinName);
-            bool value;
-            if (context.TryResolveBoolInput(plan, node, pinName, out bool input, out bool hasConnection))
-            {
-                value = input;
-            }
-            else if (hasConnection)
-            {
-                throw new PureNodeEvaluationException($"纯运算节点输入无值：{node.Title}.{pinName}");
-            }
-            else
-            {
-                value = fallback;
-            }
+            bool value = context.ReadBoolean(plan, node, pinName, GetVariadicBoolDefault(node, pinName));
             result = andMode ? result && value : result || value;
         }
 

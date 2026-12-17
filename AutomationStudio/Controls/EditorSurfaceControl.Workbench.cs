@@ -36,6 +36,7 @@ public partial class EditorSurfaceControl
     internal void UpdateGraphContext()
     {
         if (Session is null) return;
+        RefreshVariableEntry();
         UpdateFirstStep();
         int count = Session.GraphListItems.Count + Session.FunctionListItems.Count;
         if (_graphCount == count) return;

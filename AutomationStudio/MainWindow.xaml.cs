@@ -147,12 +147,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _workspacePersistenceService = new WorkspacePersistenceService(
             _graphLibraryService,
             () => ContentBrowserItems,
-            () => _activeContentAsset?.Id,
+            () => _activeContentAsset is { } selected && ContentBrowserItems.Contains(selected) ? selected.Id : null,
             () =>
             {
+                _published.Publish(ContentBrowserItems);
                 if (_scriptHotkeyService is not null)
                     RefreshScriptHotkeys();
-            });
+            }, () => PendingRunAssets().ToDictionary(a => a.Id, a => RunEditFor(a)!, StringComparer.Ordinal));
         _assetCompileCoordinator = new AssetCompileCoordinator(
             _graphCompileService,
             _workspaceCommitService,
@@ -170,7 +171,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         InitializeServices();
         InitializeEditor();
         InitializeWorkbench();
-        SetupNotifyIcon();
+        if (!ApplicationPaths.IsReleaseTestMode) SetupNotifyIcon();
         UpdateChromeState();
     }
 
@@ -203,7 +204,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (IsExecuting) _journalTimer.Start();
             else _journalTimer.Stop();
             PumpJournal();
-            ClearTraceButton.IsEnabled = !IsExecuting && _steps.Length != 0;
+            ClearTraceButton.IsEnabled = !IsExecuting && (_steps.Length != 0 || _fixedTrace.Length != 0);
             RefreshDebugControls();
             StopExecutionButton.Visibility = IsExecuting ? Visibility.Visible : Visibility.Collapsed;
             StopExecutionButton.ToolTip = isManualDebugRunning && isHotkeyRunActive
@@ -230,6 +231,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void StopExecution_Click(object sender, RoutedEventArgs e)
     {
+        _scriptHotkeyService.CancelQueuedPresses();
         _scriptRunManager.StopAll(ScriptRunStopReason.Toolbar);
         _executionController?.Cancel(ExecutionStopReason.Toolbar);
     }
@@ -237,6 +239,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void OnExecutionStateChanged(bool isRunning) { UpdateExecutionUI(); }
     private void OnScriptRunningStateChanged()
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.InvokeAsync(OnScriptRunningStateChanged);
+            return;
+        }
         if (!_isClosing)
             RefreshScriptHotkeys();
         UpdateExecutionUI();
@@ -294,6 +301,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void SetStatus(string message)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.InvokeAsync(() => SetStatus(message));
+            return;
+        }
         StatusTextBlock.Text = message;
     }
 
@@ -363,21 +375,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         bool hasEditor = _activeEditorSession is not null;
         bool hasGraph = hasEditor && _activeAssetController?.ActiveItem is not null;
         bool script = _activeContentAsset?.Kind == ContentAssetKind.Script;
-        CommandStrip.Visibility = _focusMode && !IsExecuting ? Visibility.Collapsed : Visibility.Visible;
+        if (IsExecuting && AssetsMaximized) SetAssetsMaximized(false);
+        CommandStrip.Visibility = (AssetsMaximized || _focusMode) && !IsExecuting ? Visibility.Collapsed : Visibility.Visible;
         RestoreFocusButton.Visibility = _focusMode ? Visibility.Visible : Visibility.Collapsed;
         RefreshToolDensity();
         GraphTools.Visibility = hasEditor ? Visibility.Visible : Visibility.Collapsed;
         EditorActionToolbarGroup.Visibility = hasEditor || IsExecuting ? Visibility.Visible : Visibility.Collapsed;
         RunOptionsButton.Visibility = RunGraphButton.Visibility = script && !IsExecuting ? Visibility.Visible : Visibility.Collapsed;
+        PracticeStrip.Visibility = !AssetsMaximized && !_focusMode && _activeContentAsset?.IsPractice == true ? Visibility.Visible : Visibility.Collapsed;
+        PracticeStrip.IsEnabled = !IsExecuting;
         RunGraphButton.IsEnabled = script && !IsExecuting;
-        RunGraphButton.ToolTip = $"试跑一次主事件图，不使用循环设置。Esc 停止。    {ShortcutText(Interaction.EditorShortcutAction.TrialRun)}";
+        RunGraphButton.ToolTip = $"试跑当前编辑版本一次（真实执行），不使用循环设置。Esc 停止。    {ShortcutText(Interaction.EditorShortcutAction.TrialRun)}";
         CompileGraphButton.IsEnabled = hasEditor && !IsExecuting;
         AddNodeButton.IsEnabled = hasGraph && !IsExecuting;
         ArrangeButton.IsEnabled = hasGraph && !IsExecuting && _editorService.Nodes.Count >= 2;
         FitButton.IsEnabled = SearchGraphButton.IsEnabled = CodeButton.IsEnabled = hasGraph;
         FileMenuButton.IsEnabled = SaveButton.IsEnabled = NewAssetButton.IsEnabled = RunEditBadge.IsEnabled = !IsExecuting;
-        EditorWindowBar.IsEnabled = AssetsPanel.IsEnabled = EmptyEditorPanel.IsEnabled = !IsExecuting;
-        MousePickButton.IsEnabled = !IsExecuting;
+        PracticeStrip.IsEnabled = EditorWindowBar.IsEnabled = AssetsPanel.IsEnabled = EmptyEditorPanel.IsEnabled = !IsExecuting;
+        AssetPageTab.IsEnabled = MousePickButton.IsEnabled = !IsExecuting;
         FocusButton.IsEnabled = hasEditor;
         PositionText.Text = hasGraph
             ? $"{_activeAssetController!.ActiveItem!.Name}   ·   {_editorService.Nodes.Count} 个节点" : string.Empty;

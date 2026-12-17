@@ -38,7 +38,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         if (!request.Adapters.Mouse.TryGetPosition(out Point point))
         {
             request.Context.Set(request.Node.Id, "result", false);
-            return NodeExecutionResult.Warn("获取鼠标位置失败。");
+            return NodeExecutionResult.Warn("获取鼠标位置失败。请检查桌面是否锁定或远程会话是否断开。");
         }
         request.Context.Set(request.Node.Id, "position", point);
         request.Context.Set(request.Node.Id, "result", true);

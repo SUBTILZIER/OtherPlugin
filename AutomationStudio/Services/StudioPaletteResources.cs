@@ -12,8 +12,8 @@ public sealed class StudioPaletteResources : ResourceDictionary
     internal readonly record struct Appearance(AppThemeMode Mode, string Accent, double Strength,
         CanvasPattern Pattern, NodeTint Tint);
 
-    public StudioPaletteResources() : this(new(AppThemeMode.Dark, AppThemeService.DefaultAccent(AppThemeMode.Dark),
-        .62, CanvasPattern.Dots, NodeTint.Balanced)) { }
+    public StudioPaletteResources() : this(new(AppSettings.DefaultTheme, AppThemeService.DefaultAccent(AppSettings.DefaultTheme),
+        .62, CanvasPattern.Grid, NodeTint.Balanced)) { }
 
     internal StudioPaletteResources(Appearance appearance)
     {

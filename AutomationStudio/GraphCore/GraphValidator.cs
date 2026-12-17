@@ -132,12 +132,16 @@ public sealed class GraphValidator
         ValidateVariables(plan, issues);
         var analysis = new NumericInputAnalysis(plan);
         IterationValidation.Check(plan, analysis, issues);
+        CheckConditionRoutes(plan, issues);
         foreach (var node in plan.Nodes)
         {
             analysis.CheckConsumer(node, issues);
             foreach (var parameter in node.Parameters.Concat(node.OutputParameters))
             {
-                if (GraphParameterDefinition.PinFor(parameter.Type) is var type && ArrayKinds.IsArray(type))
+                if (!Enum.IsDefined(parameter.Type))
+                    issues.Add(Error($"参数「{parameter.Name}」的类型不受当前版本支持。") with { NodeId = node.Id });
+                var type = GraphParameterDefinition.PinFor(parameter.Type);
+                if (GraphParameterDefinition.UsesVariableParser(type))
                 {
                     try { _ = RuntimeVariables.Parse(new(parameter.Name, Type: type, Literal: parameter.DefaultValue)); }
                     catch (FormatException e) { issues.Add(Error($"参数「{parameter.Name}」：{e.Message}") with { NodeId = node.Id }); }
@@ -181,6 +185,60 @@ public sealed class GraphValidator
                     .First(c => incoming.GetValueOrDefault(c.SourceNodeId) > 0).SourceNodeId;
             issues.Add(Error($"纯运算存在数据环路：{plan.Index.GetNode(blocked)?.Title}。请断开循环引用。")
                 with { NodeId = blocked });
+        }
+    }
+
+    // Only flag a concrete split: one incoming execution route produces the
+    // condition and another reaches an entry without it. Calls, arbitrary jumps
+    // and parallel joins are checked at runtime rather than guessed here.
+    private static void CheckConditionRoutes(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
+    {
+        if (plan.Nodes.Any(n => n.NodeKind is NodeKind.ToDo or NodeKind.MultiThread)) return;
+        ILookup<string, GraphRuntimeConnection>? incoming = null;
+        foreach (var node in plan.Nodes)
+        {
+            if (node.Disabled) continue;
+            string? pin = node.NodeKind switch
+            {
+                NodeKind.If or NodeKind.WhileLoop => "condition",
+                NodeKind.ForLoop or NodeKind.ForRange or NodeKind.ForEachLoop => "end_condition",
+                _ => null
+            };
+            if (pin == null) continue;
+            var edge = plan.Index.GetInputConnection(node.Id, pin);
+            for (int i = 0; edge != null && i < 128; i++)
+            {
+                var link = plan.Index.GetNode(edge.SourceNodeId);
+                if (link?.NodeKind is not (NodeKind.Reroute or NodeKind.BooleanNot)) break;
+                edge = plan.Index.GetInputConnection(link.Id, link.NodeKind == NodeKind.Reroute ? "in" : "value");
+            }
+            if (edge == null || plan.Index.GetNode(edge.SourceNodeId) is not { } source ||
+                source.Id == node.Id || NodeTraits.IsPure(source.NodeKind) ||
+                source.NodeKind is NodeKind.FunctionEntry or NodeKind.CustomEvent or NodeKind.Reroute) continue;
+
+            incoming ??= plan.Connections.Where(c => c.TargetPinKind == PinKind.Execution)
+                .ToLookup(c => c.TargetNodeId, StringComparer.Ordinal);
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            var pending = new Stack<string>();
+            pending.Push(node.Id);
+            bool supplied = false, skipped = false;
+            while (pending.TryPop(out var id) && !(supplied && skipped))
+            {
+                if (!visited.Add(id)) continue;
+                if (id == source.Id) { supplied = true; continue; }
+                if (plan.Index.GetNode(id)?.NodeKind is NodeKind.Start or NodeKind.CustomEvent or NodeKind.FunctionEntry)
+                {
+                    skipped = true;
+                    continue;
+                }
+                foreach (var wire in incoming[id]) pending.Push(wire.SourceNodeId);
+            }
+            if (supplied && skipped)
+                issues.Add(Warning($"有执行路径跳过「{source.Title}」后进入「{node.Title}」。条件缺值时将停止，请调整执行线或显式使用变量。")
+                    with { NodeId = node.Id });
+            else if (skipped && !supplied && !incoming.Contains(source.Id))
+                issues.Add(Error($"「{node.Title}」的条件来自「{source.Title}」，但其执行输入未接线。")
+                    with { NodeId = node.Id });
         }
     }
 

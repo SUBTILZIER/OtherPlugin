@@ -47,7 +47,7 @@ public sealed class ValueToolNodeViewModel : NodeBaseViewModel
     public override string RemoveDynamicPinToolTip => "移除最后一个数组元素和连线";
     public override NodeKind NodeKind => Spec.Kind;
     public override string NodeTypeKey => Spec.TypeKey;
-    public override double Width => IsFormat ? 326 : 284;
+    public override double Width => IsFormat ? 326 : NodeKind == NodeKind.MakeColor ? 332 : 284;
     public bool IsFormat => NodeKind == NodeKind.FormatText;
     public override bool CanAddDynamicPin => IsMakeArray ? Fields.Count < ArrayToolCatalog.MaximumPins : Parsed is { Error: null } && Parsed.Names.Count < TextPattern.MaxArguments &&
         Fields.Count < 2 * TextPattern.MaxArguments && Pattern.Length <= TextPattern.MaxLength - 10;
