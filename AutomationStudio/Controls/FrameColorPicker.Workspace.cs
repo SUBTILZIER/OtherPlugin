@@ -24,23 +24,55 @@ public partial class FrameColorPicker
     private readonly MousePickController _screenPicker;
     private readonly CancellationTokenSource _lifetime = new();
     private bool _picking;
+    private Window? _watchOwner;
     private bool _moving;
+
+    // Deactivated also fires during window handoff (Hide / overlay / Show), even
+    // after Show has returned. Only explicit input outside the tool, not a focus
+    // notification, should discard the color being edited.
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _watchOwner = Owner;
+        if (_watchOwner is not null)
+        {
+            _watchOwner.PreviewMouseDown += OwnerPressed;
+            _watchOwner.PreviewKeyDown += OwnerKey;
+        }
+        _anchor.IsVisibleChanged += AnchorChanged;
+    }
+
+    private void OwnerPressed(object sender, MouseButtonEventArgs e)
+    {
+        if (!_picking && IsVisible) Close();
+    }
+
+    private void OwnerKey(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (!_picking && IsVisible && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Close();
+        }
+    }
+
+    private void AnchorChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!_anchor.IsVisible && !_lifetime.IsCancellationRequested) Close();
+    }
 
     protected override void OnClosed(EventArgs e)
     {
+        if (_watchOwner is not null)
+        {
+            _watchOwner.PreviewMouseDown -= OwnerPressed;
+            _watchOwner.PreviewKeyDown -= OwnerKey;
+            _watchOwner = null;
+        }
+        _anchor.IsVisibleChanged -= AnchorChanged;
         _lifetime.Cancel();
         _lifetime.Dispose();
         base.OnClosed(e);
-    }
-
-    protected override void OnDeactivated(EventArgs e)
-    {
-        base.OnDeactivated(e);
-        if (!_picking && IsVisible && !_lifetime.IsCancellationRequested)
-            Dispatcher.InvokeAsync(() =>
-            {
-                if (!IsActive && !_picking && IsVisible) Close();
-            }, DispatcherPriority.Background);
     }
 
     private void MoveWindow(object sender, MouseButtonEventArgs e)
@@ -100,31 +132,44 @@ public partial class FrameColorPicker
 
     internal async Task PickScreenAsync(Func<IReadOnlyList<ScreenPixelSampler>>? capture = null)
     {
-        if (_picking || _screenPicker.IsActive || !IsVisible) return;
+        if (_picking || _screenPicker.IsActive || !IsVisible || _lifetime.IsCancellationRequested ||
+            Owner is not { IsVisible: true } owner) return;
         _picking = true;
         var token = _lifetime.Token;
         try
         {
+            // Hand focus back inside the application before hiding the active
+            // tool window. Otherwise Windows can activate an unrelated window and
+            // deliver Application.Deactivated after the new overlay subscribed.
+            if (IsActive) owner.Activate();
             Hide();
-            await Dispatcher.Yield(DispatcherPriority.Background);
-            if (token.IsCancellationRequested || !Owner.IsVisible) return;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (token.IsCancellationRequested || !owner.IsVisible || !_anchor.IsVisible) return;
             var sample = await _screenPicker.PickColorAsync(token, capture);
             if (sample is { } pixel && !token.IsCancellationRequested)
                 UseColor(Color.FromRgb(pixel.R, pixel.G, pixel.B), FillPercent);
         }
         finally
         {
-            _picking = false;
-            if (!token.IsCancellationRequested && !Dispatcher.HasShutdownStarted)
+            try
             {
-                if (Owner.IsVisible && _anchor.IsVisible)
+                if (!token.IsCancellationRequested && !Dispatcher.HasShutdownStarted)
                 {
-                    Show();
-                    Activate();
-                    Plane.Focus();
+                    // Closing the overlay posts focus changes. Process them while
+                    // dismissal is still suspended, then recheck the original owner.
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    if (!token.IsCancellationRequested && !Dispatcher.HasShutdownStarted)
+                    {
+                        if (owner.IsVisible && _anchor.IsVisible)
+                        {
+                            Show();
+                            if (IsVisible && Activate()) Plane.Focus();
+                        }
+                        else Close();
+                    }
                 }
-                else Close();
             }
+            finally { _picking = false; }
         }
     }
 

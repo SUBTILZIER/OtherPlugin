@@ -8,13 +8,13 @@ namespace AutomationStudio.CoreTests;
 public sealed class DockPairTests
 {
     [TestMethod]
-    public void AllOrdersRemainUniqueAcrossSwapsDropsAndSettingsRoundTrip()
+    public void EachSideCanChooseAnyPanelWithoutChangingItsPeer()
     {
         var panels = Enum.GetValues<Drawer>().Where(DrawerPair.IsPanel).ToArray();
         Assert.AreEqual(4, panels.Length);
         var options = new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } };
         foreach (var left in panels)
-        foreach (var right in panels.Where(r => r != left))
+        foreach (var right in panels)
         {
             var pair = new DrawerPair(left, right);
             var settings = new AppSettings { SplitPanels = pair, PinnedDrawer = Drawer.Split, DrawerSplitFraction = .63 };
@@ -23,8 +23,8 @@ public sealed class DockPairTests
             Assert.AreEqual(pair, read.SplitPanels);
             Assert.AreEqual(Drawer.Split, read.PinnedDrawer);
             Assert.AreEqual(.63, read.DrawerSplitFraction);
-            Assert.AreEqual(pair.Swap(), pair.Place(right, false));
-            Assert.AreEqual(pair.Swap(), pair.Place(left, true));
+            Assert.AreEqual(new DrawerPair(right, right), pair.Place(right, false));
+            Assert.AreEqual(new DrawerPair(left, left), pair.Place(left, true));
             Assert.AreEqual(pair, pair.Swap().Swap());
             Assert.AreEqual(pair, DrawerPair.Default.Drop(left, right, true));
             Assert.AreEqual(pair, DrawerPair.Default.Drop(right, left, false));
@@ -41,7 +41,7 @@ public sealed class DockPairTests
     {
         var legacy = JsonSerializer.Deserialize<AppSettings>("{}")!;
         Assert.AreEqual(new DrawerPair(Drawer.Assets, Drawer.Log), legacy.SplitPanels);
-        foreach (var invalid in new[] { new DrawerPair(Drawer.Log, Drawer.Log), new DrawerPair(Drawer.Split, Drawer.Assets),
+        foreach (var invalid in new[] { new DrawerPair(Drawer.None, Drawer.Log), new DrawerPair(Drawer.Split, Drawer.Assets),
             new DrawerPair(Drawer.Issues, (Drawer)91), default })
         {
             legacy.SplitPanels = invalid;

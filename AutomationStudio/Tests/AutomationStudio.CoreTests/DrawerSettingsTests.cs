@@ -8,11 +8,11 @@ namespace AutomationStudio.CoreTests;
 public sealed class DrawerSettingsTests
 {
     [TestMethod]
-    public void OldLayoutsKeepAutomaticCollapseAndEqualSplit()
+    public void EmptySettingsOpenPinnedEqualSplit()
     {
         var settings = JsonSerializer.Deserialize<AppSettings>("{}")!;
         settings.Normalize();
-        Assert.AreEqual(Drawer.None, settings.PinnedDrawer);
+        Assert.AreEqual(Drawer.Split, settings.PinnedDrawer);
         Assert.AreEqual(.5, settings.DrawerSplitFraction);
     }
 
@@ -39,7 +39,7 @@ public sealed class DrawerSettingsTests
         {
             var settings = new AppSettings { PinnedDrawer = (Drawer)123, DrawerSplitFraction = value };
             settings.Normalize();
-            Assert.AreEqual(Drawer.None, settings.PinnedDrawer);
+            Assert.AreEqual(Drawer.Split, settings.PinnedDrawer);
             Assert.AreEqual(.5, settings.DrawerSplitFraction);
         }
     }

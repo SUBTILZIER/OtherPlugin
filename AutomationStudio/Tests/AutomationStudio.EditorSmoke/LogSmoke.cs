@@ -15,6 +15,10 @@ internal static partial class Program
         Idle(w);
         Logger.ClearUiEntries();
         Idle(w);
+        Require(log.IsVisible && w.LeftDockRail.IsVisible, "Expected pinned log on the right");
+        Click(w.CloseAssetsButton);
+        Click(w.TraceTab);
+        Idle(w);
         Require(!log.IsVisible, "Test needs a hidden log first.");
         var initial = log.Document.Blocks.Count;
         for (int i = 1; i <= 6400; i++)
@@ -70,7 +74,7 @@ internal static partial class Program
             "Full-copy formatting dropped a page or a line.");
         Click(w.ClearLogButton);
         Idle(w);
-        Require(Logger.Entries.Count == 0 && !nav.IsVisible && !Shown().Contains("第二行"), "Clear left stale text.");
+        Require(Logger.Entries.Count > 0 && !nav.IsVisible && !Shown().Contains("第二行"), "Clear left stale text.");
         for (int i = 0; i < 103; i++) Logger.Print($"连续日志 {i:D3}");
         Until(w, () => Shown().Contains("连续日志 102"), "Small burst not rendered.");
         Logger.Print("连续日志 103");

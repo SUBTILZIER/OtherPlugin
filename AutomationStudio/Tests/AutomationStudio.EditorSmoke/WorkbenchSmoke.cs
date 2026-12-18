@@ -61,7 +61,7 @@ internal static partial class Program
             list.SelectedItems.Clear();
             foreach (var item in selection) list.SelectedItems.Add(item);
             Idle(window);
-            Require(list.IsVisible && list.SelectedItems.Count == selection.Length, "Cannot set browser selection.");
+            Require(list.IsVisible && list.SelectedItems.Count == selection.Length, $"Cannot set browser selection: visible={list.IsVisible} active={window.ContentBrowserListBox==list} count={list.SelectedItems.Count}/{selection.Length} items={list.Items.Count} max={window.AssetsMaximized}.");
         }
         foreach (var invalid in new[] { Array.Empty<ContentAssetViewModel>(), [folder], [library], [a.ContentAsset, b.ContentAsset] })
         {

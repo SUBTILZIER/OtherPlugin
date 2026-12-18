@@ -10,11 +10,10 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private bool _refreshingIssues, _showIssueDetails;
 
     private void RefreshIssues()
     {
-        if (_refreshingIssues || !Showing(Drawer.Issues)) return;
+        if (_refreshingIssues) return;
         _refreshingIssues = true;
         try
         {
@@ -42,7 +41,7 @@ public partial class MainWindow
                             issue.AssetId ?? entry.asset?.Id, issue.GraphId, issue.NodeId);
                     }).Where(r => r.Matches(filter)).ToList();
             IssueCount.Text = $"{_issueSource} · {rows.Count} / {_issues.Count} 项";
-            IssueCount.ToolTip = IssueTitle.ToolTip = IssueCount.Text;
+            IssueCount.ToolTip = Bank(Drawer.Issues).Part<System.Windows.Controls.Button>("OutputIssues").ToolTip = IssueCount.Text;
             var previous = (IssueList.SelectedItem as ResultRow)?.Id;
             var selected = rows.FirstOrDefault(row => Equals(row.Id, previous)) ?? rows.FirstOrDefault();
             IssueList.ItemsSource = rows;
@@ -61,6 +60,7 @@ public partial class MainWindow
 
     private void IssuesPanel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Issues));
         IssueQuery.Width = e.NewSize.Width < 480 ? 106 : 158;
         IssueCount.Visibility = VisibleIf(e.NewSize.Width >= 435);
         SetResultLayout(false);
@@ -107,12 +107,14 @@ public partial class MainWindow
 
     private void IssueList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Issues));
         if (!_refreshingIssues) ShowIssueDetails(IssueList.SelectedItem as ResultRow);
     }
 
     private void IssueFilter_Changed(object sender, RoutedEventArgs e)
     {
-        if (!_refreshingIssues && IsLoaded) RefreshIssues();
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Issues));
+        if (!_refreshingIssues && IsLoaded) { RefreshIssues(); QueueLayoutSave(); }
     }
 
     private void ResetIssueFilters()

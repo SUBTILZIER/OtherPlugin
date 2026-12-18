@@ -12,46 +12,52 @@ internal static partial class Program
 {
     private static void CheckDocking(MainWindow w, bool capture)
     {
-        FrameworkElement Panel(Drawer kind) => kind switch
+        static Drawer Group(Drawer panel) => panel == Drawer.Issues ? Drawer.Log : panel;
+        T Part<T>(bool right, string name) where T : class => w.DockPart<T>(right, name);
+        FrameworkElement Panel(bool right, Drawer kind) => Part<FrameworkElement>(right, kind switch
         {
-            Drawer.Assets => w.AssetsPanel, Drawer.Log => w.LogPanel, Drawer.Issues => w.IssuesPanel,
-            Drawer.Trace => w.DiagnosticsPanel, _ => throw new ArgumentException()
-        };
+            Drawer.Assets => "AssetsPanel", Drawer.Log => "LogPanel", Drawer.Issues => "IssuesPanel",
+            Drawer.Trace => "DiagnosticsPanel", _ => throw new ArgumentException()
+        });
         Button Rail(bool right, Drawer panel) =>
-            Visuals<Button>(right ? w.RightDockRail : w.LeftDockRail).Single(b => Equals(b.Tag, panel));
+            Visuals<Button>(right ? w.RightDockRail : w.LeftDockRail).Single(b => Equals(b.Tag, Group(panel)));
         void Choose(bool right, Drawer panel)
         {
             Click(Rail(right, panel));
             Idle(w);
+            if (Group(panel) == Drawer.Log && !Panel(right, panel).IsVisible)
+            {
+                Click(Part<Button>(right, panel == Drawer.Log ? "OutputLog" : "OutputIssues"));
+                Idle(w);
+            }
         }
-        Button CloseFor(Drawer panel) => panel switch
+        Button CloseFor(bool right, Drawer panel) => Part<Button>(right, panel switch
         {
-            Drawer.Assets => w.LibraryShelf.IsVisible ? w.CloseShelf : w.CloseAssetsButton,
-            Drawer.Issues => w.CloseIssuesButton, Drawer.Trace => w.CloseDiagnosticsButton,
-            Drawer.Log => w.CloseLogButton, _ => throw new ArgumentException()
-        };
+            Drawer.Assets => Part<DockPanel>(right, "LibraryShelf").IsVisible ? "CloseShelf" : "CloseAssetsButton",
+            Drawer.Issues => "CloseIssuesButton", Drawer.Trace => "CloseDiagnosticsButton",
+            Drawer.Log => "CloseLogButton", _ => throw new ArgumentException()
+        });
         void Expect(Drawer left, Drawer right)
         {
             Idle(w);
             Require(w.LeftDockRail.IsVisible && w.RightDockRail.IsVisible && w.ContentLogSplitter.IsVisible,
                 "Missing dock split.");
+            foreach (bool side in new[] { false, true })
             foreach (var kind in Enum.GetValues<Drawer>().Where(DrawerPair.IsPanel))
             {
-                var panel = Panel(kind);
-                bool visible = kind == left || kind == right;
-                Require(panel.IsVisible == visible, $"Visibility of {kind} for {left}+{right}.");
-                if (visible)
-                {
-                    var close = CloseFor(kind);
-                    var point = close.TranslatePoint(new Point(0, 0), panel);
-                    Require(close.IsVisible && close.ActualWidth >= 18 && point.Y < 28 &&
-                        point.X >= panel.ActualWidth - 60 && point.X + close.ActualWidth <= panel.ActualWidth + 1,
-                        $"{kind} close misplaced at {point}, width {panel.ActualWidth}.");
-                }
-                if (visible) Require(Grid.GetColumn(panel) == (kind == left ? 0 : 2) && panel.ActualWidth >= 330,
+                var panel = Panel(side, kind);
+                var wanted = side ? right : left;
+                Require(panel.IsVisible == (kind == wanted), $"Visibility of {kind}, right={side} for {left}+{right}.");
+                Require(Selector.GetIsSelected(Rail(side, kind)) == (Group(kind) == Group(wanted)), "Rail selection drifted.");
+                if (kind != wanted) continue;
+                var close = CloseFor(side, kind);
+                var host = Group(kind) == Drawer.Log ? Part<FrameworkElement>(side, "OutputPanel") : panel;
+                var point = close.TranslatePoint(new Point(0, 0), host);
+                Require(close.IsVisible && close.ActualWidth >= 18 && point.Y >= 0 && point.Y < 28 &&
+                    point.X >= host.ActualWidth - 60 && point.X + close.ActualWidth <= host.ActualWidth + 1,
+                    $"{kind} close misplaced at {point}, width {host.ActualWidth}.");
+                Require(panel.ActualWidth >= 330 && (panel.TranslatePoint(new Point(), w.DrawerBody).X > 100) == side,
                     $"Placement of {kind} for {left}+{right}.");
-                Require(Selector.GetIsSelected(Rail(false, kind)) == (kind == left) &&
-                        Selector.GetIsSelected(Rail(true, kind)) == (kind == right), "Rail selection drifted.");
             }
         }
         Point FromDock(double x) => w.DrawerBody.TranslatePoint(new Point(w.DrawerBody.ActualWidth * x, w.DrawerBody.ActualHeight / 2), w);
@@ -79,10 +85,12 @@ internal static partial class Program
         {
             bool right = kind is Drawer.Trace or Drawer.Log;
             Choose(right, kind);
-            var other = Enum.GetValues<Drawer>().Single(p => DrawerPair.IsPanel(p) && p != kind && Panel(p).IsVisible);
-            Click(CloseFor(kind));
+            var peer = Enum.GetValues<Drawer>().Single(p => DrawerPair.IsPanel(p) && Panel(!right, p).IsVisible);
+            var kept = Panel(!right, peer);
+            var closed = Panel(right, kind);
+            Click(CloseFor(right, kind));
             Idle(w);
-            Require(!w.LeftDockRail.IsVisible && Panel(other).IsVisible && !Panel(kind).IsVisible, "Close lost peer: " + kind);
+            Require(!w.LeftDockRail.IsVisible && kept.IsVisible && !closed.IsVisible, "Close lost peer: " + kind);
             Click(w.SplitTab);
             Idle(w);
         }
@@ -124,6 +132,18 @@ internal static partial class Program
         Require(w.DiagnosticSearch.Text == "打印" && w.IssueOnlyErrors.IsChecked == true, "Swap reset filters.");
         Capture(w, "TraceIssues");
         Choose(true, Drawer.Trace);
+        Expect(Drawer.Trace, Drawer.Trace);
+        var firstSearch = Part<TextBox>(false, "DiagnosticSearch");
+        var secondSearch = Part<TextBox>(true, "DiagnosticSearch");
+        Require(firstSearch.Text == "打印" && secondSearch.Text.Length == 0, "Trace search leaked");
+        secondSearch.Text = "运行";
+        Part<ComboBox>(false, "TraceRunPicker").SelectedIndex = 1;
+        Idle(w);
+        Require(firstSearch.Text == "打印" && Part<ComboBox>(true, "TraceRunPicker").SelectedIndex == 0,
+            "Trace filters or batches are coupled");
+        Capture(w, "DualTrace");
+        secondSearch.Clear();
+        Choose(false, Drawer.Issues);
         Expect(Drawer.Issues, Drawer.Trace);
         w.DiagnosticSearch.Clear();
         w.IssueOnlyErrors.IsChecked = false;
@@ -157,7 +177,8 @@ internal static partial class Program
         {
             Drag(w.LogTab, .5);
             Require(!w.LeftDockRail.IsVisible && w.LogPanel.IsVisible && !w.DiagnosticsPanel.IsVisible, "Center merge failed.");
-            Drag(w.IssuesTab, .2);
+            Drag(w.TraceTab, .2);
+            Choose(false, Drawer.Issues);
         }
         else Choose(false, Drawer.Issues);
         Expect(Drawer.Issues, Drawer.Log);
@@ -167,7 +188,7 @@ internal static partial class Program
         w.Height = 540;
         var kinds = Enum.GetValues<Drawer>().Where(DrawerPair.IsPanel).ToArray();
         foreach (var left in kinds)
-        foreach (var right in kinds.Where(r => r != left))
+        foreach (var right in kinds)
         {
             Choose(false, left);
             Choose(true, right);
@@ -207,13 +228,13 @@ internal static partial class Program
         Click(w.PinDrawerButton);
         Click(w.SplitTab);
         Idle(w);
-        if (w.DiagnosticsPanel.IsVisible) Click(w.TraceTab);
-        else Click(w.IssuesTab);
+        if (w.DiagnosticsPanel.IsVisible) Click(w.CloseDiagnosticsButton);
+        else Click(w.CloseIssuesButton);
         Idle(w);
         Require(!w.DrawerBody.IsVisible, "Expected closed drawer for first-drag test.");
         if (!capture)
         {
-            Console.WriteLine("PASS all 12 panel orders, independent issues/trace, filters, swap, asset overlay, 840x540, focus and pin restore");
+            Console.WriteLine("PASS all 16 view combinations, independent issues/trace, filters, swap, asset overlay, 840x540, focus and pin restore");
             return;
         }
         Drag(w.LogTab, .75, true);
@@ -221,6 +242,6 @@ internal static partial class Program
         Drag(w.LogTab, .75);
         Expect(Drawer.Trace, Drawer.Log);
         Console.WriteLine("PASS persisted pinned pair, focus restore and drag from collapsed state");
-        Console.WriteLine("PASS all 12 panel orders, independent issues/trace, filters, swap, drag, Esc, merge, asset overlay, 840x540");
+        Console.WriteLine("PASS all 16 view combinations, independent issues/trace, filters, swap, drag, Esc, merge, asset overlay, 840x540");
     }
 }

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using AutomationStudioWpf.Services;
 using Button = System.Windows.Controls.Button;
@@ -9,12 +10,11 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private bool _updatingContentSearch;
 
     private void InstallContentBrowserSearchBox()
     {
         // 兼容 1.2 选类型时自动写入文本框的 type: 语法，恢复后只显示一次。
-        var saved = ContentBrowserQuery.Parse(_appSettings.ContentBrowserFilter, _appSettings.ContentBrowserTypeFilter);
+        var saved = ContentBrowserQuery.Parse(Bank(Drawer.Assets).Filter, Bank(Drawer.Assets).TypeFilter);
         ContentSearchInput.Text = string.Join(" ", saved.Terms);
         ContentTypeFilter.SelectedIndex = ContentTypeIndex(saved.Kind);
         RememberContentSearch();
@@ -26,8 +26,8 @@ public partial class MainWindow
 
     private void RememberContentSearch()
     {
-        _appSettings.ContentBrowserFilter = ContentSearchInput.Text;
-        _appSettings.ContentBrowserTypeFilter = ContentTypeFilter.SelectedIndex switch
+        Bank(Drawer.Assets).Filter = ContentSearchInput.Text;
+        Bank(Drawer.Assets).TypeFilter = ContentTypeFilter.SelectedIndex switch
         {
             1 => "script", 2 => "function", 3 => "folder", _ => null,
         };
@@ -40,8 +40,9 @@ public partial class MainWindow
 
     private void ContentSearchInput_TextChanged(object sender, TextChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
         if (_updatingContentSearch) return;
-        _appSettings.ContentBrowserFilter = ContentSearchInput.Text;
+        Bank(Drawer.Assets).Filter = ContentSearchInput.Text;
         var query = CurrentContentQuery();
         _updatingContentSearch = true;
         try { ContentTypeFilter.SelectedIndex = ContentTypeIndex(query.Kind); }
@@ -52,6 +53,7 @@ public partial class MainWindow
 
     private void ContentTypeFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
         if (_updatingContentSearch) return;
         var current = CurrentContentQuery();
         SetContentSearch(current.HasInlineType ? string.Join(" ", current.Terms) : ContentSearchInput.Text,
@@ -59,7 +61,7 @@ public partial class MainWindow
     }
 
     private ContentBrowserQuery CurrentContentQuery() =>
-        ContentBrowserQuery.Parse(_appSettings.ContentBrowserFilter, _appSettings.ContentBrowserTypeFilter);
+        ContentBrowserQuery.Parse(Bank(Drawer.Assets).Filter, Bank(Drawer.Assets).TypeFilter);
 
     private void SetContentSearch(string text = "", int index = 0)
     {
@@ -83,7 +85,8 @@ public partial class MainWindow
 
     private void ContentEmptyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (CurrentContentQuery().IsFiltered) ClearContentSearch_Click(sender, e);
+        if (Bank(Drawer.Assets).DirtyOnly) ToggleDirty_Click(sender, e);
+        else if (CurrentContentQuery().IsFiltered) ClearContentSearch_Click(sender, e);
         else NewScriptAsset_Click(sender, e);
     }
 
@@ -125,7 +128,13 @@ public partial class MainWindow
     {
         var index = GetContentBrowserIndex();
         var previous = ContentBrowserListBox.SelectedItems.Cast<ContentAssetViewModel>().ToArray();
-        ContentVisibleItems.ReplaceAll(query.Find(index, _currentContentFolderId));
+        var results = query.Find(index, _currentContentFolderId);
+        bool dirtyOnly = Bank(Drawer.Assets).DirtyOnly;
+        Selector.SetIsSelected(Bank(Drawer.Assets).Part<Button>("DirtyFilter"), dirtyOnly);
+        if (dirtyOnly)
+            results = (query.IsFiltered ? query.Find(index, null) : ContentBrowserItems)
+                .Where(a => !a.IsFolder && a.HasUnsavedChanges).OrderBy(a => a.Name);
+        if (!ContentVisibleItems.SequenceEqual(results)) ContentVisibleItems.ReplaceAll(results);
         if (previous.Length > 0 && ContentBrowserListBox.SelectionMode != System.Windows.Controls.SelectionMode.Single)
         {
             var visible = ContentVisibleItems.ToHashSet();
@@ -138,8 +147,8 @@ public partial class MainWindow
         ContentSearchHint.Visibility = ContentSearchInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearContentSearch.Visibility = query.IsFiltered || ContentSearchInput.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ContentEmptyPanel.Visibility = ContentVisibleItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ContentEmptyText.Text = query.IsFiltered ? "当前目录没有匹配的资产" : "当前目录为空";
-        ContentEmptyButton.Content = query.IsFiltered ? "清除筛选" : "新建脚本";
+        ContentEmptyText.Text = dirtyOnly ? "没有匹配的未保存资产" : query.IsFiltered ? "当前目录没有匹配的资产" : "当前目录为空";
+        ContentEmptyButton.Content = dirtyOnly ? "返回当前目录" : query.IsFiltered ? "清除筛选" : "新建脚本";
     }
 
     private void Asset_ToolTipOpening(object sender, ToolTipEventArgs e)
@@ -149,12 +158,18 @@ public partial class MainWindow
         var text = $"内容 / {GetContentAssetPath(asset).Replace("/", " / ")}";
         if (asset.ShowScriptEnableToggle)
             text += $"\n{asset.SavedRunSummary}  ·  {asset.ScriptEnabledToolTip}";
+        if (asset.ShowDirtyMark) text += "\n有未保存的修改";
         item.SetCurrentValue(FrameworkElement.ToolTipProperty, text);
     }
 
     private void UpdateContentBreadcrumb()
     {
         ContentBreadcrumbBar.Children.Clear();
+        if (Bank(Drawer.Assets).DirtyOnly)
+        {
+            ContentBreadcrumbBar.Children.Add(new TextBlock { Text = "全部未保存", VerticalAlignment = VerticalAlignment.Center });
+            return;
+        }
         var path = new List<ContentAssetViewModel>();
         var id = _currentContentFolderId;
         var visited = new HashSet<string>();

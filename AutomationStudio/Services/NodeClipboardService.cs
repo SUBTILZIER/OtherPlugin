@@ -97,7 +97,8 @@ public sealed class NodeClipboardService
             .GroupBy(node => string.IsNullOrWhiteSpace(node.CustomEventId) ? node.Id : node.CustomEventId!)
             .ToDictionary(
                 group => group.Key,
-                group => nodeIdMap[group.First().Id]);
+                // node_001 etc. repeat across graphs; event IDs must be unique in the script.
+                _ => Guid.NewGuid().ToString("N"));
 
         // 创建新节点
         foreach (var source in _clipboardNodes)
@@ -118,7 +119,8 @@ public sealed class NodeClipboardService
             if (newModel.TargetNodeId is { } oldTarget && nodeIdMap.TryGetValue(oldTarget, out var newTarget))
                 newModel.TargetNodeId = newTarget;
             if (newModel.NodeTypeKey == "custom_event")
-                newModel.CustomEventId = newId;
+                newModel.CustomEventId = customEventIdMap[string.IsNullOrWhiteSpace(source.CustomEventId)
+                    ? source.Id : source.CustomEventId];
             else if (newModel.NodeTypeKey == "custom_event_call" &&
                      !string.IsNullOrWhiteSpace(newModel.CustomEventId) &&
                      customEventIdMap.TryGetValue(newModel.CustomEventId, out var remappedEventId))

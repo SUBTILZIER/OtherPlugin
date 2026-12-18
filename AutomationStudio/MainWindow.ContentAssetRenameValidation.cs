@@ -29,7 +29,6 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private bool _contentAssetRenameValidationInstalled;
     private readonly Dictionary<WpfTextBox, WpfPopup> _contentRenameErrorPopups = [];
 
     private void InstallContentAssetRenameValidation()

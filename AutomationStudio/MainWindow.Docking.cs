@@ -13,7 +13,7 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private bool _rightActive = true;
+    private bool _rightActive;
     private DrawerPair Pair => _appSettings.SplitPanels;
     private bool SplitVisible => !AssetsMaximized && _drawer == Drawer.Split;
     private bool Showing(Drawer kind) => AssetsMaximized ? kind == Drawer.Assets :
@@ -21,21 +21,16 @@ public partial class MainWindow
 
     private static string PanelName(Drawer panel) => panel switch
     {
-        Drawer.Assets => "资产", Drawer.Trace => "运行记录", Drawer.Issues => "问题",
-        Drawer.Log => "日志", _ => ""
+        Drawer.Assets => "内容浏览器", Drawer.Trace => "运行记录", Drawer.Issues => "输出 · 检查结果",
+        Drawer.Log => "输出", _ => ""
     };
 
-    private static readonly Drawer[] DockKinds = [Drawer.Assets, Drawer.Issues, Drawer.Trace, Drawer.Log];
+    private static readonly Drawer[] DockKinds = [Drawer.Assets, Drawer.Trace, Drawer.Log];
     private static Visibility VisibleIf(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
-    private FrameworkElement PanelFor(Drawer panel) => panel switch
-    {
-        Drawer.Assets => AssetsPanel,
-        Drawer.Trace => DiagnosticsPanel,
-        Drawer.Issues => IssuesPanel,
-        Drawer.Log => LogPanel,
-        _ => throw new ArgumentOutOfRangeException(nameof(panel))
-    };
+    private static Drawer Group(Drawer panel) => panel == Drawer.Issues ? Drawer.Log : panel;
+    private DockBank Side(bool right) => right ? _right : _left;
+    private Drawer Channel(Drawer kind, bool right) => kind == Drawer.Log ? Side(right).Channel : kind;
 
     private void InitializeDocking()
     {
@@ -43,11 +38,18 @@ public partial class MainWindow
         RightDockRail.Child = CreateRail(true);
         foreach (var button in new[] { AssetsTab, IssuesTab, TraceTab, LogTab })
             MakeDraggable(button, () => Enum.Parse<Drawer>((string)button.Tag));
-        MakeDraggable(DockedBrowserTitle, () => Drawer.Assets);
-        MakeDraggable(ShelfHeading, () => Drawer.Assets);
-        MakeDraggable(LogHeading, () => Drawer.Log);
-        MakeDraggable(DiagnosticTitle, () => Drawer.Trace);
-        MakeDraggable(IssueTitle, () => Drawer.Issues);
+        EachBank(() =>
+        {
+            var bank = _scope!;
+            var source = bank.Part<Border>("OutputGrip");
+            MakeDraggable(DockedBrowserTitle, () => Drawer.Assets);
+            MakeDraggable(ShelfHeading, () => Drawer.Assets);
+            MakeDraggable(source, () => bank.Channel);
+            MakeDraggable(DiagnosticTitle, () => Drawer.Trace);
+            bank.Root.PreviewMouseDown += (_, _) => ActivateBank(bank);
+            bank.Root.PreviewDragOver += (_, _) => ActivateBank(bank);
+            bank.Root.PreviewDrop += (_, _) => ActivateBank(bank);
+        });
         Deactivated += (_, _) => CancelDockDrag();
         Closed += (_, _) => CancelDockDrag();
     }
@@ -55,9 +57,9 @@ public partial class MainWindow
     private Grid CreateRail(bool right)
     {
         var rail = new Grid();
-        rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5, GridUnitType.Star), MaxHeight = 162 });
+        rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5, GridUnitType.Star), MaxHeight = 131 });
         rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var icons = new UniformGrid { Columns = 1, Rows = 5 };
+        var icons = new UniformGrid { Columns = 1, Rows = 4 };
         rail.Children.Add(icons);
         Button Tool(string glyph, string label)
         {
@@ -79,8 +81,8 @@ public partial class MainWindow
         {
             var button = Tool(kind == Drawer.Assets ? "Folder" : kind.ToString(), PanelName(kind));
             button.Tag = kind;
-            button.Click += (_, _) => ChooseDockPanel(kind, right);
-            MakeDraggable(button, () => kind);
+            button.Click += (_, _) => ChooseDockPanel(Channel(kind, right), right);
+            MakeDraggable(button, () => Channel(kind, right));
             icons.Children.Add(button);
         }
         return rail;
@@ -96,14 +98,13 @@ public partial class MainWindow
         var current = right ? Pair.Right : Pair.Left;
         foreach (var panel in DockKinds)
         {
-            var option = new MenuItem { Header = PanelName(panel), IsChecked = panel == current,
-                InputGestureText = Pair.Contains(panel) && panel != current ? "交换" : "" };
-            option.Click += (_, _) => ChooseDockPanel(panel, right);
+            var option = new MenuItem { Header = PanelName(panel), IsChecked = panel == Group(current) };
+            option.Click += (_, _) => ChooseDockPanel(Channel(panel, right), right);
             menu.Items.Add(option);
         }
         menu.Items.Add(new Separator());
         var solo = new MenuItem { Header = "仅显示此栏" };
-        solo.Click += (_, _) => Solo(current);
+        solo.Click += (_, _) => { ActivateBank(Side(right)); Solo(current); };
         menu.Items.Add(solo);
         menu.IsOpen = true;
     }
@@ -112,22 +113,23 @@ public partial class MainWindow
     {
         if (rail.Child is not Grid grid) return;
         foreach (var button in ((UniformGrid)grid.Children[0]).Children.OfType<Button>())
-            if (button.Tag is Drawer kind) Selector.SetIsSelected(button, kind == current);
+            if (button.Tag is Drawer kind) Selector.SetIsSelected(button, kind == Group(current));
     }
 
     private void RememberDockSide(object sender, MouseButtonEventArgs e)
     {
         if (SplitVisible && e.ChangedButton == MouseButton.Left)
-            _rightActive = e.GetPosition(DrawerBody).X > LeftDockColumn.ActualWidth;
+            ActivateBank(Side(e.GetPosition(DrawerBody).X > LeftDockColumn.ActualWidth));
     }
 
     private void ChooseDockPanel(Drawer panel, bool right)
     {
         if (!SplitVisible) return;
-        _rightActive = right;
+        var bank = Side(right);
+        ActivateBank(bank);
         if ((right ? Pair.Right : Pair.Left) == panel)
         {
-            if (panel == Drawer.Assets && LibraryShelf.IsVisible) ShowPersonalAssets();
+            if (panel == Drawer.Assets && bank.Part<DockPanel>("LibraryShelf").IsVisible) ShowPersonalAssets();
             return;
         }
         PlacePair(Pair.Place(panel, right));
@@ -145,6 +147,7 @@ public partial class MainWindow
     private void SwapDock_Click(object sender, RoutedEventArgs e)
     {
         if (!SplitVisible) return;
+        (_left, _right) = (_right, _left);
         _rightActive = !_rightActive;
         PlacePair(Pair.Swap());
     }
@@ -176,21 +179,32 @@ public partial class MainWindow
         LeftDockColumn.Width = new GridLength(split ? fraction : 1, GridUnitType.Star);
         DrawerSplitColumn.Width = new GridLength(split ? 7 : 0);
         RightDockColumn.Width = split ? new GridLength(1 - fraction, GridUnitType.Star) : new GridLength(0);
-        foreach (var kind in DockKinds)
+        foreach (var bank in new[] { _left, _right })
         {
-            var panel = PanelFor(kind);
-            Grid.SetColumn(panel, split && Pair.Right == kind ? 2 : 0);
-            panel.Margin = new Thickness(split ? 36 : 0, 0, 0, 0);
-            panel.Visibility = VisibleIf(Showing(kind));
+            using var scope = InBank(bank);
+            var kind = Displayed(bank);
+            bool output = kind is Drawer.Log or Drawer.Issues;
+            if (output) bank.Channel = kind;
+            Grid.SetColumn(bank.Root, split && bank == _right ? 2 : 0);
+            bank.Root.Margin = new Thickness(split ? 36 : 0, 0, 0, 0);
+            AssetsPanel.Visibility = VisibleIf(kind == Drawer.Assets);
+            DiagnosticsPanel.Visibility = VisibleIf(kind == Drawer.Trace);
+            IssuesPanel.Visibility = CloseIssuesButton.Visibility = VisibleIf(kind == Drawer.Issues);
+            LogPanel.Visibility = CloseLogButton.Visibility = VisibleIf(kind == Drawer.Log);
+            bank.Part<DockPanel>("OutputPanel").Visibility = VisibleIf(output);
+            Selector.SetIsSelected(bank.Part<Button>("OutputLog"), kind == Drawer.Log);
+            Selector.SetIsSelected(bank.Part<Button>("OutputIssues"), kind == Drawer.Issues);
+            CloseAssetsButton.Visibility = VisibleIf(!AssetsMaximized);
+            BrowserPin.Visibility = VisibleIf(!split && !AssetsMaximized);
+            bank.Root.Visibility = VisibleIf(kind != Drawer.None);
         }
         RefreshRail(LeftDockRail, Pair.Left);
         RefreshRail(RightDockRail, Pair.Right);
-        CloseAssetsButton.Visibility = VisibleIf(!AssetsMaximized);
-        BrowserPin.Visibility = VisibleIf(!split && !AssetsMaximized);
+        UpdateDockFocus();
         Selector.SetIsSelected(AssetsTab, Showing(Drawer.Assets));
         Selector.SetIsSelected(TraceTab, Showing(Drawer.Trace));
         Selector.SetIsSelected(IssuesTab, Showing(Drawer.Issues));
-        Selector.SetIsSelected(LogTab, Showing(Drawer.Log));
+        Selector.SetIsSelected(LogTab, Showing(Drawer.Log) || Showing(Drawer.Issues));
         Selector.SetIsSelected(SplitTab, split);
         if (Showing(Drawer.Issues)) ClearNotice(NoticeKind.Issues);
     }
@@ -279,8 +293,11 @@ public partial class MainWindow
         }
         if (zone == null) return;
         if (zone == 0) { Solo(drag.Panel); return; }
-        _rightActive = zone > 0;
-        PlacePair(Pair.Drop(drag.Previous, drag.Panel, _rightActive));
+        var right = zone > 0;
+        if (DrawerPair.IsPanel(drag.Previous) && _rightActive == right)
+            (_left, _right) = (_right, _left);
+        _rightActive = right;
+        PlacePair(Pair.Drop(drag.Previous, drag.Panel, right));
     }
 
     private bool CancelDockDrag()

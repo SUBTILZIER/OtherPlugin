@@ -102,12 +102,17 @@ internal sealed class WorkspaceRecoveryStore
         }
     }
 
-    public void OnCommitted()
+    public void OnCommitted(bool preserveDraft = false)
     {
         // The formal write has already completed. Losing an optional history
         // entry must not turn a successful save into a reported write failure.
         var previous = _baseHash;
-        try { SetBaseline(); Discard(); }
+        try
+        {
+            Interlocked.Increment(ref _revision);
+            lock (_gate) SetBaseline();
+            if (!preserveDraft) Discard();
+        }
         catch (Exception ex) { Logger.Warn($"正式保存已完成，清理草稿失败：{ex.Message}"); }
         try
         {

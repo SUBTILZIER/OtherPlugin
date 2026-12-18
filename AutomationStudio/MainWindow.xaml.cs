@@ -89,7 +89,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private NodeDragSelectionController _nodeDragSelectionController = null!;
     private InspectorController _inspectorController = null!;
     private PinConnectionController _pinConnectionController = null!;
-    private LogPanelController _logPanelController = null!;
+    private LogPanelController _logPanelController => Bank(Drawer.Log).Log;
     private readonly GraphImportDropController _graphImportDropController;
     private MousePickController _mousePickController = null!;
     private ScriptHotkeyService _scriptHotkeyService = null!;
@@ -98,13 +98,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly HashSet<string> _reportedHookFailures = new(StringComparer.Ordinal);
     private FinalCodePreviewWindow? _finalCodePreviewWindow;
     private ContentAssetViewModel? _activeContentAsset;
-    private string? _currentContentFolderId;
     private Point _contentDragStartPoint;
-    private bool _contentFolderSelectionActive;
-    private bool _contentBrowserContextTargetsAsset;
-    private ContentAssetViewModel? _contentBrowserContextTargetAsset;
     private bool _suppressGraphChangedDirty;
-    private bool _isCommittingContentAssetRename;
     private readonly ContentAssetViewModel _rootContentFolder = new()
     {
         Kind = ContentAssetKind.Folder,
@@ -138,7 +133,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _runtimeAdapters = new Adapters.RuntimeAdapters(_pythonEnvironmentService, wpfRuntimeUi);
         _runtimeExecutor = new Runtime.GraphRuntimeExecutor(_runtimeAdapters, _nodeRegistry) { Journal = _journal };
         InitializeComponent();
-        LogEntryDocumentRenderer.TrackDpi(this, LogRichTextBox);
+        CreateDockBanks();
         // Keep the whole title bar and drawer on screen at the current desktop DPI.
         Width = Math.Min(Width, Math.Max(MinWidth, SystemParameters.WorkArea.Width - 24));
         Height = Math.Min(Height, Math.Max(MinHeight, SystemParameters.WorkArea.Height - 24));
@@ -150,6 +145,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             () => _activeContentAsset is { } selected && ContentBrowserItems.Contains(selected) ? selected.Id : null,
             () =>
             {
+                _savedAssets.Capture(ContentBrowserItems);
                 _published.Publish(ContentBrowserItems);
                 if (_scriptHotkeyService is not null)
                     RefreshScriptHotkeys();
@@ -184,8 +180,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public ObservableCollection<EditorSessionViewModel> EditorSessions => _editorSessions;
     public ObservableCollection<EditorSessionViewModel> MainEditorSessions => _mainEditorSessions;
     public ObservableCollection<ContentAssetViewModel> ContentBrowserItems { get; } = [];
-    public RangeObservableCollection<ContentAssetViewModel> ContentFolderItems { get; } = [];
-    public RangeObservableCollection<ContentAssetViewModel> ContentVisibleItems { get; } = [];
+    public RangeObservableCollection<ContentAssetViewModel> ContentFolderItems => Bank(Drawer.Assets).Folders;
+    public RangeObservableCollection<ContentAssetViewModel> ContentVisibleItems => Bank(Drawer.Assets).Visible;
 
     #endregion
 
@@ -390,8 +386,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         AddNodeButton.IsEnabled = hasGraph && !IsExecuting;
         ArrangeButton.IsEnabled = hasGraph && !IsExecuting && _editorService.Nodes.Count >= 2;
         FitButton.IsEnabled = SearchGraphButton.IsEnabled = CodeButton.IsEnabled = hasGraph;
-        FileMenuButton.IsEnabled = SaveButton.IsEnabled = NewAssetButton.IsEnabled = RunEditBadge.IsEnabled = !IsExecuting;
-        PracticeStrip.IsEnabled = EditorWindowBar.IsEnabled = AssetsPanel.IsEnabled = EmptyEditorPanel.IsEnabled = !IsExecuting;
+        FileMenuButton.IsEnabled = SaveButton.IsEnabled = RunEditBadge.IsEnabled = !IsExecuting;
+        EachBank(() =>
+        {
+            AssetsPanel.IsEnabled = NewAssetButton.IsEnabled = BrowserSave.IsEnabled = !IsExecuting;
+            UpdateSaveSelection();
+        });
+        PracticeStrip.IsEnabled = EditorWindowBar.IsEnabled = EmptyEditorPanel.IsEnabled = !IsExecuting;
         AssetPageTab.IsEnabled = MousePickButton.IsEnabled = !IsExecuting;
         FocusButton.IsEnabled = hasEditor;
         PositionText.Text = hasGraph

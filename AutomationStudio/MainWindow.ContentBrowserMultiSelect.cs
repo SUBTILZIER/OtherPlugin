@@ -56,12 +56,10 @@ public partial class MainWindow
 {
     private const string ContentAssetDragDataFormat = "AutomationStudioWpf.ContentAssetList";
 
-    private bool _contentBrowserEnhancedInteractionsInstalled;
     private bool _isContentBoxSelecting;
     private bool _isContentDragActive;
     private WpfPoint _contentBoxSelectionOrigin;
     private WpfPoint _contentAssetDragStartPoint;
-    private ContentAssetViewModel? _contentRangeAnchor;
     private ContentAssetViewModel? _contentDragCandidate;
     private ContentSelectionAdorner? _contentSelectionAdorner;
     private WpfAdornerLayer? _contentSelectionAdornerLayer;
@@ -247,6 +245,8 @@ public partial class MainWindow
         _menuLesson = canRename ? Help.Lessons.All.FirstOrDefault(l => l.AssetId == selectedAsset?.Id) : null;
         LessonGuideItem.Visibility = LessonCopyItem.Visibility = _menuLesson is null ? WpfVisibility.Collapsed : WpfVisibility.Visible;
 
+        Bank(Drawer.Assets).Part<System.Windows.Controls.MenuItem>("SaveSelectionMenu").Visibility =
+            hasSelection ? WpfVisibility.Visible : WpfVisibility.Collapsed;
         ContentBrowserOpenMenuItem.Visibility = canRename ? WpfVisibility.Visible : WpfVisibility.Collapsed;
         ContentBrowserRenameMenuItem.Visibility = canRename ? WpfVisibility.Visible : WpfVisibility.Collapsed;
         ContentBrowserDeleteMenuItem.Visibility = hasSelection ? WpfVisibility.Visible : WpfVisibility.Collapsed;
@@ -468,6 +468,7 @@ public partial class MainWindow
         var data = new WpfDataObject();
         data.SetData(ContentAssetDragDataFormat, selectedAssets);
 
+        var origin = Bank(Drawer.Assets);
         SetContentAssetDragOpacity(selectedAssets, 0.45);
         StartContentDragPreview(selectedAssets);
         try
@@ -476,6 +477,7 @@ public partial class MainWindow
         }
         finally
         {
+            using var scope = InBank(origin);
             StopContentDragPreview();
             SetContentAssetDragOpacity(ContentVisibleItems.ToList(), 1.0);
             _contentDragCandidate = null;
@@ -488,6 +490,7 @@ public partial class MainWindow
         if (!TryGetDraggedContentAssets(e, out var sources))
             return;
 
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
         var target = GetContentDropTargetFolder(e.OriginalSource as WpfDependencyObject);
         bool canMove = target is not null && GetDroppableTopLevelContentAssets(sources, target, copy: false).Count > 0;
         bool canCopy = target is not null && GetDroppableTopLevelContentAssets(sources, target, copy: true).Count > 0;
@@ -505,6 +508,7 @@ public partial class MainWindow
         if (!TryGetDraggedContentAssets(e, out var sources))
             return;
 
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
         var target = GetContentDropTargetFolder(e.OriginalSource as WpfDependencyObject);
         if (target is null)
         {
@@ -545,7 +549,7 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    private void ApplyContentAssetDrop(
+    internal void ApplyContentAssetDrop(
         IReadOnlyList<ContentAssetViewModel> sources,
         ContentAssetViewModel targetFolder,
         bool copy,
@@ -576,8 +580,7 @@ public partial class MainWindow
             affectedAssets.AddRange(topLevelSources);
         }
 
-        RefreshContentBrowserTreeKeepingExpansion();
-        RefreshContentVisibleItemsForCurrentFolder();
+        RefreshContentBrowserViews();
         SelectVisibleContentAssets(affectedAssets);
         CheckpointWorkspace();
         SetStatus(copy ? $"已复制 {affectedAssets.Count} 个资产。" : $"已移动 {affectedAssets.Count} 个资产。");
@@ -746,8 +749,9 @@ public partial class MainWindow
         if (item?.DataContext is ContentAssetViewModel { IsFolder: true } folder)
             return folder;
 
-        if (IsVisualInside(ContentBrowserListBox, source))
+        if (IsVisualInside(ContentBrowserListBox, source) || IsVisualInside(ContentEmptyPanel, source))
         {
+            if (Bank(Drawer.Assets).DirtyOnly) return null;
             return _currentContentFolderId is null
                 ? _rootContentFolder
                 : ContentBrowserItems.FirstOrDefault(item => item.Id == _currentContentFolderId && item.IsFolder);

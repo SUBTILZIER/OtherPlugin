@@ -191,10 +191,7 @@ internal sealed class MousePickController : IDisposable
     private void Finish(ScreenSelection selection)
     {
         var onPicked = _onPicked;
-        var colorRequest = _colorRequest;
-        _colorRequest = null;
-        Stop();
-        colorRequest?.TrySetResult(selection.Sample);
+        StopCore(null, selection.Sample);
         try { onPicked?.Invoke(selection); }
         catch (Exception ex)
         {
@@ -355,10 +352,24 @@ internal sealed class MousePickController : IDisposable
 
     private void ApplicationDeactivated(object? sender, EventArgs e) => Stop("已退出鼠标拾取。");
 
-    public void Stop(string? status = null)
+    public void Stop(string? status = null) => StopCore(status, null);
+
+    private void StopCore(string? status, ScreenPickSample? sample)
     {
-        _colorRequest?.TrySetResult(null);
+        var request = _colorRequest;
         _colorRequest = null;
+        try { ReleaseOverlays(); }
+        finally
+        {
+            // Never resume the floating editor before all overlays have gone.
+            // Even an exception during cleanup must release the waiting task.
+            request?.TrySetResult(sample);
+        }
+        if (!string.IsNullOrWhiteSpace(status)) _setStatus(status);
+    }
+
+    private void ReleaseOverlays()
+    {
         if (!IsActive && _surfaces.Count == 0 && _suspension is null) return;
         IsActive = false;
         _choiceOwner = null;
@@ -384,10 +395,10 @@ internal sealed class MousePickController : IDisposable
         finally
         {
             _surfaces.Clear();
-            _suspension?.Dispose();
+            var suspension = _suspension;
             _suspension = null;
+            suspension?.Dispose();
         }
-        if (!string.IsNullOrWhiteSpace(status)) _setStatus(status);
     }
 
     public void Dispose()

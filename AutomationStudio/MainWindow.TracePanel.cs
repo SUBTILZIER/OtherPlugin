@@ -34,16 +34,10 @@ public partial class MainWindow
     private sealed record RunChoice(long Id, string Label);
 
     private const long LatestRun = -1, EveryRun = 0;
-    private long _chosenRun = LatestRun;
-    private object? _pinnedRow;
-    private bool _showTraceDetails;
-    private bool _refreshingResults;
 
     // ExecutionStep is immutable. Reuse the presentation until Exit/Update replaces
     // that step, or its palette, graph path or relative timing scale changes.
-    private ResultRow?[] _traceRows = [];
 
-    private string _longSummary = "", _shortSummary = "";
 
     private void SizeDiagnosticSummary()
     {
@@ -53,6 +47,7 @@ public partial class MainWindow
 
     private void DiagnosticsPanel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Trace));
         double width = e.NewSize.Width;
         DiagnosticGlyph.Visibility = VisibleIf(width >= 1030);
         DockPanel.SetDock(TraceFilters, width < 890 ? Dock.Bottom : Dock.Right);
@@ -198,8 +193,10 @@ public partial class MainWindow
 
     private void DiagnosticFilter_Changed(object sender, RoutedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Trace));
         if (!_refreshingResults && IsLoaded)
         {
+            QueueLayoutSave();
             _pinnedRow = null;
             RefreshDiagnostics();
         }
@@ -207,6 +204,7 @@ public partial class MainWindow
 
     private void TraceRunPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Trace));
         if (_refreshingResults || TraceRunPicker.SelectedItem is not RunChoice choice) return;
         _chosenRun = choice.Id;
         _pinnedRow = null;
@@ -215,6 +213,7 @@ public partial class MainWindow
 
     private void DiagnosticList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Trace));
         if (_refreshingResults || DiagnosticsList.SelectedItem is not ResultRow selected) return;
         _pinnedRow = selected.Id;
         ShowDiagnosticDetails(selected);

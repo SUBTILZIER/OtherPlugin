@@ -202,7 +202,7 @@ public sealed class CanvasPanZoomController
         }
     }
 
-    private void FitGraph(bool report)
+    internal void FitGraph(bool report)
     {
         if (_viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0) return;
         Rect area = Rect.Empty;

@@ -15,7 +15,7 @@ public partial class MainWindow
     // change the split fraction, or reparent controls with pending edits.
     public bool AssetsMaximized { get; private set; }
 
-    public bool CompactAssetTiles { get; private set; }
+    public bool CompactAssetTiles { get => Bank(Drawer.Assets).CompactAssetTiles; private set => Bank(Drawer.Assets).CompactAssetTiles = value; }
 
     private void ExpandAssets_Click(object sender, RoutedEventArgs e) =>
         SetAssetsMaximized(!AssetsMaximized);
@@ -37,7 +37,14 @@ public partial class MainWindow
     {
         if (expand == AssetsMaximized || expand && IsExecuting) return;
         CancelDockDrag();
+        if (expand)
+        {
+            _expanded = Bank(Drawer.Assets);
+            ActivateBank(_expanded);
+        }
+        using var scope = InBank(_expanded ?? Bank(Drawer.Assets));
         AssetsMaximized = expand;
+        if (!expand) _expanded = null;
         OnPropertyChanged(nameof(AssetsMaximized));
         Grid.SetRow(DrawerBody, expand ? 0 : 2);
         Grid.SetRowSpan(DrawerBody, expand ? 3 : 1);
@@ -65,7 +72,11 @@ public partial class MainWindow
             ContentBrowserListBox.ScrollIntoView(selected);
     }
 
-    private void AssetLayout_SizeChanged(object sender, SizeChangedEventArgs e) => LayoutAssetBrowser();
+    private void AssetLayout_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
+        LayoutAssetBrowser();
+    }
     private void TreeWidth_DragDelta(object sender, DragDeltaEventArgs e) => LayoutAssetBrowser();
 
     private void LayoutAssetBrowser()
@@ -102,11 +113,14 @@ public partial class MainWindow
 
     private void BrowserQueryRow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
         double width = e.NewSize.Width;
 
         ContentTypeFilter.Width = width < 315 ? 82 : 98;
         UndoAssetButton.Visibility = RedoAssetButton.Visibility = width < 250 ? Visibility.Collapsed : Visibility.Visible;
-        BrowserSave.Visibility = width < 425 ? Visibility.Collapsed : Visibility.Visible;
+        BrowserSave.Visibility = width < 490 ? Visibility.Collapsed : Visibility.Visible;
+        _scope!.Part<Button>("SaveSelection").Style = (Style)FindResource(width < 395 ? "WorkbenchIcon" : "WorkbenchTool");
+        _scope.Part<Button>("DirtyFilter").Padding = new Thickness(width < 310 ? 1 : 6, 1, width < 310 ? 1 : 6, 1);
         BrowserImport.Visibility = width < 330 ? Visibility.Collapsed : Visibility.Visible;
         BreadcrumbBox.Visibility = width >= 390 ? Visibility.Visible : Visibility.Collapsed;
         BreadcrumbBox.Width = Math.Clamp(width * .44, 124, 535);
@@ -169,11 +183,17 @@ public partial class MainWindow
 
     private void AssetSelection_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (ReferenceEquals(e.OriginalSource, ContentBrowserListBox)) RefreshAssetDetails();
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
+        if (ReferenceEquals(e.OriginalSource, ContentBrowserListBox))
+        {
+            RefreshAssetDetails();
+            if (IsLoaded) QueueLayoutSave();
+        }
     }
 
     private void RefreshAssetDetails()
     {
+        UpdateSaveSelection();
         int count = ContentBrowserListBox.SelectedItems.Count;
         ContentMatchCount.Text = count == 0 ? $"{ContentVisibleItems.Count} 项" : $"{ContentVisibleItems.Count} 项 · 已选 {count}";
         if (!AssetsMaximized)

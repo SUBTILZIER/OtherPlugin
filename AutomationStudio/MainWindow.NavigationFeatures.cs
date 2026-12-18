@@ -50,7 +50,7 @@ public partial class MainWindow
         _navigationFeaturesInstalled = true;
         Loaded -= MainWindow_NavigationFeaturesLoaded;
 
-        InstallContentBrowserSearchBox();
+        EachBank(InstallContentBrowserSearchBox);
         AttachActiveEditorService(_editorService);
         AttachGraphCollectionChangeHandlers();
         ContentBrowserItems.CollectionChanged += GraphCollections_AssetCompileStateChanged;
@@ -194,7 +194,8 @@ public partial class MainWindow
             _autoFitGraphQueued = false;
             _autoFitSession = null;
             _autoFitGraph = null;
-            FitGraphToView();
+            // A delayed auto-fit must not overwrite the result of a newer user command.
+            _canvasPanZoomController.FitGraph(report: false);
         }), DispatcherPriority.ApplicationIdle);
     }
 

@@ -78,7 +78,7 @@ public partial class MainWindow
         if (sender is not System.Windows.Controls.Button { DataContext: ContentAssetViewModel { IsFolder: true } folder })
             return;
 
-        folder.IsTreeExpanded = !folder.IsTreeExpanded;
+        ToggleBankFolder(folder);
         RefreshContentBrowserViews();
         e.Handled = true;
     }
@@ -328,6 +328,7 @@ public partial class MainWindow
     {
         if (IsExecuting) return;
         OpenDrawer(Drawer.Assets);
+        Bank(Drawer.Assets).DirtyOnly = false;
         SetContentSearch();
         var asset = CreateContentAsset(kind, CreateUniqueContentName(namePrefix, _currentContentFolderId));
         asset.ParentFolderId = _currentContentFolderId;
@@ -381,6 +382,11 @@ public partial class MainWindow
     private void RefreshContentBrowserViews()
     {
         _contentBrowserIndex = new ContentBrowserIndex(ContentBrowserItems);
+        EachBank(RefreshBrowserBank);
+    }
+
+    private void RefreshBrowserBank()
+    {
         var assetById = BuildContentAssetLookup();
         if (_currentContentFolderId is not null &&
             (!assetById.TryGetValue(_currentContentFolderId, out var currentFolder) || !currentFolder.IsFolder))
@@ -404,7 +410,15 @@ public partial class MainWindow
             : ContentFolderItems.FirstOrDefault(item => item.Id == _currentContentFolderId);
     }
 
-    private static IEnumerable<ContentAssetViewModel> BuildFolderTree(
+    private void ToggleBankFolder(ContentAssetViewModel folder)
+    {
+        var bank = Bank(Drawer.Assets);
+        if (!ReferenceEquals(folder, _rootContentFolder))
+            bank.Expand(folder.Id, !bank.ExpandedFolders.Contains(folder.Id));
+        QueueLayoutSave();
+    }
+
+    private IEnumerable<ContentAssetViewModel> BuildFolderTree(
         string? parentId,
         int depth,
         HashSet<string> visited,
@@ -419,7 +433,7 @@ public partial class MainWindow
             folder.HasFolderChildren = folderChildrenByParent[folder.Id].Any();
             yield return folder;
 
-            if (!folder.IsTreeExpanded)
+            if (!Bank(Drawer.Assets).ExpandedFolders.Contains(folder.Id))
                 continue;
 
             foreach (var child in BuildFolderTree(folder.Id, depth + 1, visited, folderChildrenByParent))
@@ -442,8 +456,10 @@ public partial class MainWindow
     private void EnterContentFolder(ContentAssetViewModel? folder)
     {
         _currentContentFolderId = folder?.Id;
+        Bank(Drawer.Assets).DirtyOnly = false;
         ExpandFolderPath(_currentContentFolderId);
         RefreshContentBrowserViews();
+        QueueLayoutSave();
         SetStatus(folder is null ? "已进入内容根目录。" : $"已进入文件夹：{folder.Name}");
     }
 
@@ -650,7 +666,7 @@ public partial class MainWindow
         ExpandFolderPath(folderId, GetContentBrowserIndex().AssetById);
     }
 
-    private static void ExpandFolderPath(string? folderId, IReadOnlyDictionary<string, ContentAssetViewModel> assetById)
+    private void ExpandFolderPath(string? folderId, IReadOnlyDictionary<string, ContentAssetViewModel> assetById)
     {
         if (folderId is null ||
             !assetById.TryGetValue(folderId, out var current) ||
@@ -668,15 +684,19 @@ public partial class MainWindow
             if (!assetById.TryGetValue(folderId, out var folder) || !folder.IsFolder)
                 return;
 
-            folder.IsTreeExpanded = true;
+            Bank(Drawer.Assets).Expand(folder.Id, true);
             folderId = folder.ParentFolderId;
         }
     }
 
     private void FocusContentRenameTextBox(ContentAssetViewModel item)
     {
+        SelectRenameBank();
+        var bank = Bank(Drawer.Assets);
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            if (!bank.RenameTarget || !item.IsEditing) return;
+            using var scope = InBank(bank);
             System.Windows.Controls.ListBox targetList = item.IsFolder && _contentFolderSelectionActive
                 ? ContentFolderListBox
                 : ContentBrowserListBox;

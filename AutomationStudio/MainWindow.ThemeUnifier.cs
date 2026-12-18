@@ -41,8 +41,11 @@ public partial class MainWindow
 
         _unifiedThemeInstalled = true;
         ContextMenuOpening += MainWindow_ContextMenuOpeningTheme;
-        ContentFolderListBox.AddHandler(WpfUIElement.PreviewMouseLeftButtonDownEvent, new WpfMouseButtonEventHandler(ContentFolderTree_PreviewMouseLeftButtonDownFix), true);
-        InstallContentBrowserEnhancedInteractions();
+        EachBank(() =>
+        {
+            ContentFolderListBox.AddHandler(WpfUIElement.PreviewMouseLeftButtonDownEvent, new WpfMouseButtonEventHandler(ContentFolderTree_PreviewMouseLeftButtonDownFix), true);
+            InstallContentBrowserEnhancedInteractions();
+        });
         InstallContentAssetRenameValidation();
     }
 
@@ -52,7 +55,7 @@ public partial class MainWindow
             return;
 
         ContextMenuOpening -= MainWindow_ContextMenuOpeningTheme;
-        ContentFolderListBox.RemoveHandler(WpfUIElement.PreviewMouseLeftButtonDownEvent, new WpfMouseButtonEventHandler(ContentFolderTree_PreviewMouseLeftButtonDownFix));
+        EachBank(() => ContentFolderListBox.RemoveHandler(WpfUIElement.PreviewMouseLeftButtonDownEvent, new WpfMouseButtonEventHandler(ContentFolderTree_PreviewMouseLeftButtonDownFix)));
         _unifiedThemeInstalled = false;
     }
 
@@ -70,7 +73,7 @@ public partial class MainWindow
         if (toggleButton?.DataContext is ContentAssetViewModel { IsFolder: true } buttonFolder)
         {
             SelectContentFolderFromTree(buttonFolder);
-            buttonFolder.IsTreeExpanded = !buttonFolder.IsTreeExpanded;
+            ToggleBankFolder(buttonFolder);
             RefreshContentBrowserTreeKeepingExpansion();
             RefreshContentVisibleItemsForCurrentFolder();
             e.Handled = true;
@@ -88,7 +91,7 @@ public partial class MainWindow
 
         if (e.ClickCount >= 2)
         {
-            folder.IsTreeExpanded = !folder.IsTreeExpanded;
+            ToggleBankFolder(folder);
             RefreshContentBrowserTreeKeepingExpansion();
         }
 
@@ -98,6 +101,8 @@ public partial class MainWindow
 
     private void SelectContentFolderFromTree(ContentAssetViewModel folder)
     {
+        Bank(Drawer.Assets).DirtyOnly = false;
+        QueueLayoutSave();
         _contentFolderSelectionActive = true;
         _currentContentFolderId = ReferenceEquals(folder, _rootContentFolder) ? null : folder.Id;
         ContentFolderListBox.SelectedItem = folder;

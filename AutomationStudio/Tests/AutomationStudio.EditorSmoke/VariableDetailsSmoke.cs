@@ -228,6 +228,15 @@ internal static partial class Program
         Idle(w);
         Click(Form().Confirm);
         Idle(w);
+        // The main graph's undo stack was recorded before the function existed.
+        // A later GET in that function must protect the declaration on both paths.
+        Pick(shared.Name);
+        Form().TypeBox.SelectedIndex = 0;
+        Idle(w);
+        Form().ScalarBox.Text = "17";
+        Idle(w);
+        Click(Form().Confirm);
+        Idle(w);
         Click(Visuals<Button>(view.FunctionPanel).Single(b => AutomationProperties.GetName(b) == "新增函数"));
         Idle(w);
         var function = session.FunctionListItems.Single();
@@ -246,6 +255,24 @@ internal static partial class Program
         Idle(w);
         Require(ctx.ActiveAssetController?.ActiveItem == main && view.HasVariableSelection &&
             Form().NameBox.IsReadOnly && !Form().ScopeBox.IsEnabled && view.DefinitionReferences.Items.Count == 1, "Missing cross-graph lock");
+        var commands = ctx.CommandService;
+        string? nextUndo = commands.UndoName;
+        Require(nextUndo == "修改变量" && !commands.Undo() && commands.UndoName == nextUndo,
+            "Undo changed a referenced definition or consumed its history");
+        Idle(w);
+        var sharedNow = graph.Variables.Single(v => v.Name == shared.Name);
+        var otherGet = function.Graph.Nodes.Single(n => n.Variable != null).Variable!;
+        var runtime = new AutomationStudioWpf.Runtime.RuntimeVariables();
+        runtime.Initialize(graph.Variables);
+        Require(sharedNow.Type == PinKind.Integer && (long)runtime.Child().Read(otherGet) == 17 &&
+            Form().NameBox.IsReadOnly && w.StatusTextBlock.Text.Contains(shared.Name),
+            $"Rejected edit: {sharedNow}, read={runtime.Child().Read(otherGet)}, locked={Form().NameBox.IsReadOnly}, status={w.StatusTextBlock.Text}, tip={w.StatusTextBlock.ToolTip}");
+        ctx.ActiveAssetController!.SnapshotActive();
+        session.SaveToAsset();
+        var check = AutomationStudioWpf.GraphCore.GraphWorkspaceReadModel.Create(w.ContentBrowserItems);
+        Require(new GraphValidationService().ValidateWorkspace(check.Snapshot, check.DependencyIndex).Count == 0,
+            "A rejected undo introduced a validation error");
+        Console.WriteLine("PASS cross-graph undo: reference intact, history retained, child reads 17 and validation clean");
         view.VariableReferencesExpander.IsExpanded = true;
         Idle(w);
         Click(Visuals<Button>(view.DefinitionReferences).First());
@@ -298,12 +325,58 @@ internal static partial class Program
             view.ParameterInspectorTitle.Text == "输出" && view.GraphDetailsSummary.Text == "输入 1   ·   输出 1",
             "Output addition failed: " + view.GraphDetailsSummary.Text);
         Capture(w, "FunctionDetails");
+        view.GraphNameEditor.SetCurrentValue(TextBox.TextProperty, "合计耗时");
+        Require(view.FinishPendingInput() && function.Name == "合计耗时", "Second rename failed");
+        Idle(w);
         Require(ctx.CommandService.Undo(), "Output undo failed");
         Idle(w);
+        Require(session.Nodes.OfType<FunctionEntryNodeViewModel>().Single().Title == "合计耗时开始",
+            "Structural undo rolled back the unrelated function title");
         Require(session.Nodes.OfType<FunctionReturnNodeViewModel>().Single().Parameters.Count == 0 &&
             view.GraphDetails.IsVisible && ctx.CommandService.Redo(), "Undo lost function details");
         Idle(w);
+        Require(session.Nodes.OfType<FunctionEntryNodeViewModel>().Single().Title == "合计耗时开始",
+            "Structural redo rolled back the unrelated function title");
+        Click(w.SaveButton);
+        Idle(w);
+        var savedFunction = new GraphLibraryService().LoadContentLibrary().Single(a => a.Id == session.ContentAsset.Id)
+            .Functions.Single(g => g.Id == function.Id);
+        Require(savedFunction.Name == "合计耗时" && savedFunction.Graph.Name == savedFunction.Name &&
+            savedFunction.Graph.Nodes.Single(n => n.NodeTypeKey == "function_entry").Title == "合计耗时开始",
+            "Save/reload persisted the wrong entry title");
+        Console.WriteLine("PASS signature undo/redo after rename, then disk reload");
+        var inputs = graph.Nodes.OfType<FunctionEntryNodeViewModel>().Single().Parameters.ToArray();
+        var outputs = graph.Nodes.OfType<FunctionReturnNodeViewModel>().Single().Parameters.ToArray();
         OpenRow(view.GraphListBox, main);
+        var call = new FunctionCallNodeViewModel("call", function.Id, function.Name);
+        call.ConfigurePins(inputs, outputs);
+        var writer = new VariableNodeViewModel("target", NodeKind.SetVariable,
+            new VariableBinding("输出测试", Type: PinKind.Boolean, Literal: "False"));
+        graph.AddNode(call);
+        graph.AddNode(writer);
+        graph.CreateConnection(call.FindPin(outputs.Single().Id)!, writer.FindPin("input")!);
+        OpenRow(view.FunctionListBox, function);
+        Click(view.ShowOutputs);
+        Idle(w);
+        Click(Visuals<Button>(view.ParameterRowsPanel).Single(b => Equals(b.Content, "×")));
+        Idle(w);
+        Require(graph.Nodes.OfType<FunctionReturnNodeViewModel>().Single().Parameters.Count == 1 &&
+            w.StatusTextBlock.Text.Contains("仍连接参数"), "Deleting an output silently invalidated the caller");
+        var typeSelector = Visuals<ComboBox>(view.ParameterRowsPanel).First(b =>
+            b.SelectedItem is ComboBoxItem { Tag: GraphParameterType });
+        typeSelector.SelectedItem = typeSelector.Items.OfType<ComboBoxItem>().First(i => Equals(i.Tag, GraphParameterType.Integer));
+        Idle(w);
+        Require(typeSelector.SelectedItem is ComboBoxItem { Tag: GraphParameterType.Boolean } &&
+            commands.UndoName == "添加参数" && !commands.Undo() && commands.UndoName == "添加参数",
+            "Type switch or undo discarded a wired parameter");
+        OpenRow(view.GraphListBox, main);
+        var wire = graph.Connections.Single(c => c.SourcePin.Owner.Id == call.Id);
+        graph.RemoveConnection(wire);
+        OpenRow(view.FunctionListBox, function);
+        Require(commands.Undo() && graph.Nodes.OfType<FunctionReturnNodeViewModel>().Single().Parameters.Count == 0 &&
+            commands.Redo(), "Unwired caller should permit retrying the same undo");
+        OpenRow(view.GraphListBox, main);
+        Console.WriteLine("PASS connected caller: delete/type/undo blocked, disconnect then undo and redo");
         Pick(colors.Name);
         var remove = view.VariableMenu(Row(colors.Name), graph.Variables.Single(v => v.Name == colors.Name))
             .Items.OfType<MenuItem>().Single(i => Equals(i.Tag, "delete"));

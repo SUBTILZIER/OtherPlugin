@@ -1,14 +1,15 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.6.5',
+    [string]$Version = '1.7.0',
     [string]$ArtifactsDirectory,
     [string]$CertificateThumbprint,
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$AllowUnsigned,
     [switch]$AllowDirty,
     [switch]$SkipInstaller,
-    [switch]$SkipVerification
+    [switch]$SkipVerification,
+    [string]$PreviousReleaseRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -178,6 +179,16 @@ if ($SkipInstaller -and -not $SkipVerification) {
     throw '-SkipInstaller requires -SkipVerification because host verification installs the package.'
 }
 
+if ($PreviousReleaseRoot) {
+    if ($SkipVerification) { throw '-PreviousReleaseRoot requires host verification.' }
+    $PreviousReleaseRoot = (Resolve-Path -LiteralPath $PreviousReleaseRoot -ErrorAction Stop).ProviderPath
+    $oldManifest = Get-Content -LiteralPath (Join-Path $PreviousReleaseRoot 'build-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($oldManifest.product -ne 'NodeMeow' -or [Version]$oldManifest.version -ge [Version]$Version -or
+        -not (Test-Path -LiteralPath (Join-Path $PreviousReleaseRoot 'stage\NodeMeow.exe'))) {
+        throw 'Expected a staged NodeMeow release older than the requested version.'
+    }
+}
+
 Assert-PackagingDependencies
 
 Remove-DirectorySafe $releaseRoot $artifactsRoot
@@ -268,7 +279,9 @@ if (-not $SkipInstaller) {
     }
 }
 
-$hashTargets = @($applicationExe, $pythonExe)
+# The .exe is the .NET host; application changes are in the managed DLL.
+$managedApplication = Join-Path $stageDirectory 'NodeMeow.dll'
+$hashTargets = @($applicationExe, $managedApplication, $pythonExe)
 if ($installerPath) {
     $hashTargets += $installerPath
 }
@@ -297,6 +310,7 @@ $buildManifest = [ordered]@{
     trimmed = $false
     signed = $isSigned
     builtAtUtc = [DateTime]::UtcNow.ToString('O')
+    applicationSha256 = (Get-FileHash -LiteralPath $managedApplication -Algorithm SHA256).Hash.ToLowerInvariant()
     gitCommit = (& git -C $repositoryRoot rev-parse HEAD).Trim()
     dirty = [bool]$dirty
     verification = [ordered]@{
@@ -324,6 +338,9 @@ if (-not $SkipVerification) {
         '-File', $verifyScript,
         '-ReleaseRoot', $releaseRoot,
         '-Mode', 'Host')
+    if ($PreviousReleaseRoot) {
+        $verifyArguments += @('-PreviousReleaseRoot', $PreviousReleaseRoot)
+    }
     if (-not $isSigned) {
         $verifyArguments += '-AllowUnsigned'
     }

@@ -66,13 +66,6 @@ public partial class MainWindow
             SetStatus);
         _scriptRunManager.RunningStateChanged += OnScriptRunningStateChanged;
 
-        _logPanelController = new LogPanelController(
-            LogRichTextBox,
-            FilterAllRadio,
-            FilterInfoRadio,
-            FilterWarnRadio,
-            FilterErrorRadio,
-            LogHistory);
     }
 
     private void RebuildEditorControllers()
@@ -601,7 +594,14 @@ public partial class MainWindow
             context.FunctionListController.RequestDeletion = item => DeleteGraph(session, context.FunctionListController, item);
             context.CommandService.ReplayDeletion = (edit, undo) => ReplayGraphDeletion(session, edit, undo);
             context.NodeDragSelectionController.AllowNodeRemoval = () => CanDeleteSelectedEvents(session);
-            context.CommandService.AllowGraphRestore = (before, after) => CanRestoreEvents(session, before, after);
+            context.CommandService.AllowGraphRestore = (before, after, extractedId) =>
+                CanRestoreGraph(session, before, after, extractedId);
+            context.NodeDragSelectionController.AllowPaste = nodes => CanPasteNodes(session, nodes);
+            context.InspectorController.AllowPinRemoval = (node, pin) =>
+                context.ActiveAssetController?.ActiveItem is { } active &&
+                CheckCallerWires(session, active, context.CommandService.Capture(),
+                    [new((node as CustomEventNodeViewModel)?.CustomEventId,
+                        node is FunctionReturnNodeViewModel, pin.Id, pin.Name)]);
             context.GraphListController.ItemDeleted += () => AfterGraphDeleted(session);
             context.FunctionListController.ItemDeleted += () => AfterGraphDeleted(session);
             context.NodeDragSelectionController.Router = _editorCommandRouter;

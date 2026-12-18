@@ -19,8 +19,9 @@ public partial class MainWindow
     private bool _draftOwned;
     private string[] _savedStructure = [];
 
-    private IEnumerable<string> WorkspaceKeys() => ContentBrowserItems.SelectMany(a =>
-        a.EventGraphs.Concat(a.Functions).Select(g => $"{a.Id}/{g.Id}").Prepend($"{a.ParentFolderId}/{a.Kind}/{a.Id}"));
+    private IEnumerable<string> WorkspaceKeys() => WorkspaceKeys(ContentBrowserItems);
+    private static IEnumerable<string> WorkspaceKeys(IEnumerable<ContentAssetViewModel> assets) => assets.SelectMany(a =>
+        a.EventGraphs.Concat(a.Functions).Select(g => $"{a.Id}/{g.Id}").Prepend($"{a.ParentFolderId}/{a.Kind}/{a.Id}")).OrderBy(id => id, StringComparer.Ordinal);
 
     private bool HasUnsavedAssets() => _restoredWorkspace || PendingRunAssets().Any() ||
         ContentBrowserItems.Any(a => a.IsDirty || a.EventGraphs.Concat(a.Functions).Any(g => g.IsDirty)) ||
@@ -32,7 +33,8 @@ public partial class MainWindow
         var recovery = _workspacePersistenceService.Recovery;
         _savedStructure = WorkspaceKeys().ToArray();
         _draftTimer.Tick += WriteDraftOnIdle;
-        ContentBrowserItems.CollectionChanged += (_, _) => { RefreshRunEditBadge(); ScheduleDraft(); };
+        ContentBrowserItems.CollectionChanged += (_, _) => { _contentBrowserIndex = null; RefreshRunEditBadge(); ScheduleDraft(); };
+        _dirtyTimer.Tick += (_, _) => ReconcileDirty();
         try
         {
             recovery.SetBaseline();
@@ -63,6 +65,7 @@ public partial class MainWindow
     private void ScheduleDraft()
     {
         if (_isClosing || _loadingWorkspace || _recoveryPending) return;
+        QueueDirtyCheck();
         ++_draftEditSequence;
         ShowDraftStatus("未保存");
         _draftTimer.Stop();
@@ -97,7 +100,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Logger.Error($"自动草稿失败：{ex.Message}");
-            if (!_isClosing) SetStatus("草稿写入失败，修改仍在内存中。请使用 Ctrl+S 保存。");
+            if (!_isClosing) SetStatus("草稿写入失败，修改仍在内存中。请使用 Ctrl+Shift+S 保存全部。");
         }
     }
 
@@ -154,7 +157,7 @@ public partial class MainWindow
             _trash?.ForgetPending();
             _assetHistory.Clear();
             _contentClipboardAssets.Clear();
-            ShowPersonalAssets();
+            EachBank(ShowPersonalAssets);
             ContentBrowserItems.Clear();
             foreach (var asset in restored)
             {
@@ -165,8 +168,9 @@ public partial class MainWindow
             }
             SeparateLegacyLessons(false, pending);
             _restoredWorkspace = true;
+            QueueDirtyCheck();
             ShowDraftStatus("已恢复 · 未保存");
-            _currentContentFolderId = null;
+            EachBank(() => _currentContentFolderId = null);
             ClearEditorSurface();
             RefreshContentBrowserViews();
             RefreshRecentItems();

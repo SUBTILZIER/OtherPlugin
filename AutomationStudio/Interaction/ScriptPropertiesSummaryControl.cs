@@ -369,7 +369,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             {
                 var edit = _form.Read();
                 if (edit.Validate(_asset.RunSettings, out _, _asset.IsScriptEnabled) is { } error) { ShowInputError(error); return; }
-                // Ctrl+S and this button must publish the same validated batch, including other pending edits.
+                // Save All and this button must publish the same validated batch, including other pending edits.
                 RememberEdit(edit);
                 if (_publish()) Refresh();
             };

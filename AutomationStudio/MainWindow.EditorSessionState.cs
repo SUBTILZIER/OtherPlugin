@@ -156,6 +156,7 @@ public partial class MainWindow
     private bool TryCheckpointWorkspace(bool showPrompt, bool commit = false)
     {
         if (_loadingWorkspace || _isClosing || _recoveryPending) return false;
+        if (!commit) QueueDirtyCheck();
         if (!commit && !HasUnsavedAssets())
         {
             ClearUnneededDraft();
@@ -212,6 +213,7 @@ public partial class MainWindow
         UpdateGraphSectionVisibility();
         UpdateEditorSessionChrome();
         if (AssetsMaximized) RefreshAssetDetails();
+        RefreshDirtyIndicators();
         SetStatus($"已保存全部内容资产：{ContentBrowserItems.Count} 个。");
         return true;
     }

@@ -107,7 +107,7 @@ public partial class MainWindow
             FindAncestor<System.Windows.Controls.ComboBox>(focus) is not null)
         {
             bool functionKey = key is >= Key.F1 and <= Key.F24;
-            bool global = action is ActionId.SaveAll or ActionId.SearchContent or ActionId.SearchGraph or ActionId.FocusMode or
+            bool global = action is ActionId.SaveCurrent or ActionId.SaveAll or ActionId.SearchContent or ActionId.SearchGraph or ActionId.FocusMode or
                 ActionId.FocusInspector or ActionId.FocusGraphList or ActionId.FocusContentBrowser or ActionId.FocusLog;
             if (!global && !(functionKey && action is (ActionId.Compile or ActionId.TrialRun or
                 ActionId.PauseDebug or ActionId.StepDebug))) return;
@@ -168,7 +168,7 @@ public partial class MainWindow
             ExecuteWorkbenchCommand(action);
     }
 
-    private bool ExecuteWorkbenchCommand(ActionId action, bool fromDetached = false)
+    internal bool ExecuteWorkbenchCommand(ActionId action, bool fromDetached = false)
     {
         if (!CommitEditorInputs()) return true;
         if (AssetsMaximized && !fromDetached)
@@ -263,6 +263,7 @@ public partial class MainWindow
             case ActionId.DeleteContent: DeleteSelectedContentAssets(); return true;
             case ActionId.RenameContent: StartRenameSelectedContentAssetEnhanced(); return true;
             case ActionId.ShowScriptProperties: ShowSelectedScriptProperties(); return true;
+            case ActionId.SaveCurrent: SaveCurrentAsset(fromDetached); return true;
             case ActionId.SaveAll: SaveAllAssets(); return true;
             case ActionId.Compile: CompileActiveAsset(showPrompt: false); return true;
             case ActionId.RunFromSelection:
@@ -302,6 +303,8 @@ public partial class MainWindow
 
     private void RefreshCommandHints()
     {
+        SaveCurrentMenu.InputGestureText = ShortcutText(ActionId.SaveCurrent);
+        SaveAllMenu.InputGestureText = ShortcutText(ActionId.SaveAll);
         foreach (var button in WorkbenchButtons())
         {
             if (button.Tag is not string tag || !Enum.TryParse<ActionId>(tag, out var action)) continue;
@@ -310,8 +313,11 @@ public partial class MainWindow
             button.ToolTip = key.Length > 0 ? $"{text}    {key}" : text;
         }
 
-        ContentBrowserPropertiesMenuItem.InputGestureText = ShortcutText(ActionId.ShowScriptProperties);
-        ContentBrowserDeleteMenuItem.InputGestureText = ShortcutText(ActionId.DeleteContent);
-        ContentBrowserRenameMenuItem.InputGestureText = ShortcutText(ActionId.RenameContent);
+        EachBank(() =>
+        {
+            ContentBrowserPropertiesMenuItem.InputGestureText = ShortcutText(ActionId.ShowScriptProperties);
+            ContentBrowserDeleteMenuItem.InputGestureText = ShortcutText(ActionId.DeleteContent);
+            ContentBrowserRenameMenuItem.InputGestureText = ShortcutText(ActionId.RenameContent);
+        });
     }
 }

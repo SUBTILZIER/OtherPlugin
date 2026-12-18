@@ -26,6 +26,7 @@ public enum EditorShortcutAction
     PasteNodes,
     DeleteNodes,
     SaveAll,
+    SaveCurrent,
     Compile,
     TrialRun,
     FocusMode,
@@ -54,7 +55,8 @@ public static class ShortcutBindingService
 {
     public static IReadOnlyList<EditorShortcutDefinition> Definitions { get; } =
     [
-        new(EditorShortcutAction.SaveAll, "保存全部", "Ctrl+S"),
+        new(EditorShortcutAction.SaveCurrent, "保存当前", "Ctrl+S"),
+        new(EditorShortcutAction.SaveAll, "保存全部", "Ctrl+Shift+S"),
         new(EditorShortcutAction.Compile, "编译当前资产", "F7"),
         new(EditorShortcutAction.TrialRun, "试跑一次", "F5"),
         new(EditorShortcutAction.FocusMode, "专注画布", "F11"),
@@ -104,6 +106,15 @@ public static class ShortcutBindingService
     {
         if (bindings is null) return;
         var defaults = CreateDefaults();
+        if (!bindings.ContainsKey(nameof(EditorShortcutAction.SaveCurrent)))
+        {
+            const string all = nameof(EditorShortcutAction.SaveAll);
+            if (bindings.TryGetValue(all, out var previous) && string.Equals(previous, "Ctrl+S", StringComparison.OrdinalIgnoreCase))
+                bindings[all] = bindings.Values.Any(v => string.Equals(v, "Ctrl+Shift+S", StringComparison.OrdinalIgnoreCase))
+                    ? "" : defaults[all];
+            if (bindings.Values.Any(v => string.Equals(v, "Ctrl+S", StringComparison.OrdinalIgnoreCase)))
+                bindings[nameof(EditorShortcutAction.SaveCurrent)] = "";
+        }
         foreach (var definition in Definitions)
         {
             var key = definition.Action.ToString();

@@ -57,13 +57,13 @@ public partial class MainWindow
         ClearNotice(kind);
         if (kind == NoticeKind.Issues)
         {
-            OpenDrawer(Drawer.Issues, peek: true);
+            OpenDrawer(Drawer.Issues);
             ResetIssueFilters();
             if (IssueList.SelectedItem is ResultRow first) LocateDiagnostic(first);
         }
         else
         {
-            OpenDrawer(Drawer.Trace, peek: true);
+            OpenDrawer(Drawer.Trace);
             PumpJournal();
             if (kind == NoticeKind.Paused && _lastPause is { } paused) SelectPausedStep(paused);
             else if (step is not null)

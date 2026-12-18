@@ -81,17 +81,28 @@ public partial class MainWindow
     {
         _issues = issues;
         _issueSource = source;
-        IssuesTab.Content = issues.Count == 0 ? "问题" : $"问题 {issues.Count}";
+        IssuesTab.Content = $"检查 {issues.Count}";
+        IssuesTab.Visibility = VisibleIf(issues.Count != 0);
+        EachBank(() =>
+        {
+            _scope!.Part<System.Windows.Controls.Button>("OutputIssues").Content =
+                issues.Count == 0 ? "检查结果" : $"检查结果 {issues.Count}";
+            RefreshIssues();
+        });
         bool errors = issues.Any(i => i.Severity == GraphValidationSeverity.Error);
         IssuesTab.SetResourceReference(ForegroundProperty, errors ? "LogErrorBrush" :
             issues.Count > 0 ? "CompileDirtyBorderBrush" : "EditorTextBrightBrush");
-        if (reveal && errors && !DrawerPinned && !_scriptRunManager.IsAnyHotkeyRunActive) OpenDrawer(Drawer.Issues);
-        else if (Showing(Drawer.Issues)) RefreshIssues();
+        if (reveal && errors && !DrawerPinned && !SplitVisible && !_scriptRunManager.IsAnyHotkeyRunActive) OpenDrawer(Drawer.Issues);
         if (!errors) ClearNotice(NoticeKind.Issues);
         else if (reveal && !Showing(Drawer.Issues)) OfferIssueDetails();
-        else if (reveal) ResetIssueFilters();
+        else if (reveal && !SplitVisible) ResetIssueFilters();
         else if (_notice == NoticeKind.Issues) OfferIssueDetails();
     }
+
+    private void RefreshTraceBanks() => EachBank(() =>
+    {
+        if (Displayed(_scope!) == Drawer.Trace && !ShowingSnapshot) RefreshDiagnostics();
+    });
 
     private long _lastPumpMillis;
 
@@ -114,7 +125,7 @@ public partial class MainWindow
         if (_steps.Length == 0)
         {
             TraceTab.Content = "运行记录";
-            if (Showing(Drawer.Trace)) RefreshDiagnostics();
+            RefreshTraceBanks();
             return;
         }
 
@@ -161,7 +172,7 @@ public partial class MainWindow
             }
         }
 
-        if (Showing(Drawer.Trace) && !ShowingSnapshot) RefreshDiagnostics();
+        RefreshTraceBanks();
     }
 
     private static string StepLabel(ExecutionStep step) => step.State switch

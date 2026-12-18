@@ -8,6 +8,13 @@
 
 ## 大纲 / 索引
 
+- 1.7.0：DrawerPair 左右允许同类型，Issues 是输出下的检查页。MainWindow.DockBanks 从同一个 DockContents 模板实例化两个真实控件树。切换只改目标栏；交换时交换整组视图和状态。Bank 按当前事件、最大化或可见副本解析；遍历刷新用 EachBank / InBank，异步工作不持有临时作用域。全局共享资产、执行日志和日志源；列表、搜索、批次、快照、输出筛选及本栏清空状态由视图独享。
+- 1.7.0：SavedAssetSet 以正式库的独立序列化快照为基线。单项与多选保存用 Merge 构造目标正式版本，验证依赖、运行设置和热键，先写恢复点再原子写主文件。成功后只发布组合后的版本、清理所选并重建其他草稿。删除及工作区恢复仍需保存全部。未保存标志按内容核对，不按待编译标志显示。EditorSmoke --docks 负责独立视图、保存隔离与重启验证。
+
+- 1.6.6：GraphReferenceGuard 在变更之前比对候选图和其他图，不把本图过期快照当作外部引用。撤销 / 重做被拦截时保留两栈，当前图变量来自实际画布。调用参数按稳定 ID、方向和类型检查，防止编译同步删除调用端连线。事件 ID 属于整个脚本，剪贴板生成独立 GUID，禁止直接使用图内 node_XXX。
+- 函数图改名不属于节点撤销栈。GraphCommandSnapshot 保存命令产生时的函数名，恢复时若发生改名，FunctionEntryTitle 同步入口和跳转提示。自动适配画布不覆盖操作状态。
+- 取色窗口不以瞬时 Deactivated 判断取消；依赖原窗口点击、Esc、锚点及窗口生命周期。先释放遮罩和热键暂停，再完成取色任务。EditorSmoke --picker 只用测试位图。Windows CI 在默认冒烟外逐一运行 --variables、--workbench、--recovery、--logs、--picker 和 --keyboard。
+
 - 左栏详情：选择属于 EditorSurfaceControl 和当前图表，不入图文件。变量行松开且未越过拖动阈值才选中，真实拖动仍由 VariableGesture 处理。VariableEditorForm 由弹窗和右栏共用。紧凑直编只在 Inline 下启用，按实际宽度换行但不重建控件；仅有改动时显示操作栏，引用列表默认收起。离开面板、保存和运行通过 FinishPendingInput 校验，提交经 VariableDefinitions.Save 与 GraphCommandService。当前图查活动节点，脚本引用只在其他图查快照。重命名不能改写 SET 的写入值。
 - 重新点击当前图也要刷新详情。函数详情切到真实入口/返回节点，复用现有参数编辑器；隐藏标题不回写。辅助图只显示自定义事件入口，主图保留脚本设置。EditorSmoke --variables 覆盖选择、校验、颜色数组、作用域、跨图引用、图表切换、函数参数和撤销；默认 EditorSmoke 另测鼠标捕获与拖动。
 
@@ -20,7 +27,6 @@
 
 - 键盘节点：KeyboardKeys 是输出键名、别名、虚拟键码和组合键解析的唯一来源；结构化属性和旧属性均取同一列表，编译、运行前检查和执行器都拒绝非法值。新建默认 Click，文件反序列化沿用原模式。脚本热键使用单独的 WPF 键名，保存全部后发布。EditorSmoke 增加可选 --keyboard，隔离目录中验证下拉框与热键注册，不向桌面发送按键。
 
-- 侧边停靠：AppSettings.SplitPanels 保存 DrawerPair，默认资产 / 日志。MainWindow.Docking 根据左右槽位改变同一控件的 Grid.Column，不重建资产或日志；Showing(kind) 判断实际可见性，包含并排、专注与临时资产页。问题和运行记录分别使用 IssueList、DiagnosticsList 及其独立筛选、详情和键盘路由。侧栏、底部按钮和六点手柄使用 WPF 局部捕获；拖出或 Esc 取消，不写布局。
 - AppSettings.DefaultTheme 为 Light：无配置、缺失或非法主题、WPF 启动资源都默认“浅石墨” #383D43。保留已经保存的亮暗选择和显式自定义颜色。外观强调色采用山海七色预设：石墨、海蓝、松石、松绿、苔青、赭金、豆沙。图表连线继续使用 PinBrushes、EditorConnection*、EditorPreviewConnectionBrush、NodeEntryBrush、NodeLogBrush；外壳配色不要替换连线语义色。
 
 

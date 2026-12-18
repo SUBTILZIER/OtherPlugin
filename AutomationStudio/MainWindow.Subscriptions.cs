@@ -9,7 +9,7 @@ public partial class MainWindow
     private bool _windowSubscriptionsDisposed;
 
     private void LoggerEntries_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        _logPanelController.HandleEntriesChanged(e);
+        EachBank(() => _logPanelController.HandleEntriesChanged(e));
 
     private void DisposeWindowSubscriptions()
     {
@@ -17,6 +17,7 @@ public partial class MainWindow
             return;
 
         _windowSubscriptionsDisposed = true;
+        _dirtyTimer.Stop();
         _journalTimer.Stop();
         _journalTimer.Tick -= JournalTimer_Tick;
         UninstallWindowPlacementHook();
@@ -45,7 +46,7 @@ public partial class MainWindow
         DetachNavigationFeatureHandlers();
         DetachEditorSurfaceHostSessionTracking();
         DetachContentAssetRenameValidation();
-        DetachContentBrowserEnhancedInteractions();
+        EachBank(DetachContentBrowserEnhancedInteractions);
         DetachUnifiedThemeInteractionFixes();
     }
 }

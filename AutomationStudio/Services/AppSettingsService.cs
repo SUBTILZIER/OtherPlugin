@@ -21,6 +21,11 @@ public enum AppWindowCloseAction
     ExitApplication,
 }
 
+public sealed record DockPreferences(string? FolderId = null, string Search = "", string? Type = null,
+    bool List = false, bool DirtyOnly = false, double Tree = 180, int LogFilter = 0,
+    string TraceSearch = "", string CheckSearch = "", bool Alerts = false, bool Errors = false,
+    bool Checks = false, double Offset = 0, string? SelectedId = null, string[]? Expanded = null);
+
 public sealed class AppSettings
 {
     internal const AppThemeMode DefaultTheme = AppThemeMode.Light;
@@ -47,7 +52,11 @@ public sealed class AppSettings
     public double InspectorWidth { get; set; } = 336;
     public double LogPanelHeight { get; set; } = 332;
     public int TraceLimit { get; set; } = 2000;
-    public Drawer PinnedDrawer { get; set; } = Drawer.None;
+    public Drawer PinnedDrawer { get; set; } = Drawer.Split;
+    public DockPreferences? LeftDock { get; set; }
+    public DockPreferences? RightDock { get; set; }
+    public bool ActiveRight { get; set; }
+    public Drawer LastDock { get; set; } = Drawer.Split;
     public DrawerPair SplitPanels { get; set; } = DrawerPair.Default;
     public double DrawerSplitFraction { get; set; } = .5;
     public double ContentTreeWidth { get; set; } = 180;
@@ -81,6 +90,10 @@ public sealed class AppSettings
         InspectorWidth = InspectorWidth,
         LogPanelHeight = LogPanelHeight,
         PinnedDrawer = PinnedDrawer,
+        LeftDock = LeftDock,
+        RightDock = RightDock,
+        ActiveRight = ActiveRight,
+        LastDock = LastDock,
         TraceLimit = TraceLimit,
         DrawerSplitFraction = DrawerSplitFraction,
         SplitPanels = SplitPanels,
@@ -126,7 +139,8 @@ public sealed class AppSettings
         InspectorWidth = Math.Clamp(InspectorWidth, 300, 720);
         LogPanelHeight = Math.Clamp(LogPanelHeight, 150, 2000);
         TraceLimit = Runtime.ExecutionJournal.NormalizeLimit(TraceLimit);
-        if (!Enum.IsDefined(PinnedDrawer)) PinnedDrawer = Drawer.None;
+        if (!Enum.IsDefined(PinnedDrawer)) PinnedDrawer = Drawer.Split;
+        if (!Enum.IsDefined(LastDock)) LastDock = Drawer.Split;
         SplitPanels = SplitPanels.Normalize();
         if (!double.IsFinite(DrawerSplitFraction) || DrawerSplitFraction is <= 0 or >= 1) DrawerSplitFraction = .5;
         ContentTreeWidth = Math.Clamp(ContentTreeWidth, 120, 420);
@@ -162,7 +176,7 @@ public sealed class AppSettingsService
         try
         {
             if (!File.Exists(_settingsPath) && !File.Exists(_settingsPath + ".bak"))
-                return new AppSettings { PinnedDrawer = Drawer.Assets };
+                return new AppSettings();
 
             var readResult = AtomicJsonFileStore.Read<AppSettings>(_settingsPath, JsonOptions);
             var settings = readResult.Value;
@@ -171,6 +185,14 @@ public sealed class AppSettingsService
                 Logger.Warn($"设置已从备份恢复，并修复主文件：{_settingsPath}");
             else if (readResult.RepairError is not null)
                 Logger.Error($"设置已从备份读取，但主文件修复失败，本次运行禁止覆盖：{readResult.RepairError.Message}");
+            // Pre-1.7 profiles have no per-side state. Start them in the new
+            // default once. From then on even a deliberate single/closed pane sticks.
+            if (settings.LeftDock == null && settings.RightDock == null && settings.PinnedDrawer != Drawer.Split)
+            {
+                settings.PinnedDrawer = Drawer.Split;
+                settings.SplitPanels = DrawerPair.Default;
+                settings.DrawerSplitFraction = .5;
+            }
             settings.Normalize();
             return settings;
         }

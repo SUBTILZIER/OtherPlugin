@@ -9,9 +9,6 @@ namespace AutomationStudioWpf;
 public partial class MainWindow
 {
     private const long FixedRun = -2;
-    private ExecutionStep[] _fixedTrace = [];
-    private Dictionary<string, (string Name, string AssetId)> _fixedLocations = [];
-    private long _fixedDropped;
     private bool _exportBusy;
     private bool ShowingSnapshot => _chosenRun == FixedRun && _fixedTrace.Length != 0;
 

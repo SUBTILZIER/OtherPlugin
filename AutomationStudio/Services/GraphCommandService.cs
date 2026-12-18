@@ -162,7 +162,7 @@ public sealed class GraphCommandService
     }
 
     internal Func<GraphDeletionEdit, bool, bool>? ReplayDeletion { get; set; }
-    internal Func<GraphFileModel, GraphFileModel, bool>? AllowGraphRestore { get; set; }
+    internal Func<GraphFileModel, GraphFileModel, string?, bool>? AllowGraphRestore { get; set; }
 
     internal void RecordDeletion(GraphDeletionEdit removal)
     {
@@ -313,6 +313,8 @@ public sealed class GraphCommandService
     private void Record(GraphCommandSnapshot snapshot)
     {
         EndEditGroup();
+        if (_historyOwner is { Kind: GraphAssetKind.Function } function)
+            snapshot = snapshot with { FunctionName = function.Name };
         AddBounded(_undoHistory, snapshot, ref _undoBytes);
         _redoHistory.Clear();
         _redoBytes = 0;
@@ -402,7 +404,13 @@ public sealed class GraphCommandService
                     ?? throw new InvalidOperationException("历史快照为空。");
             }
             current = Capture();
-            if (AllowGraphRestore?.Invoke(current, target) == false) return false;
+            // A graph rename is independent of its parked node history. A snapshot
+            // (including a single parameter edit) must not rewind the entry caption.
+            if (_historyOwner is { Kind: GraphAssetKind.Function } owner &&
+                command.FunctionName is not null && command.FunctionName != owner.Name)
+                FunctionEntryTitle.Apply(target, owner.Name);
+            if (AllowGraphRestore?.Invoke(current, target, undo ? null : command.Function?.FunctionId) == false)
+                return false;
             Restore(target, selection);
             command.Function?.Apply(undo);
             return true;
@@ -464,5 +472,6 @@ public sealed class GraphCommandService
         string? NodeId = null,
         Move[]? Moves = null,
         FunctionHistoryChange? Function = null,
-        GraphDeletionEdit? Removal = null);
+        GraphDeletionEdit? Removal = null,
+        string? FunctionName = null);
 }

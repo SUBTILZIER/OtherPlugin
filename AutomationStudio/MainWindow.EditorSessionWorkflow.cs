@@ -19,6 +19,7 @@ public partial class MainWindow
         }
 
         SeparateLegacyLessons(true);
+        _savedAssets.Capture(ContentBrowserItems);
         _published.Publish(ContentBrowserItems);
         _currentContentFolderId = null;
         RefreshContentBrowserViews();

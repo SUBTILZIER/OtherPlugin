@@ -205,10 +205,16 @@ public sealed class LogPanelController
         else Reset();
     }
 
-    public void Clear()
+    // Entries are immutable. Weak keys do not keep evicted history alive.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<LogEntry, object> _hidden = new();
+    internal void ClearView()
     {
-        Logger.ClearUiEntries();
+        _hidden.Clear();
+        foreach (var entry in Logger.Entries) _hidden.GetValue(entry, _ => new object());
+        Reset();
     }
+
+    public void Clear() => Logger.ClearUiEntries();
 
     private void Reset()
     {
@@ -284,5 +290,5 @@ public sealed class LogPanelController
             (_, e) => e.CanExecute = true));
     }
 
-    private bool MatchesFilter(LogEntry entry) => _level is null || entry.Level == _level;
+    private bool MatchesFilter(LogEntry entry) => !_hidden.TryGetValue(entry, out _) && (_level is null || entry.Level == _level);
 }

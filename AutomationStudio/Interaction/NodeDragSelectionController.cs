@@ -307,6 +307,7 @@ public sealed class NodeDragSelectionController
 
     internal EditorCommandRouter Router { get; set; } = new();
     internal Func<bool>? AllowNodeRemoval { get; set; }
+    internal Func<IReadOnlyList<NodeBaseViewModel>, bool>? AllowPaste { get; set; }
 
     public bool HandleKeyDown(WpfKeyEventArgs e)
     {
@@ -433,7 +434,6 @@ public sealed class NodeDragSelectionController
         scratch.CopySelectedNodes(_editorService.Nodes, _editorService.Connections, _editorService.Frames, _editorService.SelectedFrameId);
         if (!scratch.HasClipboardContent) { _setStatus("没有可复制的节点或注释框。"); return; }
         var position = scratch.Center + new Vector(40,60);
-        ClearSelection();
         Paste(scratch, position, "原位复制");
     }
 
@@ -452,8 +452,6 @@ public sealed class NodeDragSelectionController
     {
         if (!_clipboardService.HasClipboardContent) return;
 
-        ClearSelection();
-
         var viewportPoint = _graphViewport.IsMouseOver
             ? Mouse.GetPosition(_graphViewport)
             : new Point(_graphViewport.ActualWidth / 2, _graphViewport.ActualHeight / 2);
@@ -467,6 +465,8 @@ public sealed class NodeDragSelectionController
             _nodeFactory.CreateNodeId,
             out var connections);
 
+        if (AllowPaste?.Invoke(pastedNodes) == false) return;
+        ClearSelection();
         var pastedById = pastedNodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         _commandService.Execute(label, () => _editorService.RunBatchedEdit(() =>
         {

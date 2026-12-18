@@ -10,7 +10,9 @@ public partial class MainWindow
     private AssetRecovery? _trash;
     private AssetRecovery Trash => _trash ??= new AssetRecovery(_graphLibraryService.LibraryPath);
 
-    private void RefreshAssetUndo()
+    private void RefreshAssetUndo() => EachBank(RefreshBankUndo);
+
+    private void RefreshBankUndo()
     {
         var undo = _assetHistory.UndoName;
         var redo = _assetHistory.RedoName;
@@ -87,7 +89,7 @@ public partial class MainWindow
                 CommitInspectorAndSnapshotAllSessions();
                 var owner = ContentBrowserItems.SingleOrDefault(a => a.Id == graph.OwnerId)
                     ?? throw new InvalidOperationException("请先恢复原脚本或函数库。");
-                RestoreGraph(owner, graph, id);
+                if (!RestoreGraph(owner, graph, id)) return;
                 ForgetGraphDeletion(id);
                 ShowPersonalAssets();
                 RefreshContentBrowserViews();

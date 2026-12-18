@@ -316,7 +316,9 @@ public sealed partial class ContentAssetViewModel : ObservableObject
         get => _isDirty;
         set
         {
-            if (SetProperty(ref _isDirty, value)) OnPropertyChanged(nameof(HasUnsavedChanges));
+            if (!SetProperty(ref _isDirty, value)) return;
+            OnPropertyChanged(nameof(HasUnsavedChanges));
+            OnPropertyChanged(nameof(ShowDirtyMark));
         }
     }
 

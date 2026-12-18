@@ -53,7 +53,7 @@ internal static partial class Program
             // exceeding the visible page must never force a hidden document rebuild.
             bool show = index % 4 is 1 or 2;
             // A pinned tab intentionally does not collapse when clicked again.
-            if (w.LogPanel.IsVisible != show) Click(show ? w.LogTab : w.AssetsTab);
+            if (w.LogPanel.IsVisible != show) Click(show ? w.SplitTab : w.CloseLogButton);
             Idle(w);
             Require(w.LogPanel.IsVisible == show, "Log visibility did not toggle.");
             string before = LogText();

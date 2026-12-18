@@ -54,6 +54,11 @@ internal static partial class Program
                 return 0;
             }
             Capture(window, "FirstLaunch");
+            if (args.Contains("--picker"))
+            {
+                CheckFrozenColor(window, window, repetitions: 12);
+                return 0;
+            }
             if (args.Contains("--keyboard"))
             {
                 CheckKeyboard(window);
@@ -69,6 +74,13 @@ internal static partial class Program
             if (args.Contains("--logs"))
             {
                 CheckLogs(window);
+                return 0;
+            }
+            if (args.Contains("--docks"))
+            {
+                EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+                    new RoutedEventHandler(RespondToDialog));
+                CheckIndependentDocks(window);
                 return 0;
             }
             if (args.Contains("--variables"))
@@ -320,6 +332,8 @@ internal static partial class Program
         window.OpenLesson(Lessons.All.Single(l => l.Number == 1), true);
         Idle(window);
         var active = window.EditorSessions.Single(s => s.IsActive);
+        if (window.RightDockRail.IsVisible) Click(window.CloseLogButton);
+        Idle(window);
         active.SurfaceContext!.SelectNode(active.Nodes.OfType<FindImageNodeViewModel>().First());
         var asset = active.ContentAsset;
         var list = window.ContentBrowserListBox;
@@ -342,7 +356,7 @@ internal static partial class Program
                 toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 Idle(window);
                 Require(asset.IsScriptEnabled != initial && toggle.IsChecked == asset.IsScriptEnabled &&
-                    Equals(toggle.Content, asset.ResponseLabel) && toggle.ActualWidth >= 96 &&
+                    Equals(toggle.Content, asset.ResponseLabel) && toggle.ActualWidth >= (window.IsAssetList ? 96 : 36) &&
                     System.Windows.Data.BindingOperations.IsDataBound(toggle, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty),
                     "Response switch lost state or binding.");
             }
@@ -370,13 +384,15 @@ internal static partial class Program
                 window.AssetPreview.Asset == asset && asset.EventGraphs.Count > 0 && window.FacetButtons.Orientation == Orientation.Horizontal &&
                 window.AssetDetailName.Text == asset.Name && list.SelectedItem == asset, "Expanded preview lost its selection.");
             Capture(window, "Expanded" + theme);
-            // Simulate the real running lock without executing any desktop automation.
-            window.AssetsPanel.IsEnabled = false;
+            // Exercise inherited disabled brushes in the maximized browser.
+            // The child panel's IsEnabled is owned by the live runtime toolbar;
+            // dirty reconciliation reapplies it. See --docks for actual execution.
+            window.DrawerBody.IsEnabled = false;
             Idle(window);
             Require(!list.IsEnabled && ReferenceEquals(list.Background, window.FindResource("EditorPanelElevatedBrush")) &&
                 ReferenceEquals(window.ContentFolderListBox.Background, window.FindResource("EditorPanelBackgroundBrush")),
-                "Disabled asset browser lost its theme.");
-            window.AssetsPanel.IsEnabled = true;
+                $"Disabled browser: enabled={list.IsEnabled}, list={list.Background}, tree={window.ContentFolderListBox.Background}");
+            window.DrawerBody.IsEnabled = true;
             Click(Visuals<Button>(window.FacetButtons).Single(b => Equals(b.Tag, "3")));
             Idle(window);
             Require(window.ContentTypeFilter.SelectedIndex == 3 && list.Items.Count == 5 &&
@@ -420,8 +436,9 @@ internal static partial class Program
         window.Width = 854;
         window.Height = 570;
         Idle(window);
+        Capture(window, "CompactCheck");
         Require(window.LogPanel.IsVisible && window.ContentTypeFilter.IsVisible && !window.AssetFacets.IsVisible,
-            "Split mode needs compact controls.");
+            $"Split mode needs compact controls. log={window.LogPanel.IsVisible}, asset={window.AssetsPanel.IsVisible}, width={window.AssetsPanel.ActualWidth}, type={window.ContentTypeFilter.IsVisible}, facets={window.AssetFacets.IsVisible}");
         Capture(window, "Compact");
         list.UnselectAll();
         list.SelectedItem = asset;

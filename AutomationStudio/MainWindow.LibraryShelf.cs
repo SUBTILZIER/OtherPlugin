@@ -13,10 +13,7 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private bool _showTrash;
-    private int _shelfGroup = -1;
     private sealed record TrashRow(Guid Id, string Title, string Info, string Details, bool Recoverable);
-    private readonly List<TrashRow> _trashRows = [];
 
     private void RefreshShelfVisibility() =>
         DemoShelfButton.Visibility = _appSettings.HideDemoFolder ? Visibility.Collapsed : Visibility.Visible;

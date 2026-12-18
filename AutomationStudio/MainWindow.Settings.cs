@@ -57,7 +57,8 @@ public partial class MainWindow
         _layoutStateService.ApplySnapshot(_appSettings, (_, _, log, tree) =>
         {
             _preferredDrawerHeight = log;
-            ContentTreeColumn.Width = new GridLength(tree);
+            EachBank(() => ContentTreeColumn.Width = new GridLength(Preferences(_scope!)?.Tree is >= 120 and <= 420
+                ? Preferences(_scope!)!.Tree : tree));
         });
         _layoutLoaded = true;
     }
@@ -74,7 +75,7 @@ public partial class MainWindow
     private void LayoutSaveTimer_Tick(object? sender, EventArgs e)
     {
         _layoutSaveTimer.Stop();
-        try { _appSettingsService.Save(_appSettings); } catch (Exception ex) { Logging.Logger.Warn($"保存界面布局失败：{ex.Message}"); }
+        try { CaptureDockSettings(); _appSettingsService.Save(_appSettings); } catch (Exception ex) { Logging.Logger.Warn($"保存界面布局失败：{ex.Message}"); }
     }
 
     private void GridSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
@@ -91,6 +92,7 @@ public partial class MainWindow
 
     private void ThemeToggle_Click(object sender, RoutedEventArgs e)
     {
+        CaptureDockSettings();
         var next = _appSettings.Clone();
         next.ThemeMode = next.ThemeMode == AppThemeMode.Dark ? AppThemeMode.Light : AppThemeMode.Dark;
         if (ApplyAndSaveAppSettings(next))
@@ -121,7 +123,7 @@ public partial class MainWindow
             _appSettings = _layoutStateService.Normalize(settings);
             _journal.Limit = _appSettings.TraceLimit;
             PumpJournal();
-            if (libraryChanged) RefreshShelfVisibility();
+            if (libraryChanged) EachBank(RefreshShelfVisibility);
             foreach (var session in _editorSessions)
                 if (session.SurfaceContext is { IsConfigured: true } context)
                     context.NodeDragSelectionController.Router = _editorCommandRouter;
@@ -148,9 +150,12 @@ public partial class MainWindow
         {
             // Menus already use dynamic resource references. Traversing the
             // entire canvas to set the same references stalls large documents.
-            RefreshDiagnostics();
-            RefreshIssues();
-            _logPanelController?.Refresh();
+            EachBank(() =>
+            {
+                if (Displayed(_scope!) == Drawer.Trace) RefreshDiagnostics();
+                if (Displayed(_scope!) == Drawer.Issues) RefreshIssues();
+                _logPanelController?.Refresh();
+            });
             _finalCodePreviewWindow?.RefreshTheme();
             foreach (var session in _editorSessions)
                 session.DetachedWindow?.RefreshTheme();

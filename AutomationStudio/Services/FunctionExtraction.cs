@@ -43,7 +43,7 @@ internal sealed record FunctionExtraction(GraphListItemViewModel Function, Funct
         body.NewFunctionGraph();
         var start = body.Nodes.OfType<FunctionEntryNodeViewModel>().Single();
         var end = body.Nodes.OfType<FunctionReturnNodeViewModel>().Single();
-        start.Title = name + "开始";
+        start.Title = FunctionEntryTitle.For(name);
         var inner = new Dictionary<NodeBaseViewModel, NodeBaseViewModel>();
         double dx = 420 - selected.Min(n => n.X), dy = 210 - first.Y;
         foreach (var n in editor.Nodes.Where(selected.Contains))
@@ -137,6 +137,7 @@ internal sealed class FunctionHistoryChange(
 {
     private readonly string _snapshot = JsonSerializer.Serialize(function.Graph);
     private readonly string _name = function.Name;
+    internal string FunctionId => function.Id;
     internal long EstimatedBytes => _snapshot.Length * 2L;
 
     internal void Apply(bool undo)

@@ -12,6 +12,8 @@ namespace AutomationStudioWpf.Interaction;
 
 public sealed partial class InspectorController
 {
+    internal Func<ParameterNodeBaseViewModel, GraphParameterDefinition, bool>? AllowPinRemoval { get; set; }
+
     public void AddParameter()
     {
         if (_editorService.Nodes.FirstOrDefault(node => node.IsSelected) is not ParameterNodeBaseViewModel node)
@@ -99,6 +101,13 @@ public sealed partial class InspectorController
         typeBox.SelectionChanged += (_, _) =>
         {
             if (_isLoading || typeBox.SelectedItem is not WpfComboBoxItem { Tag: GraphParameterType type }) return;
+            if (parameter.ToPinKind() != GraphParameterDefinition.PinFor(type) &&
+                AllowPinRemoval?.Invoke(node, parameter) == false)
+            {
+                typeBox.SelectedItem = typeBox.Items.OfType<WpfComboBoxItem>().First(i => Equals(i.Tag, parameter.Type));
+                return;
+            }
+            if (type == parameter.Type) return;
             EditStructure("修改参数类型", () =>
             {
                 var oldType = parameter.Type;
@@ -148,6 +157,7 @@ public sealed partial class InspectorController
         });
         AddSmallButton(row, 4, "×", () =>
         {
+            if (AllowPinRemoval?.Invoke(node, parameter) == false) return;
             EditStructure("删除参数", () =>
             {
                 ClearConnectionsForParameter(node, parameter.Id);

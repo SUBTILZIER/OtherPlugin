@@ -39,13 +39,73 @@ public partial class MainWindow
         return CheckGraphReferences(session, item, removingNodes: removed);
     }
 
-    private bool CanRestoreEvents(EditorSessionViewModel session, GraphFileModel before, GraphFileModel after)
+    private bool CheckIncomingGraph(ContentAssetViewModel owner, GraphListItemViewModel item,
+        GraphFileModel before, GraphFileModel after, string? extractedId = null)
     {
+        // The active canvas is authoritative. Its backing graph is only the last
+        // snapshot, so never count it as an outside reader of its own variables.
+        var session = _editorSessions.FirstOrDefault(s => s.ContentAsset == owner);
+        var events = session?.GraphListItems ?? owner.EventGraphs;
+        var functions = session?.FunctionListItems ?? owner.Functions;
+        bool Exists(string id) => id == extractedId || functions.Any(f => f.Id == id) ||
+            ReferenceScope(owner).Any(a => a != owner && a.Kind == ContentAssetKind.FunctionLibrary &&
+                a.Functions.Any(f => f.Id == id && f.IsPublicToLibrary));
+        var problem = GraphReferenceGuard.Check(before, after,
+            events.Concat(functions).Where(g => g.Id != item.Id), Exists);
+        if (problem is null) return true;
+        SetStatus($"已保留当前图表。{problem}");
+        return false;
+    }
+
+    private bool CanPasteNodes(EditorSessionViewModel session, IReadOnlyList<NodeBaseViewModel> nodes)
+    {
+        if (GetSessionActiveAssetController(session)?.ActiveItem is not { } item) return false;
+        if (!nodes.Any(n => n is VariableNodeViewModel or FunctionCallNodeViewModel or
+            CustomEventNodeViewModel or CustomEventCallNodeViewModel)) return true;
+        var before = session.EditorService.ExportGraphModel(item.Name, item.Kind);
+        var target = new GraphFileModel
+        {
+            AssetKind = item.Kind, Variables = before.Variables,
+            Nodes = [.. before.Nodes, .. nodes.Select(NodeSerializer.ToFileModel)]
+        };
+        return CheckIncomingGraph(session.ContentAsset, item, before, target);
+    }
+
+    private bool CheckCallerWires(EditorSessionViewModel session, GraphListItemViewModel item,
+        GraphFileModel after, IEnumerable<GraphReferenceGuard.RemovedPin> changes)
+    {
+        var pins = changes.ToArray();
+        if (pins.Length == 0) return true;
+        // Inspect the current canvas for any open caller; do not publish pending edits.
+        foreach (var asset in ReferenceScope(session.ContentAsset))
+        {
+            if (asset != session.ContentAsset && item.Kind != GraphAssetKind.Function) continue;
+            var open = _editorSessions.FirstOrDefault(s => s.ContentAsset == asset);
+            var active = open is null ? null : GetSessionActiveAssetController(open)?.ActiveItem;
+            foreach (var caller in (open?.GraphListItems ?? asset.EventGraphs).Concat(open?.FunctionListItems ?? asset.Functions))
+            {
+                var graph = caller == item ? after : caller == active
+                    ? open!.EditorService.ExportGraphModel(caller.Name, caller.Kind) : caller.Graph;
+                foreach (var pin in pins)
+                {
+                    if (!GraphReferenceGuard.IsWired(graph, item.Id, pin)) continue;
+                    SetStatus($"「{asset.Name} / {caller.Name}」仍连接参数「{pin.Label}」。请先断开调用处的连线。");
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private bool CanRestoreGraph(EditorSessionViewModel session, GraphFileModel before, GraphFileModel after, string? extractedId)
+    {
+        if (GetSessionActiveAssetController(session)?.ActiveItem is not { } active ||
+            !CheckIncomingGraph(session.ContentAsset, active, before, after, extractedId)) return false;
+        if (!CheckCallerWires(session, active, after, GraphReferenceGuard.RemovedPins(before, after))) return false;
         if (!before.Nodes.Any(n => n.NodeTypeKey == "custom_event")) return true;
         var removed = GraphReferences.EventIds(before.Nodes);
         removed.ExceptWith(GraphReferences.EventIds(after.Nodes));
         if (removed.Count == 0) return true;
-        if (GetSessionActiveAssetController(session)?.ActiveItem is not { } item) return false;
         // Do not commit inspector controls during Undo. Snapshot the canvases,
         // ignoring callers removed together with their definition.
         CommitAllSessionsToAssets();
@@ -54,7 +114,7 @@ public partial class MainWindow
             n.NodeTypeKey == "custom_event_call" &&
             !after.Nodes.Any(next => next.Id == n.Id && next.CustomEventId == n.CustomEventId))
             .Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
-        return CheckGraphReferences(session, item, removingNodes: removing);
+        return CheckGraphReferences(session, active, removingNodes: removing);
     }
 
     private void DeleteGraph(EditorSessionViewModel session, GraphListController controller, GraphListItemViewModel item)
@@ -66,6 +126,7 @@ public partial class MainWindow
             using var suspend = _scriptHotkeyService.SuspendTriggers();
             CommitInspectorAndSnapshotAllSessions();
             if (!CheckGraphReferences(session, item)) return;
+            if (!CheckIncomingGraph(session.ContentAsset, item, item.Graph, new GraphFileModel())) return;
             bool main = item.Kind == GraphAssetKind.EventGraph && item.EntryRole == GraphEntryRole.MainEvent;
             string type = item.Kind == GraphAssetKind.Function ? "函数" : "事件图";
             var owner = session.ContentAsset;
@@ -80,7 +141,8 @@ public partial class MainWindow
 
             // A modal dialog pumps messages. Recheck the exact item before committing.
             CommitInspectorAndSnapshotAllSessions();
-            if (!CheckGraphReferences(session, item)) return;
+            if (!CheckGraphReferences(session, item) ||
+                !CheckIncomingGraph(session.ContentAsset, item, item.Graph, new GraphFileModel())) return;
             GraphDeletionEdit? edit = null;
             if (main)
             {
@@ -110,8 +172,7 @@ public partial class MainWindow
         if (removed.OwnerId != owner.Id) return false;
         if (undo)
         {
-            RestoreGraph(owner, removed, edit.Receipt);
-            return true;
+            return RestoreGraph(owner, removed, edit.Receipt);
         }
 
         var item = GetCollectionForKind(session, removed.Kind).SingleOrDefault(g => g.Id == removed.Item.Id);
@@ -128,9 +189,10 @@ public partial class MainWindow
         return true;
     }
 
-    private void RestoreGraph(ContentAssetViewModel owner, RemovedGraph removal, Guid? receipt)
+    private bool RestoreGraph(ContentAssetViewModel owner, RemovedGraph removal, Guid? receipt)
     {
         var item = removal.Restore(owner, ReferenceScope(owner));
+        if (!CheckIncomingGraph(owner, item, new GraphFileModel(), item.Graph)) return false;
         var session = _editorSessions.FirstOrDefault(s => s.ContentAsset == owner);
         var list = session == null ? (item.Kind == GraphAssetKind.Function ? owner.Functions : owner.EventGraphs) :
             GetCollectionForKind(session, item.Kind);
@@ -156,6 +218,7 @@ public partial class MainWindow
             ScheduleDraft();
             TryCheckpointWorkspace(false);
         }
+        return true;
     }
 
     private void ForgetGraphDeletion(Guid id)

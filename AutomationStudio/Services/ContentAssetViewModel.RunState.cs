@@ -22,12 +22,23 @@ public sealed partial class ContentAssetViewModel
     [JsonIgnore]
     public bool HasUnsavedChanges => IsDirty || PendingRunEdit != null;
 
+    private bool _dirtyChildren;
+    [JsonIgnore]
+    public bool ShowDirtyMark => HasUnsavedChanges || _dirtyChildren;
+    internal void MarkDescendants(bool value)
+    {
+        if (_dirtyChildren == value) return;
+        _dirtyChildren = value;
+        OnPropertyChanged(nameof(ShowDirtyMark));
+    }
+
     internal void SetRunEdit(ScriptRunEdit? edit)
     {
         if (PendingRunEdit == edit) return;
         PendingRunEdit = edit;
         ValidateRunEdit();
         OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(ShowDirtyMark));
         NotifyRunSettingsChanged();
     }
 

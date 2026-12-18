@@ -569,7 +569,7 @@ public sealed class GraphListController
                 _editorService.NewMainEventGraph();
             }
             _syncNodeFactorySequence();
-            ApplyEntryNodeTitle(_editorService.Nodes, name);
+            if (_kind == GraphAssetKind.Function) FunctionEntryTitle.Apply(_editorService.Nodes, name);
             return _editorService.ExportGraphModel(name, _kind, entryRole);
         }
         finally
@@ -653,9 +653,11 @@ public sealed class GraphListController
 
         item.Name = item.Name.Trim();
         item.Graph.Name = item.Name;
-        ApplyEntryNodeTitle(item.Graph, item.Name);
-        if (ReferenceEquals(item, _activeItem))
-            ApplyEntryNodeTitle(_editorService.Nodes, item.Name);
+        if (_kind == GraphAssetKind.Function)
+        {
+            FunctionEntryTitle.Apply(item.Graph, item.Name);
+            if (ReferenceEquals(item, _activeItem)) FunctionEntryTitle.Apply(_editorService.Nodes, item.Name);
+        }
         item.IsEditing = false;
         item.IsDirty = true;
         if (ReferenceEquals(item, _activeItem))
@@ -680,32 +682,6 @@ public sealed class GraphListController
 
         item = null!;
         return false;
-    }
-
-    private void ApplyEntryNodeTitle(IEnumerable<NodeBaseViewModel> nodes, string graphName)
-    {
-        string title = $"{graphName}开始";
-        foreach (var node in nodes)
-        {
-            if (_kind == GraphAssetKind.Function && node is FunctionEntryNodeViewModel)
-            {
-                node.Title = title;
-            }
-        }
-    }
-
-    private void ApplyEntryNodeTitle(GraphFileModel graph, string graphName)
-    {
-        string? entryKey = _kind switch
-        {
-            GraphAssetKind.Function => "function_entry",
-            _ => null,
-        };
-        if (entryKey is null)
-            return;
-
-        foreach (var node in graph.Nodes.Where(node => node.NodeTypeKey == entryKey))
-            node.Title = $"{graphName}开始";
     }
 
     private GraphEntryRole? GetNewItemEntryRole()

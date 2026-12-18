@@ -210,28 +210,63 @@ internal static partial class Program
 
     }
 
-    private static void CheckFrozenColor(MainWindow window, FrameworkElement anchor)
+    private static void CheckFrozenColor(MainWindow window, FrameworkElement anchor, int repetitions = 1)
     {
-        using var controller = new MousePickController(window, _ => { }, () => new System.IO.MemoryStream());
+        string status = "";
+        using var controller = new MousePickController(window, s => status = s, () => new System.IO.MemoryStream());
         using var image = new System.Drawing.Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
         image.SetPixel(4, 5, System.Drawing.Color.FromArgb(16, 96, 250));
         var frame = ScreenPixelSampler.FromBitmap(new System.Drawing.Rectangle(-24000, -24000, 32, 32), image);
         image.SetPixel(4, 5, System.Drawing.Color.Black);
-        var picker = new FrameColorPicker(System.Windows.Media.Colors.White, null, anchor, new FramePickerSettings(), () => { }, controller);
-        picker.Show();
-        Idle(window);
-        foreach (bool cancel in new[] { false, true })
+        FrameColorPicker Open()
         {
-            var task = picker.PickScreenAsync(() => [frame]);
+            var p = new FrameColorPicker(System.Windows.Media.Colors.White, null, anchor, new FramePickerSettings(), () => { }, controller)
+                { Opacity = 0, ShowInTaskbar = false };
+            p.Show();
             Idle(window);
-            Require(controller.IsActive && !picker.IsVisible, "Picker not suspended while sampling.");
-            if (cancel) controller.Stop();
-            else controller.Select(-23996, -23995);
-            for (int i = 0; i < 100 && !task.IsCompleted; i++) { Idle(window); Thread.Sleep(5); }
-            Require(task.IsCompletedSuccessfully && picker.IsVisible && picker.HexBox.Text == "#1060FA",
-                "Frozen sample or picker restoration failed.");
+            Require(p.IsVisible, $"Picker closed before pickup; anchor={anchor.IsVisible}, owner={window.IsVisible}");
+            return p;
         }
-        picker.Close();
-        Console.WriteLine("PASS frozen eyedropper selection + cancellation with isolated bitmap");
+        void WaitFor(Task task, string phase)
+        {
+            Until(window, () => task.IsCompleted, phase + ": picker did not complete");
+            task.GetAwaiter().GetResult();
+            Idle(window);
+            Require(!controller.IsActive, phase + ": overlay remained active");
+        }
+
+        for (int i = 0; i < repetitions; ++i)
+        {
+            var picker = Open();
+            foreach (bool cancel in new[] { false, true })
+            {
+                string phase = $"round={i + 1} cancel={cancel}";
+                var task = picker.PickScreenAsync(() => [frame]);
+                Until(window, () => controller.IsActive || task.IsCompleted, phase + ": overlay not ready");
+                Require(controller.IsActive && !picker.IsVisible, $"{phase}: not suspended, active={controller.IsActive} shown={picker.IsVisible} owner={window.IsVisible} task={task.Status} status={status}");
+                if (cancel) controller.Stop();
+                else controller.Select(-23996, -23995);
+                WaitFor(task, phase);
+                Require(picker.IsVisible && picker.HexBox.Text == "#1060FA",
+                    $"{phase}: visible={picker.IsVisible}, anchor={anchor.IsVisible}, owner={window.IsVisible}, hex={picker.HexBox.Text}");
+            }
+            picker.Close();
+        }
+
+        var retry = Open();
+        retry.HexBox.Text = "#AC1093";
+        WaitFor(retry.PickScreenAsync(() => []), "empty capture");
+        Require(retry.IsVisible && retry.HexBox.Text == "#AC1093", "Capture failure lost draft");
+        var pending = retry.PickScreenAsync(() => [frame]);
+        Until(window, () => controller.IsActive, "Retry failed");
+        retry.Close();
+        WaitFor(pending, "close while sampling");
+        Require(!retry.IsVisible, "Closed picker resurrected");
+        var outside = Open();
+        window.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+            0, System.Windows.Input.MouseButton.Left) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent });
+        Idle(window);
+        Require(!outside.IsVisible, "Owner click did not dismiss the picker");
+        Console.WriteLine($"PASS frozen eyedropper: {repetitions} select/cancel pairs, failed capture, retry, close during pickup");
     }
 }

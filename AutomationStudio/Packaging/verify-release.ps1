@@ -149,6 +149,30 @@ function Get-ProcessByExecutable([string]$ExecutablePath) {
         })
 }
 
+function Start-VerifiedPrimary([string]$Executable, [string[]]$Arguments) {
+    # Process creation precedes the .NET startup hook. A second launch may
+    # otherwise acquire the mutex first, becoming the primary that we wait on.
+    $start = @{FilePath=$Executable; WindowStyle='Hidden'; PassThru=$true}
+    if ($Arguments.Count) { $start.ArgumentList = $Arguments }
+    $primary = Start-Process @start
+    try {
+        $ready = Wait-Until {
+            if ($primary.HasExited) { Fail "primary exited before initialization: PID=$($primary.Id)" }
+            $instances = @(Get-ProcessByExecutable $Executable)
+            if ($instances.Count -ne 1 -or $instances[0].Id -ne $primary.Id) { return $false }
+            $signal = $null
+            if (-not [Threading.EventWaitHandle]::TryOpenExisting('Local\SUBTILZIER.AutomationStudioWpf.Activate', [ref]$signal)) {
+                return $false
+            }
+            $signal.Dispose()
+            return $true
+        } 20
+        if (-not $ready) { Fail 'primary did not initialize its activation event' }
+        return $primary.Id
+    }
+    finally { $primary.Dispose() }
+}
+
 function Get-PrivatePythonProcess([string]$InstalledRoot) {
     $expected = [IO.Path]::GetFullPath((Join-Path $InstalledRoot 'Runtime\Python\python.exe'))
     return @(Get-Process -Name 'python' -ErrorAction SilentlyContinue | Where-Object {
@@ -422,6 +446,7 @@ try {
             $expectedHash = $matches[1].ToLowerInvariant()
             $name = $matches[2].Trim()
             if ($name -eq 'NodeMeow.exe') { $target = $stageExe }
+            elseif ($name -eq 'NodeMeow.dll') { $target = Join-Path $stageRoot 'NodeMeow.dll' }
             elseif ($name -eq 'python.exe') { $target = $stagePython }
             else { $target = Join-Path $releaseRoot $name }
             if (-not (Test-Path -LiteralPath $target)) { Fail "hash target missing: $name" }
@@ -474,8 +499,7 @@ try {
             $oldExe = Resolve-InstalledExecutable $installRoot
             $oldArgs = @()
             if ($Mode -eq 'Host') { $oldArgs = @('--release-test-root', (Quote-Argument $testRoot)) }
-            Start-Process -FilePath $oldExe -ArgumentList $oldArgs -WindowStyle Hidden | Out-Null
-            if (-not (Wait-Until { @(Get-ProcessByExecutable $oldExe).Count -eq 1 } 20)) { Fail 'previous application did not start' }
+            Start-VerifiedPrimary $oldExe $oldArgs | Out-Null
             Install-Package $installerToTest $installRoot (Join-Path $testRoot 'upgrade-current.log')
             if (-not (Wait-Until { @(Get-ProcessByExecutable $oldExe).Count -eq 0 } 60)) { Fail 'upgrade left previous application running' }
             $newExe = Join-Path $installRoot 'NodeMeow.exe'
@@ -522,13 +546,14 @@ try {
         $exe = Join-Path $installRoot 'NodeMeow.exe'
         $normalArgs = @()
         if ($Mode -eq 'Host') { $normalArgs = @('--release-test-root', (Quote-Argument $testRoot)) }
-        Start-Process -FilePath $exe -ArgumentList $normalArgs -WindowStyle Hidden | Out-Null
-        if (-not (Wait-Until { @(Get-ProcessByExecutable $exe).Count -eq 1 } 20)) { Fail 'primary application did not start' }
-        $primaryPid = @(Get-ProcessByExecutable $exe)[0].Id
+        $primaryPid = Start-VerifiedPrimary $exe $normalArgs
         for ($index = 0; $index -lt 4; $index++) {
             Invoke-ProcessChecked $exe $normalArgs "secondary instance $($index + 2)" 15 | Out-Null
         }
-        if (@(Get-ProcessByExecutable $exe).Count -ne 1) { Fail 'repeated startup created multiple application processes' }
+        $remaining = @(Get-ProcessByExecutable $exe)
+        if ($remaining.Count -ne 1 -or $remaining[0].Id -ne $primaryPid) {
+            Fail 'repeated startup replaced the primary or created multiple application processes'
+        }
         $shutdownArgs = @('--shutdown-for-update') + $normalArgs
         Invoke-ProcessChecked $exe $shutdownArgs 'shutdown-for-update' 20 | Out-Null
         if (-not (Wait-Until {

@@ -55,6 +55,8 @@ internal sealed record RemovedGraph(string OwnerId, int Index, GraphLibraryItem 
         while (peers.Any(g => string.Equals(g.Name, copy.Name, StringComparison.OrdinalIgnoreCase)))
             copy.Name = $"{Item.Name}（恢复 {++suffix}）";
         copy.Graph.Name = copy.Name;
+        if (Kind == GraphAssetKind.Function && copy.Name != Item.Name)
+            FunctionEntryTitle.Apply(copy.Graph, copy.Name);
         copy.IsCompileDirty = copy.IsDirty = true;
         return copy;
     }

@@ -43,6 +43,15 @@ internal sealed class WorkspacePersistenceService
 
     internal Task WriteDraftAsync() => Recovery.WriteAsync(Snapshot(), _pending?.Invoke());
 
+    internal void PersistSelection(IReadOnlyList<ContentAssetViewModel> merged, string selectedId)
+    {
+        // Flush all other drafts before replacing the official revision. Keep
+        // that recovery point until the UI has rebased the outstanding edits.
+        Recovery.Write(Snapshot(), _pending?.Invoke());
+        _repository.SaveContentLibrary(merged, selectedId);
+        Recovery.OnCommitted(preserveDraft: true);
+    }
+
     public bool TryPersist(bool commit, out Exception? error)
     {
         try

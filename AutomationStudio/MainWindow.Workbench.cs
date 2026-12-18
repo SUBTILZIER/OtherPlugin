@@ -14,7 +14,7 @@ namespace AutomationStudioWpf;
 public partial class MainWindow
 {
     private bool DrawerPinned => _appSettings.PinnedDrawer != Drawer.None;
-    private Drawer _lastOpenDrawer = Drawer.Assets;
+    private Drawer _lastOpenDrawer = Drawer.Split;
     private Drawer _drawer = Drawer.None;
     private Drawer _beforeFocus;
     private bool _focusMode;
@@ -42,24 +42,29 @@ public partial class MainWindow
         RefreshCommandHints();
         RefreshThemeSwitch();
         RefreshRecentItems();
-        ApplyAssetView();
         InitializeDocking();
-        RefreshShelfVisibility();
+        RefreshDirtyIndicators();
+        EachBank(() => { ApplyAssetView(); RefreshShelfVisibility(); RestoreBank(); });
+        _rightActive = _appSettings.ActiveRight;
         WorkspaceBody.SizeChanged += (_, _) => SizeDrawer();
-        if (DrawerPinned) _drawer = _lastOpenDrawer = _appSettings.PinnedDrawer;
+        _drawer = DrawerPinned ? _appSettings.PinnedDrawer : _appSettings.LastDock;
+        if (_drawer != Drawer.None) _lastOpenDrawer = _drawer;
         RenderDrawer();
         UpdateEditorToolbarVisibility();
     }
 
-    public bool IsAssetList => _appSettings.AssetListView;
+    public bool IsAssetList => Bank(Drawer.Assets).IsAssetList;
     public bool WideAssetList => ContentBrowserListBox?.ActualWidth >= 590;
 
-    private void AssetList_SizeChanged(object sender, SizeChangedEventArgs e) =>
-        OnPropertyChanged(nameof(WideAssetList));
+    private void AssetList_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (SourceBank(sender) is { } bank) bank.WideAssetList = e.NewSize.Width >= 590;
+    }
 
     private void ViewMode_Click(object sender, RoutedEventArgs e)
     {
-        _appSettings.AssetListView = !_appSettings.AssetListView;
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
+        Bank(Drawer.Assets).IsAssetList = !IsAssetList;
         ApplyAssetView();
         QueueLayoutSave();
     }
@@ -147,19 +152,25 @@ public partial class MainWindow
         _appSettings.InspectorWidth = defaults.InspectorWidth;
         _appSettings.LogPanelHeight = defaults.LogPanelHeight;
         _appSettings.ContentTreeWidth = defaults.ContentTreeWidth;
-        _appSettings.PinnedDrawer = Drawer.Assets;
+        _appSettings.PinnedDrawer = Drawer.Split;
         _appSettings.AssetListView = false;
         _appSettings.CanvasPattern = defaults.CanvasPattern;
         AppThemeService.Apply(_appSettings);
-        ApplyAssetView();
+        EachBank(() =>
+        {
+            _scope!.IsAssetList = _scope.DirtyOnly = false;
+            _scope.Channel = Drawer.Log;
+            ApplyAssetView();
+        });
+        _rightActive = false;
         _appSettings.SplitPanels = defaults.SplitPanels;
         _appSettings.DrawerSplitFraction = defaults.DrawerSplitFraction;
-        _lastOpenDrawer = Drawer.Assets;
+        _lastOpenDrawer = Drawer.Split;
         ApplyMainLayoutSettings();
         foreach (var session in _editorSessions)
             session.Surface?.ResetPanels(_appSettings);
-        ShowPersonalAssets();
-        Solo(Drawer.Assets);
+        EachBank(ShowPersonalAssets);
+        OpenDrawer(Drawer.Split);
         QueueLayoutSave();
         SetStatus("已恢复默认布局。");
     }
@@ -251,8 +262,10 @@ public partial class MainWindow
 
     private void Drawer_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is WpfButton { Tag: string name } && Enum.TryParse<Drawer>(name, out var drawer))
-            ToggleDrawer(drawer);
+        if (sender is not WpfButton { Tag: string name } || !Enum.TryParse<Drawer>(name, out var drawer)) return;
+        if (SplitVisible && SourceBank(sender) is { } bank)
+            ChooseDockPanel(drawer, bank == _right);
+        else ToggleDrawer(drawer);
     }
 
     private void PinDrawer_Click(object sender, RoutedEventArgs e)
@@ -271,7 +284,7 @@ public partial class MainWindow
             if (_drawer == Drawer.None) OpenDrawer(_lastOpenDrawer);
             _appSettings.PinnedDrawer = _drawer;
         }
-        UpdateDrawerPin();
+        EachBank(UpdateDrawerPin);
         QueueLayoutSave();
         SetStatus(DrawerPinned ? "底部面板已固定，打开或关闭脚本时保持展开。" : "已取消固定，底部面板恢复自动收起。");
     }
@@ -324,9 +337,9 @@ public partial class MainWindow
         if (AssetsMaximized) SetAssetsMaximized(false);
         if (SplitVisible)
         {
-            var closing = sender == CloseLogButton ? Drawer.Log : sender == CloseIssuesButton ? Drawer.Issues :
-                sender == CloseDiagnosticsButton ? Drawer.Trace : Drawer.Assets;
-            Solo(Pair.Left == closing ? Pair.Right : Pair.Left);
+            var closing = SourceBank(sender) ?? ActiveBank;
+            ActivateBank(closing == _left ? _right : _left);
+            Solo(_rightActive ? Pair.Right : Pair.Left);
         }
         else if (IsDrawerPreview) OpenDrawer(_appSettings.PinnedDrawer, peek: true);
         else OpenDrawer(Drawer.None);
@@ -335,28 +348,28 @@ public partial class MainWindow
     private void OpenDrawer(Drawer drawer, bool peek = false, bool single = false)
     {
         CancelDockDrag();
+        // A validation callback may request a peek. It can signal the badge but
+        // only a user's explicit choice may replace either pinned view.
+        if (peek && DrawerPinned && DrawerPair.IsPanel(drawer) && !Showing(drawer))
+        {
+            if (drawer == Drawer.Issues) OfferIssueDetails();
+            return;
+        }
         if (AssetsMaximized && drawer != Drawer.Assets) SetAssetsMaximized(false);
         if (drawer != Drawer.None && _focusMode) ToggleFocusMode();
-        if (drawer == Drawer.Assets && !peek && !single)
-        {
-            ShowPersonalAssets();
-            if (AssetsMaximized) return;
-        }
         if (SplitVisible && !single && DrawerPair.IsPanel(drawer))
         {
-            if (Pair.Contains(drawer))
+            bool right = _rightActive;
+            if (Displayed(ActiveBank) != drawer && Pair.Contains(drawer)) right = Pair.Right == drawer;
+            else if (!Pair.Contains(drawer) && Group(drawer) == Drawer.Log && Group(Displayed(ActiveBank)) != Drawer.Log)
             {
-                _rightActive = Pair.Right == drawer;
-                if (drawer == Drawer.Issues) ClearNotice(NoticeKind.Issues);
-                return;
+                if (Group(Pair.Right) == Drawer.Log) right = true;
+                else if (Group(Pair.Left) == Drawer.Log) right = false;
             }
-            // A temporary report must never overwrite a pinned pair.
-            if (!peek || !DrawerPinned)
-            {
-                ChooseDockPanel(drawer, _rightActive);
-                return;
-            }
+            ChooseDockPanel(drawer, right);
+            return;
         }
+        if (drawer == Drawer.Assets && !peek && !single) ShowPersonalAssets();
         if (drawer == Drawer.Issues) ClearNotice(NoticeKind.Issues);
         if (drawer != _drawer && DrawerBody.IsKeyboardFocusWithin)
             TryGetActiveEditorSurface()?.GraphViewport.Focus();
@@ -369,17 +382,21 @@ public partial class MainWindow
             QueueLayoutSave();
         }
         _drawer = drawer;
+        if (!peek) { _appSettings.LastDock = drawer; QueueLayoutSave(); }
         RenderDrawer();
     }
 
     private void RenderDrawer()
     {
-        UpdateDrawerPin();
+        EachBank(UpdateDrawerPin);
         LayoutDockPanels();
         SizeDrawer();
-        if (!Showing(Drawer.Trace)) _traceRows = [];
-        else RefreshDiagnostics();
-        if (Showing(Drawer.Issues)) RefreshIssues();
+        EachBank(() =>
+        {
+            var displayed = Displayed(_scope!);
+            if (displayed == Drawer.Trace) RefreshDiagnostics();
+            if (displayed == Drawer.Issues) RefreshIssues();
+        });
     }
 
     private void SizeDrawer()
@@ -433,7 +450,7 @@ public partial class MainWindow
                 if (_focusMode) ToggleFocusMode();
                 RefreshRecentItems();
             }
-            if (!DrawerPinned) OpenDrawer(hasEditor ? Drawer.None : Drawer.Assets);
+            if (!DrawerPinned && !SplitVisible) OpenDrawer(hasEditor ? Drawer.None : Drawer.Assets);
         }
         var session = _activeEditorSession;
         if (ReferenceEquals(session, _observedSession)) return;

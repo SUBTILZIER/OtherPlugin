@@ -17,7 +17,7 @@ public partial class MainWindow
     {
         base.OnSourceInitialized(e);
         InstallWindowPlacementHook();
-        InstallContentBrowserEnhancedInteractions();
+        EachBank(InstallContentBrowserEnhancedInteractions);
     }
 
     private WinFormsNotifyIcon? _notifyIcon;

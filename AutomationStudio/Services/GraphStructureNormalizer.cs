@@ -126,7 +126,7 @@ internal static class GraphStructureNormalizer
             AssetKind = GraphAssetKind.Function,
             EntryRole = null,
         };
-        var entry = CreateFunctionBoundary(graph, "function_entry", $"{name}开始", 80, "Fun001");
+        var entry = CreateFunctionBoundary(graph, "function_entry", FunctionEntryTitle.For(name), 80, "Fun001");
         graph.Nodes.Add(entry);
         var ret = CreateFunctionBoundary(graph, "function_return", "函数返回", 420, "Fun002");
         graph.Nodes.Add(ret);
@@ -185,7 +185,7 @@ internal static class GraphStructureNormalizer
         NodeFileModel? ret = returns.FirstOrDefault();
         if (entry is null)
         {
-            entry = CreateFunctionBoundary(graph, "function_entry", "函数开始", 80, "Fun001");
+            entry = CreateFunctionBoundary(graph, "function_entry", FunctionEntryTitle.For(graphName), 80, "Fun001");
             graph.Nodes.Insert(0, entry);
             changed = true;
         }
