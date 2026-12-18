@@ -499,6 +499,12 @@ public sealed class SettingsWindow : Window
 
     private void BeginShortcutCapture(string key, WpfTextBox input)
     {
+        if (Owner is MainWindow { IsExecuting: true })
+        {
+            _capturingShortcut = null;
+            if (_shortcutErrors.TryGetValue(key, out var message)) message.Text = "请先停止运行再修改快捷键";
+            return;
+        }
         input.Focus();
         input.SelectAll();
         _capturingShortcut = key;

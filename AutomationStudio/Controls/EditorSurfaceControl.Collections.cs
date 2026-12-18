@@ -96,7 +96,8 @@ public partial class EditorSurfaceControl
         {
             ctx.CommandService.Execute(operation, () => VariableDefinitions.Save(graph, previous, result, OtherVariables().ToArray()));
             RefreshVariables();
-            if (_displayed is VariableNodeViewModel { IsSelected: true } variable) ctx.LoadInspector(variable);
+            if (_displayed is VariableNodeViewModel { IsSelected: true } variable && existing) ctx.LoadInspector(variable);
+            else SelectVariable(result);
             ctx.ShowStatus($"{operation}「{result.Name}」 · {VariableBinding.TypeLabel(result.Type)}。点左侧的读、写或更多操作。");
         }
         catch (FormatException ex) { ctx.ShowStatus(ex.Message); }
@@ -138,8 +139,8 @@ public partial class EditorSurfaceControl
 
     private void DefinitionAction_Click(object sender, RoutedEventArgs e)
     {
-        if (_displayed is VariableNodeViewModel variable)
-            EditDefinition(DefinitionFor(variable.Binding) ?? variable.Binding, true);
+        if (_displayed is not VariableNodeViewModel variable) return;
+        OpenVariableDefinition(variable.Binding);
     }
 
     private ContextMenu NewMenu(FrameworkElement target) => new()
@@ -198,8 +199,8 @@ public partial class EditorSurfaceControl
         var definition = DefinitionFor(binding);
         var current = definition ?? binding;
         bool canManage = current.Scope != VariableScope.Script || IsMain;
-        Option(menu, definition is null ? "将此引用定义为变量…" : "编辑变量与初始值…",
-            () => EditDefinition(current, true), canManage, canManage ? null : "请在主事件图编辑脚本变量。");
+        Option(menu, !canManage ? "前往主事件图编辑" : definition is null ? "将此引用定义为变量…" : "编辑变量与初始值",
+            () => OpenVariableDefinition(current), canManage || Session.GraphListItems.Any(g => g.EntryRole == GraphEntryRole.MainEvent));
         var references = VariableDefinitions.References(graph, current).ToArray();
         if (references.Length > 0)
         {
@@ -402,7 +403,7 @@ public partial class EditorSurfaceControl
     {
         if (!CanEditVariables || SurfaceContext is not { } ctx || _displayed is not VariableNodeViewModel node) return;
         var binding = node.Binding;
-        if (!node.IsWrite && DefinitionFor(binding) is { } definition) { EditDefinition(definition, true); return; }
+        if (!node.IsWrite && DefinitionFor(binding) is { } definition) { OpenVariableDefinition(definition); return; }
         var text = EditArray(Window.GetWindow(this), binding.Type, binding.Literal, "编辑数组 · " + binding.Name);
         if (text is null || !CanEditVariables || _displayed != node || node.Binding != binding ||
             node.FindPin("input")?.HasConnection == true) return;

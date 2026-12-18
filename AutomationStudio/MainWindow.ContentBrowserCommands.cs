@@ -250,11 +250,12 @@ public partial class MainWindow
         asset.IsScriptEnabled = enabled;
         if (enabled)
         {
-            var conflicts = _scriptHotkeyService.Validate(ContentBrowserItems);
-            if (conflicts.Count > 0)
+            var plan = ScriptHotkeyPlan.Build(ContentBrowserItems, a => a.EditingSettings);
+            string? issue = asset.RunEditError ?? plan.Issues.FirstOrDefault(i => i.Involves(asset))?.Message;
+            if (issue != null)
             {
                 asset.IsScriptEnabled = false;
-                ThemedDialog.Show(this, string.Join(Environment.NewLine, conflicts), "热键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ThemedDialog.Show(this, issue, "请先检查脚本设置", MessageBoxButton.OK, MessageBoxImage.Warning);
                 UpdateScriptEnabledMenuItem(asset);
                 return false;
             }
@@ -271,6 +272,7 @@ public partial class MainWindow
         }
         UpdateEditorSessionChrome();
         UpdateScriptEnabledMenuItem(asset);
+        RefreshRunEditBadge();
         RefreshScriptHotkeys();
         RefreshAssetDetails();
         SetStatus($"「{asset.Name}」{asset.ScriptEnabledToolTip}" +

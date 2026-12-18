@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using AutomationStudioWpf.Services;
+using AutomationStudioWpf.Interaction;
 using Button = System.Windows.Controls.Button;
 using Orientation = System.Windows.Controls.Orientation;
 
@@ -125,6 +126,47 @@ public partial class MainWindow
         ContentTypeFilter.Visibility = AssetFacets.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    // The maximized browser covers the editor, but it does not change the active session.
+    // Never use a hidden tab as a fallback for an ambiguous selection.
+    private bool ActivateBrowserTarget(string command, bool allowLibrary = false)
+    {
+        if (!AssetsMaximized) return true;
+        if (IsExecuting || _isClosing || _projectBusy || _recoveryPending) return false;
+        if (!PersonalAssets.IsVisible || !ContentBrowserListBox.IsVisible)
+        {
+            SetStatus($"请先打开要{command}的资产，当前页面不执行后台脚本。");
+            return false;
+        }
+        string expected = allowLibrary ? "脚本或函数库" : "脚本";
+        if (ContentFolderListBox.IsKeyboardFocusWithin || _contentFolderSelectionActive ||
+            ContentBrowserListBox.SelectedItems.Count != 1 ||
+            ContentBrowserListBox.SelectedItem is not ContentAssetViewModel target ||
+            target.IsFolder || !allowLibrary && target.Kind != ContentAssetKind.Script ||
+            !ContentBrowserItems.Contains(target) || !ContentVisibleItems.Contains(target))
+        {
+            SetStatus($"请只选择一个{expected}再{command}。");
+            return false;
+        }
+        if (target.IsEditing)
+        {
+            SetStatus($"请先结束重命名，再{command}。");
+            return false;
+        }
+
+        var detached = _editorSessions.FirstOrDefault(s => s.ContentAsset == target && s.DockMode == EditorDockMode.Detached);
+        if (detached?.DetachedWindow is { } host)
+        {
+            SetAssetsMaximized(false);
+            if (host.WindowState == WindowState.Minimized) host.WindowState = WindowState.Normal;
+            host.Activate();
+            if (!ActivateEditorSessionForSurfaceInteraction(detached)) return false;
+        }
+        else OpenOrActivateAsset(target);
+        if (_activeEditorSession?.ContentAsset == target && _activeContentAsset == target && !AssetsMaximized) return true;
+        SetStatus($"未能打开「{target.Name}」，已取消{command}。");
+        return false;
+    }
+
     private void AssetSelection_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (ReferenceEquals(e.OriginalSource, ContentBrowserListBox)) RefreshAssetDetails();
@@ -160,11 +202,27 @@ public partial class MainWindow
             if (asset.ShowScriptEnableToggle)
             {
                 Detail("事件图表", asset.EventGraphs.Count.ToString());
-                Detail("运行方式", asset.RunSummary);
+                Detail("已保存", asset.SavedRunSummary);
                 Detail("快捷键响应", asset.ResponseLabel);
-                Detail("热键", asset.TriggerSummary);
+                Detail("当前热键", asset.TriggerSummary);
+                if (asset.PendingLine is { } pending) Detail("待保存", pending);
+                if (asset.RunEditError is { } issue) Detail("设置有误", issue);
             }
             Detail("函数", asset.Functions.Count.ToString());
+            var shortcuts = new List<string>();
+            void Hint(EditorShortcutAction action, string name)
+            {
+                var key = ShortcutText(action);
+                if (!string.IsNullOrWhiteSpace(key)) shortcuts.Add($"{key} {name}");
+            }
+            if (asset.Kind == ContentAssetKind.Script)
+            {
+                Hint(EditorShortcutAction.TrialRun, "试跑");
+                Hint(EditorShortcutAction.StepDebug, "单步");
+            }
+            Hint(EditorShortcutAction.Compile, "编译");
+            if (shortcuts.Count > 0)
+                Detail("当前选择", string.Join("   ", shortcuts));
         }
         AssetPreview.InvalidateVisual();
     }

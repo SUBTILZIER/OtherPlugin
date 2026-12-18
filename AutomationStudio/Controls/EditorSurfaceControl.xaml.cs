@@ -32,6 +32,7 @@ public partial class EditorSurfaceControl : WpfUserControl
                     view.CancelFrameGesture();
                     view.CancelVariableDrag();
                 }
+                view.GraphDetails.IsEnabled = view.VariableDetails.IsEnabled = !view.IsExecutionFrozen;
                 view.RefreshColors();
                 view.UpdateExecutionPreview();
             }));
@@ -108,6 +109,8 @@ public partial class EditorSurfaceControl : WpfUserControl
     internal void Detach()
     {
         CancelVariableDrag();
+        ClearVariableSelection();
+        ClearGraphDetails();
         CloseFrameColorPicker();
         CancelFrameGesture();
         EditorSurfaceHostController.DetachFromCurrentParent(this);
@@ -188,6 +191,17 @@ public partial class EditorSurfaceControl : WpfUserControl
 
     private void NodePaletteSearchBox_PreviewKeyDown(object sender, WpfKeyEventArgs e) => SurfaceContext?.HandleNodePaletteKeyDown(e);
 
+    private void CaptureNodeKey_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsExecutionFrozen || SurfaceContext == null ||
+            sender is not FrameworkElement { DataContext: InspectorFieldViewModel { Key: "key" } field }) return;
+        var inspector = SurfaceContext.InspectorController.StructuredInspector;
+        if (!ReferenceEquals(inspector.Find("key"), field)) return;
+        var key = SurfaceContext.CaptureNodeKey();
+        if (key != null && !IsExecutionFrozen && ReferenceEquals(inspector.Find("key"), field))
+            field.SelectedOption = key;
+    }
+
     private void InspectorEditor_PreviewGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         if (e.NewFocus is WpfTextBox textBox &&
@@ -208,6 +222,7 @@ public partial class EditorSurfaceControl : WpfUserControl
 
     private void InspectorEditor_PreviewKeyDown(object sender, WpfKeyEventArgs e)
     {
+        if (VariableDetails.IsKeyboardFocusWithin || e.OriginalSource is System.Windows.Media.Visual source && VariableDetails.IsAncestorOf(source)) return;
         if (e.OriginalSource is not WpfTextBox textBox ||
             textBox.TemplatedParent is NumericUpDown ||
             textBox.Tag is not null)

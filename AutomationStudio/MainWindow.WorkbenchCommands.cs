@@ -14,6 +14,15 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
+    private bool EditorOwnsKey(Key key)
+    {
+        if (IsExecuting) return false;
+        if (key is < Key.F1 or > Key.F24 && Keyboard.FocusedElement is TextBoxBase) return true;
+        if (!AssetsMaximized && TryGetActiveEditorSurface()?.HasPendingInput != true) return false;
+        return _editorCommandRouter.Resolve(key, ModifierKeys.None, AssetsMaximized)
+            is ActionId.TrialRun or ActionId.StepDebug or ActionId.Compile or ActionId.RenameContent;
+    }
+
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Handled) return;
@@ -25,6 +34,12 @@ public partial class MainWindow
             return;
         }
         var modifiers = Keyboard.Modifiers;
+        if (modifiers == ModifierKeys.None && !_executionController.IsManualDebugRunning &&
+            _scriptHotkeyService.OwnsFunctionKey(key) && !(ReferenceEquals(sender, this) && EditorOwnsKey(key)))
+        {
+            e.Handled = true;
+            return;
+        }
         if (key == Key.F1 && modifiers == ModifierKeys.None && _editorCommandRouter.Resolve(key, modifiers, false) is null)
         {
             if (!e.IsRepeat) ShowHelpForSelection();
@@ -34,8 +49,18 @@ public partial class MainWindow
         var surface = TryGetActiveEditorSurface();
         var focus = Keyboard.FocusedElement as DependencyObject;
 
+        // Let the sidebar's own F2/Enter handlers win over renaming an asset.
+        if (modifiers == ModifierKeys.None && key is Key.F2 or Key.Enter or Key.Space &&
+            surface?.VariableList.IsKeyboardFocusWithin == true) return;
         if (key == Key.Escape)
         {
+            if (!IsExecuting && surface?.IsQuickEditing == true)
+            {
+                surface.FinishQuickEdit(commit: false);
+                surface.GraphViewport.Focus();
+                e.Handled = true;
+                return;
+            }
             if (CancelDockDrag()) { e.Handled = true; return; }
             if (surface?.CancelFrameGesture() == true) { e.Handled = true; return; }
             if (_executionController.Cancel(ExecutionStopReason.EscapeDebug)) { e.Handled = true; return; }
@@ -97,13 +122,6 @@ public partial class MainWindow
             return;
         }
 
-        if (action is (ActionId.SaveAll or ActionId.Compile or ActionId.TrialRun or ActionId.StepDebug or ActionId.RunFromSelection) &&
-            (surface?.FinishQuickEdit(commit: true) == false || FindAncestor<Controls.NumericUpDown>(focus)?.Commit() == false))
-        {
-            e.Handled = true;
-            return;
-        }
-
         if (GetFocusedGraphController() is { } controller && action is (null or ActionId.DeleteNodes or ActionId.CopyNodes or ActionId.PasteNodes))
         {
             HandleGraphListKey(controller, e);
@@ -124,7 +142,7 @@ public partial class MainWindow
                 or ActionId.SelectAllNodes or ActionId.AlignHorizontal or ActionId.AlignVertical) &&
                 surface?.GraphViewport.IsKeyboardFocusWithin != true)
                 return;
-            e.Handled = ExecuteWorkbenchCommand(command);
+            e.Handled = ExecuteWorkbenchCommand(command, sender is DetachedEditorWindow);
             return;
         }
 
@@ -150,8 +168,27 @@ public partial class MainWindow
             ExecuteWorkbenchCommand(action);
     }
 
-    private bool ExecuteWorkbenchCommand(ActionId action)
+    private bool ExecuteWorkbenchCommand(ActionId action, bool fromDetached = false)
     {
+        if (!CommitEditorInputs()) return true;
+        if (AssetsMaximized && !fromDetached)
+        {
+            if (action == ActionId.RunFromSelection)
+            {
+                SetStatus("请先打开脚本，再在画布中选择起始节点。");
+                return true;
+            }
+            if (action is ActionId.TrialRun or ActionId.StepDebug or ActionId.Compile)
+            {
+                string verb = action switch
+                {
+                    ActionId.Compile => "编译",
+                    ActionId.StepDebug => "单步调试",
+                    _ => "试跑"
+                };
+                if (!ActivateBrowserTarget(verb, allowLibrary: action == ActionId.Compile)) return true;
+            }
+        }
         if (AssetsMaximized && action is ActionId.FocusGraphList or ActionId.FocusInspector or ActionId.SearchGraph or
             ActionId.Undo or ActionId.Redo or ActionId.AddNode or ActionId.FitGraph or ActionId.ResetView or ActionId.ResetZoom)
             SetAssetsMaximized(false);
@@ -236,8 +273,7 @@ public partial class MainWindow
                 else _ = RunActiveScriptFromToolbarAsync(new(GraphId: graph.Id, NodeId: selected[0].Id));
                 return true;
             case ActionId.TrialRun:
-                if (_assetCompileCoordinator.ResolveActiveAsset()?.Kind == ContentAssetKind.Script)
-                    _ = RunActiveScriptFromToolbarAsync();
+                _ = RunActiveScriptFromToolbarAsync();
                 return true;
         }
         if (surface is null) return false;

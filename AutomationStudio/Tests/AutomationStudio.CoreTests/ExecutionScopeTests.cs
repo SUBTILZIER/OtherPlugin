@@ -93,6 +93,34 @@ public sealed class ExecutionScopeTests
     }
 
     [STATestMethod]
+    public void ManualRunReadsSavedGraphsRegardlessOfHotkeySwitchButNeverDraftOrPractice()
+    {
+        var data = new PublishedWorkspace();
+        var script = Script("手动");
+        script.IsScriptEnabled = false;
+        Assert.IsNull(data.Saved(script));
+        data.Publish([script]);
+        var saved = data.Saved(script)!;
+        Assert.IsNotNull(saved);
+        Assert.IsNull(data.Enabled(script));
+        Assert.IsTrue(data.Prepare(saved)!.Success);
+        Assert.IsNull(data.Prepare(script));
+        Assert.IsNull(data.Saved(TestGraphFactory.FunctionLibrary()));
+        script.RunSettings.LoopCount = 9;
+        script.IsScriptEnabled = true;
+        Assert.AreEqual(1, data.Saved(script)!.RunSettings.LoopCount);
+        Assert.IsNull(data.Enabled(script));
+        data.Publish([script]);
+        Assert.IsNull(data.Prepare(saved));
+        script.IsScriptEnabled = false;
+        Assert.IsNull(data.Enabled(script));
+        Assert.AreEqual(9, data.Saved(script)!.RunSettings.LoopCount);
+        Assert.IsTrue(data.Prepare(data.Saved(script)!)!.Success);
+        data.Publish([]);
+        Assert.IsNull(data.Saved(script));
+    }
+
+    [STATestMethod]
     public void SavedHotkeyAndBodyAreImmutableUntilPublishAndCanBePausedImmediately()
     {
         var data = new PublishedWorkspace();

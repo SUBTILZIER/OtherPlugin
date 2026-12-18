@@ -115,7 +115,7 @@ public partial class MainWindow
 
         foreach (var item in deletingItems)
         {
-            _pendingRunSettings.Remove(item);
+            item.SetRunEdit(null);
             ContentBrowserItems.Remove(item);
         }
 

@@ -109,6 +109,11 @@ public partial class MainWindow
             return;
         }
 
+        if (!CommitEditorInputs())
+        {
+            e.Cancel = true;
+            return;
+        }
         CommitInspectorAndSnapshotAllSessions();
         if (_activeEditorSession?.SurfaceContext?.Surface is { } layoutSurface)
             NotifyLayoutChanged(layoutSurface);

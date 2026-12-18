@@ -265,6 +265,7 @@ public partial class MainWindow
             SetStatus("请先停止运行再关闭编辑窗口。");
             return;
         }
+        if (!_loadingWorkspace && !discardPractice && !CommitEditorInputs()) return;
         bool wasActive = ReferenceEquals(session, _activeEditorSession);
         CommitSessionToAsset(session, applyInspector: ReferenceEquals(session, _activeEditorSession));
 

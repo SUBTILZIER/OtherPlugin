@@ -456,7 +456,7 @@
             <Setter Property="ToolTip" Value="更改待保存"/>
             <Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding IsDirty}" Value="True">
+                <DataTrigger Binding="{Binding HasUnsavedChanges}" Value="True">
                     <Setter Property="Visibility" Value="Visible"/>
                 </DataTrigger>
             </Style.Triggers>
@@ -741,19 +741,19 @@
                     <Button x:Name="SettingsButton" CommandParameter="{StaticResource Glyph.Settings}" ToolTip="设置" AutomationProperties.Name="设置"
                             Style="{StaticResource WorkbenchIcon}" Click="Settings_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True" />
                     <Border Style="{StaticResource ToolSeparator}" />
-                    <Button Style="{StaticResource TitleBarButtonStyle}"
+                    <Button x:Name="MinimizeWindowButton" Style="{StaticResource TitleBarButtonStyle}"
                             Click="WindowMinimize_Click"
                             ToolTip="最小化"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <TextBlock Text="─" FontSize="14" />
                     </Button>
-                    <Button Style="{StaticResource TitleBarButtonStyle}"
+                    <Button x:Name="MaximizeWindowButton" Style="{StaticResource TitleBarButtonStyle}"
                             Click="WindowMaximizeRestore_Click"
                             ToolTip="最大化 / 还原"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <TextBlock x:Name="WindowMaximizeGlyph" Text="▢" FontSize="13" />
                     </Button>
-                    <Button Style="{StaticResource TitleBarCloseButtonStyle}"
+                    <Button x:Name="CloseWindowButton" Style="{StaticResource TitleBarCloseButtonStyle}"
                             Click="WindowClose_Click"
                             ToolTip="关闭"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -1045,7 +1045,7 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button x:Name="RunEditBadge" Visibility="Collapsed" Style="{StaticResource TopToolbarButtonStyle}" FontSize="11"
                             Click="RunEditBadge_Click" Foreground="{DynamicResource CompileDirtyBorderBrush}"
-                            ToolTip="有尚未应用的脚本设置。点击定位；保存全部时一起校验并写入。"/>
+                            ToolTip="有待保存的脚本设置。点击定位；保存全部时一起校验并写入。"/>
                     <TextBlock x:Name="DraftBadge" Margin="6,0" FontSize="11" Visibility="Collapsed"
                                Foreground="{DynamicResource NodeLogBrush}" VerticalAlignment="Center"
                                ToolTip="恢复草稿独立于已保存的工作区。使用保存全部写入正式库。"/>
@@ -1428,8 +1428,8 @@
                                                             </Style>
                                                         </StackPanel.Style>
                                                         <TextBlock Text="{Binding TriggerSummary}" Width="200" TextTrimming="CharacterEllipsis"
-                                                                   Foreground="{DynamicResource EditorMutedTextBrush}" ToolTip="{Binding TriggerSummary}"/>
-                                                        <TextBlock Text="{Binding RunSummary}" Width="104" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorMutedTextBrush}" />
+                                                                   Foreground="{DynamicResource EditorMutedTextBrush}" ToolTip="{Binding ScriptEnabledToolTip}"/>
+                                                        <TextBlock Text="{Binding SavedRunSummary}" ToolTip="{Binding ScriptEnabledToolTip}" Width="104" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorMutedTextBrush}" />
                                                     </StackPanel>
                                                     <controls:AssetThumbnail Asset="{Binding}" Width="32" Height="30" IsHitTestVisible="False" Margin="0,0,7,0"/>
                                                     <TextBlock Width="48" Text="{Binding KindLabel}" VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}">
@@ -1477,7 +1477,7 @@
                                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                                             <TextBlock Text="{Binding ResponseKey}" MaxWidth="41" TextTrimming="CharacterEllipsis"
                                                                        FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource EditorMutedTextBrush}"
-                                                                       ToolTip="{Binding TriggerSummary}"/>
+                                                                       ToolTip="{Binding ScriptEnabledToolTip}"/>
                                                             <Ellipse Style="{StaticResource AssetDirtyMarker}" Margin="3,0,0,0"/>
                                                         </StackPanel>
                                                         <TextBlock x:Name="TileName" Text="{Binding Name}" FontSize="12" FontWeight="Medium"
@@ -1717,7 +1717,7 @@
                             <Button DockPanel.Dock="Right" x:Name="ClearLogButton" Content="清空" Click="ClearLog_Click"
                                     Margin="2,0,4,0" Padding="7,2" Height="28" FontSize="12" ToolTip="清空日志，保留运行记录"/>
                             <TextBlock x:Name="LogHeading" Text="日志" Margin="4,0,5,0" FontSize="13" Style="{StaticResource BottomPanelTitleStyle}" />
-                            <Border Margin="4,0"
+                            <Border Margin="4,0" HorizontalAlignment="Left"
                                     Background="{DynamicResource EditorFieldCardBrush}"
                                     BorderBrush="{DynamicResource EditorPanelBorderBrush}"
                                     BorderThickness="1"
@@ -1731,18 +1731,10 @@
                                     <RadioButton x:Name="FilterErrorRadio" Content="错误" Checked="FilterRadio_Checked" Margin="3,0" Padding="4,0" FontSize="11" Foreground="{DynamicResource LogErrorBrush}" />
                                 </StackPanel>
                             </Border>
-                            <Button x:Name="LogJumpButton" Style="{StaticResource TopToolbarButtonStyle}"
-                                    Click="JumpToLogEnd_Click" Visibility="Collapsed" HorizontalAlignment="Left"
-                                    Padding="4,0" ToolTip="跳到日志底部" AutomationProperties.Name="跳到日志底部">
-                                <DockPanel>
-                                    <TextBlock Text="↓" Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
-                                    <TextBlock x:Name="LogUnreadText" Foreground="{DynamicResource CompileDirtyBorderBrush}"
-                                               TextTrimming="CharacterEllipsis" Margin="4,0,0,0" VerticalAlignment="Center" FontSize="11" />
-                                </DockPanel>
-                            </Button>
                         </DockPanel>
                     </Border>
 
+                    <controls:LogHistoryBar x:Name="LogHistory" DockPanel.Dock="Bottom"/>
                     <RichTextBox x:Name="LogRichTextBox"
                                   KeyboardNavigation.TabIndex="40"
                                   Background="{DynamicResource EditorPanelBackgroundBrush}"

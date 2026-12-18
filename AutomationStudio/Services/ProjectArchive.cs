@@ -43,7 +43,9 @@ internal static class ProjectArchive
                 pending.Enqueue(edge.TargetGraphId);
             }
         }
-        var models = new List<ContentAssetModel> { GraphLibraryMapper.ToContentAssetModel(script) };
+        var root = GraphLibraryMapper.ToContentAssetModel(script);
+        root.RunSettings = script.SettingsForTransfer();
+        var models = new List<ContentAssetModel> { root };
         foreach (var source in assets.Where(a => a.Kind == ContentAssetKind.FunctionLibrary && a.Functions.Any(g => graphs.Contains(g.Id))))
         {
             var library = GraphLibraryMapper.ToContentAssetModel(source);

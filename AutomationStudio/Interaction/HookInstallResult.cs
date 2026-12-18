@@ -31,4 +31,7 @@ internal sealed record HookInstallResult(
 
 internal sealed record ScriptHotkeyRefreshResult(
     IReadOnlyList<string> Conflicts,
-    HookInstallResult Hooks);
+    HookInstallResult Hooks)
+{
+    public ScriptHotkeyPlan? Plan { get; init; }
+}

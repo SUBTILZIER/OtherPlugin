@@ -1,4 +1,5 @@
 using System.Globalization;
+using AutomationStudioWpf.Interaction;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -36,6 +37,7 @@ public partial class NumericUpDown : WpfUserControl
 
     internal event Action<double>? ValueCommitted;
     private bool _refreshing;
+    internal bool HasPendingInput { get; private set; }
     public NumericUpDown()
     {
         InitializeComponent();
@@ -52,6 +54,7 @@ public partial class NumericUpDown : WpfUserControl
         _refreshing = true;
         try
         {
+            HasPendingInput = false;
             Input.Text = Value.ToString(Format, CultureInfo.CurrentCulture);
             IsValid = true;
             ErrorMessage = "";
@@ -66,25 +69,38 @@ public partial class NumericUpDown : WpfUserControl
     {
         string error = !TryParseFinite(Input.Text, out number) ? "请输入有效数字" :
             IntegerOnly && number != Math.Truncate(number) ? "请输入整数" :
-            number < Minimum || number > Maximum ? $"范围 {Minimum:g} – {Maximum:g}" : "";
+            number < Minimum || number > Maximum ? $"范围 {Minimum:g} – {Maximum:g}" :
+            number == 0 && DataContext is InspectorFieldViewModel { ExcludeZero: true } ? "步长不能为 0" :
+            (DataContext as InspectorFieldViewModel)?.Number?.Check(number) ?? "";
         ErrorMessage = error;
         return IsValid = error.Length == 0;
     }
 
     private void Input_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (!_refreshing) ValidateInput(out _);
+        if (_refreshing) return;
+        ValidateInput(out _);
+        if (HasPendingInput || !IsLoaded) return;
+        HasPendingInput = true;
+        for (DependencyObject? parent = this; parent != null; parent = VisualTreeUtility.GetParent(parent))
+        {
+            if (parent is not EditorSurfaceControl surface) continue;
+            surface.TrackNumberEdit(this);
+            break;
+        }
     }
 
     private void Input_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (!Commit()) RefreshText();
+        // Never replace invalid literal text with the previous number on a focus change.
+        if (HasPendingInput && e.NewFocus != null) Commit();
     }
 
     private void Input_PreviewKeyDown(object sender, WpfKeyEventArgs e)
     {
         switch (e.Key)
         {
+            case Key.Tab when !IsValid:
             case Key.Enter: Commit(); break;
             case Key.Escape: RefreshText(); break;
             case Key.Up: Nudge(1); break;
@@ -104,11 +120,13 @@ public partial class NumericUpDown : WpfUserControl
 
     private void Nudge(int direction)
     {
-        double basis = ValidateInput(out var pending) ? pending : Value;
+        if (!ValidateInput(out var basis) && HasPendingInput) return;
         double step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 * Step : Step;
         double next = Math.Clamp(basis + direction * step, Minimum, Maximum);
         if (Step > 0 && Step < 1 && Math.Abs(next) < 1e10)
             next = Math.Round(next, 12, MidpointRounding.AwayFromZero);
+        if (next == 0 && DataContext is InspectorFieldViewModel { ExcludeZero: true })
+            next = Math.Clamp(direction * Step, Minimum, Maximum);
         UpdateCommittedValue(next);
     }
 

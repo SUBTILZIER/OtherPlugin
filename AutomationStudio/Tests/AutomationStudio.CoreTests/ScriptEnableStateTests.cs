@@ -15,16 +15,16 @@ public sealed class ScriptEnableStateTests
         Assert.AreEqual("未设热键", asset.ResponseLabel);
         asset.RunSettings = new ScriptRunSettings { StartHotkey = new() { Key = "F9" } };
         Assert.AreEqual("待生效", asset.ResponseLabel);
-        asset.UpdateResponse("F8", false);
+        asset.UpdateResponse(new ScriptRunSettings { StartHotkey = new() { Key = "F8" } });
         Assert.AreEqual("响应中", asset.ResponseLabel);
         Assert.AreEqual("F8", asset.ResponseKey);
         StringAssert.Contains(asset.ScriptEnabledToolTip, "F8");
         asset.IsScriptEnabled = false;
         Assert.AreEqual("禁止响应", asset.ResponseLabel);
         StringAssert.Contains(asset.ScriptEnabledToolTip, "仍可手动试跑");
-        asset.UpdateResponse(null, false);
+        asset.UpdateResponse(null);
         asset.IsScriptEnabled = true;
-        asset.UpdateResponse(null, true);
+        asset.UpdateResponse(null, "监听失败");
         Assert.AreEqual("监听失败", asset.ResponseLabel);
     }
 
@@ -145,7 +145,7 @@ public sealed class ScriptEnableStateTests
         public ScriptPropertiesSummaryControl Create(Func<bool, bool> changeEnabled)
         {
             var capture = new HotkeyCaptureCoordinator(_owner, _hotkeys, () => false, _ => { });
-            var summary = new ScriptPropertiesSummaryControl(Asset, (_, _) => true, capture, changeEnabled);
+            var summary = new ScriptPropertiesSummaryControl(Asset, capture, changeEnabled);
             _summaries.Add(summary);
             return summary;
         }

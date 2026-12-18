@@ -294,28 +294,13 @@ public sealed partial class InspectorController
     private static void PopulateKeyComboBox(WpfComboBox comboBox, string selectedKey)
     {
         comboBox.Items.Clear();
-        foreach (var key in GetKeyboardKeys())
+        var selected = KeyboardKeys.Canonical(selectedKey);
+        foreach (var key in KeyboardKeys.Names)
         {
             var item = new WpfComboBoxItem { Content = key, Tag = key };
             comboBox.Items.Add(item);
-            if (key == selectedKey)
+            if (key == selected)
                 comboBox.SelectedItem = item;
         }
     }
-
-    private static string[] GetKeyboardKeys() =>
-    [
-        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
-        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
-        "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9",
-        "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
-        "Enter", "Escape", "Space", "Tab", "Backspace",
-        "Shift", "Control", "Alt",
-        "Left", "Up", "Right", "Down",
-        "Insert", "DeleteKey", "Home", "End", "PageUp", "PageDown",
-        "NumPad0", "NumPad1", "NumPad2", "NumPad3", "NumPad4",
-        "NumPad5", "NumPad6", "NumPad7", "NumPad8", "NumPad9",
-        "Add", "Subtract", "Multiply", "Divide",
-        "LWin", "RWin",
-    ];
 }

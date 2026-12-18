@@ -51,7 +51,8 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
                     foreach (var arg in GraphCore.IterationCatalog.RangeInputs)
                         inspector.AddField(values, arg.Name, arg.Label, InspectorFieldKind.Number,
                             iteration.Bound(arg.Name).ToString(), isEnabled: !HasConnection(iteration, arg.Name),
-                            number: arg, helpText: arg.Name switch
+                            // A legacy graph can have zero stored under a connected pin. Validate only what the user edits.
+                            number: arg, excludeZero: arg.Name == "step", helpText: arg.Name switch
                             {
                                 "last_index" => "包含结束索引。遍历数组请接「数组末尾索引」，不是长度。",
                                 "step" => "正数递增，负数递减，不能为 0。方向不符时执行 0 次。",

@@ -150,22 +150,24 @@ public partial class EditorSurfaceControl
         ctx.LoadInspector(tool);
     }
 
-    private bool CommitToolArgument(ValueToolNodeViewModel node, string key)
+    private string? CommitToolArgument(ValueToolNodeViewModel node, string key)
     {
         if (SurfaceContext is null || node.Connected(key) ||
-            node.Fields.FirstOrDefault(f => f.Name == key) is not { } field) return false;
+            node.Fields.FirstOrDefault(f => f.Name == key) is not { } field) return NotEditable;
         string value = QuickValueBox.Text;
         if (field.Number is { } number)
         {
-            if (!NumericUpDown.TryParseFinite(value, out var numeric) || number.Check(numeric) is not null) return false;
+            if (!NumericUpDown.TryParseFinite(value, out var numeric)) return "请输入有效数字。";
+            if (number.Check(numeric) is { } error) return error;
             value = numeric.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         else if (field.Kind != PinKind.String)
         {
             try { RuntimeVariables.Parse(new(field.Label, VariableScope.Local, field.Kind, value)); }
-            catch (FormatException) { return false; }
+            catch (FormatException e) { return e.Message; }
         }
-        return SurfaceContext.InspectorController.ApplyExternal(node, () => node.SetDefault(key, value));
+        return SurfaceContext.InspectorController.ApplyExternal(node, () => node.SetDefault(key, value))
+            ? null : NotEditable;
     }
 
     private async void ToolTest_Click(object sender, RoutedEventArgs e)

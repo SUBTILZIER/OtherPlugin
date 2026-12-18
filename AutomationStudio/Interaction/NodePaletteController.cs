@@ -497,11 +497,14 @@ internal sealed partial class NodePaletteController
         return new Point(Math.Round(p.X / grid) * grid, Math.Round(p.Y / grid) * grid);
     }
 
-    private void PlaceAtCursor(NodeBaseViewModel node, Point point)
+    internal void PlaceAutomatically(NodeBaseViewModel node) =>
+        PlaceAtCursor(node, new Point(node.X, node.Y), automatic: true);
+
+    private void PlaceAtCursor(NodeBaseViewModel node, Point point, bool automatic = false)
     {
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return;
+        if (!automatic && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return;
         const double grid = NodeBaseViewModel.GridStep;
-        if (_source is not null)
+        if (!automatic && _source is not null)
         {
             // Dragging backwards out of an input creates the producer to
             // the LEFT of the cursor. Align the actual compatible pin, not the title bar.
@@ -530,7 +533,7 @@ internal sealed partial class NodePaletteController
         double y = Align(point.Y, tl.Y, br.Y - node.Height);
         node.X = x;
         node.Y = y;
-        if (_source is null) return;
+        if (!automatic && _source is null) return;
 
         var boxes = _editorService.Nodes.Select(n => new Rect(n.X - 15, n.Y - 15, n.Width + 30, n.Height + 30)).ToList();
         if (!boxes.Any(r => r.IntersectsWith(new Rect(x, y, node.Width, node.Height)))) return;
@@ -563,10 +566,10 @@ internal sealed partial class NodePaletteController
         Close();
         _snapshotActiveAsset();
         _openViewportPoint = center;
-        CreateDefinition(kind);
+        CreateDefinition(kind, automatic: true);
     }
 
-    private void CreateDefinition(NodeKind kind, VariableBinding? variable = null)
+    private void CreateDefinition(NodeKind kind, VariableBinding? variable = null, bool automatic = false)
     {
         var graphPoint = PlacementPoint();
         var node = _nodeFactory.CreateNode(kind, graphPoint.X, graphPoint.Y);
@@ -603,7 +606,7 @@ internal sealed partial class NodePaletteController
         }
         else
         {
-            PlaceAtCursor(node, graphPoint);
+            PlaceAtCursor(node, graphPoint, automatic);
             _commandService.Execute("添加节点", () =>
             {
                 _editorService.AddNode(node);

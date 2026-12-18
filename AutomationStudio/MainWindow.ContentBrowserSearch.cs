@@ -148,7 +148,7 @@ public partial class MainWindow
             !ReferenceEquals(e.OriginalSource, item)) return;
         var text = $"内容 / {GetContentAssetPath(asset).Replace("/", " / ")}";
         if (asset.ShowScriptEnableToggle)
-            text += $"\n{asset.ResponseLabel}  ·  {asset.TriggerSummary}  ·  {asset.RunSummary}";
+            text += $"\n{asset.SavedRunSummary}  ·  {asset.ScriptEnabledToolTip}";
         item.SetCurrentValue(FrameworkElement.ToolTipProperty, text);
     }
 

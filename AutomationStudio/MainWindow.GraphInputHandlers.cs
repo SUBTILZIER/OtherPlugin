@@ -476,6 +476,13 @@ public partial class MainWindow
 
     internal void HandleEditorSurfacePreviewMouseDown(EditorSurfaceControl? sourceSurface, MouseButtonEventArgs e)
     {
+        var target = e.OriginalSource as DependencyObject;
+        if (!IsExecuting && FindAncestor<WpfButton>(target) is not { Name: "MinimizeWindowButton" or "MaximizeWindowButton" or "CloseWindowButton" } &&
+            !CommitEditorInputs(target))
+        {
+            e.Handled = true;
+            return;
+        }
         foreach (var session in _editorSessions.ToList())
         {
             var context = session.SurfaceContext;

@@ -18,11 +18,11 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 {
     private readonly ScriptRunForm _form;
     private readonly Action<ScriptRunEdit?>? _remember;
-    private readonly WpfButton _applyButton = Button("应用设置", 96, primary: true);
-    private readonly WpfButton _resetButton = Button("还原", 68);
+    private readonly Func<bool>? _publish;
+    private readonly Func<ScriptRunEdit, string>? _shortcutHint;
+    private readonly WpfButton _resetButton = Button("还原参数", 86);
 
     private readonly ContentAssetViewModel _asset;
-    private readonly Func<ContentAssetViewModel, ScriptRunSettings, bool> _saveAction;
     private readonly Func<bool, bool> _setEnabledAction;
     private readonly HotkeyCaptureCoordinator _hotkeyCaptureCoordinator;
     private readonly Action? _openMainGraphAction;
@@ -45,6 +45,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
     private readonly WpfTextBox _stopTriggerWindowBox = TextBox("1000", 70);
     private readonly TextBlock _statusText = new();
     private readonly TextBlock _versionText = new();
+    private readonly TextBlock _currentKeys = new();
+    private readonly TextBlock _nextKeys = new();
     private readonly Func<string>? _publishedStatus;
     private readonly Func<bool>? _savedEnabled;
     private readonly WpfCheckBox _enabledCheckBox = new();
@@ -55,17 +57,15 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     internal ScriptPropertiesSummaryControl(
         ContentAssetViewModel asset,
-        Func<ContentAssetViewModel, ScriptRunSettings, bool> saveAction,
         HotkeyCaptureCoordinator hotkeyCaptureCoordinator,
         Func<bool, bool> setEnabledAction,
         Action? openMainGraphAction = null,
         Action? compileAction = null,
         Action? runAction = null,
-        ScriptRunEdit? pending = null,
-        Action<ScriptRunEdit?>? remember = null, Func<string>? publishedStatus = null, Func<bool>? savedEnabled = null)
+        Action<ScriptRunEdit?>? remember = null, Func<string>? publishedStatus = null, Func<bool>? savedEnabled = null,
+        Func<bool>? publish = null, Func<ScriptRunEdit, string>? shortcutHint = null)
     {
         _asset = asset;
-        _saveAction = saveAction;
         _hotkeyCaptureCoordinator = hotkeyCaptureCoordinator;
         _setEnabledAction = setEnabledAction;
         _openMainGraphAction = openMainGraphAction;
@@ -78,14 +78,14 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         _remember = remember;
         _publishedStatus = publishedStatus;
         _savedEnabled = savedEnabled;
+        _publish = publish;
+        _shortcutHint = shortcutHint;
         Content = Build();
         _form = new(_draft, _countRadio, _untilStoppedRadio, _durationRadio, _preventDuplicateCheck,
             _startHotkeyText, _stopHotkeyText, _loopCountBox, _hoursBox, _minutesBox, _secondsBox,
             _startPressCountBox, _startTriggerWindowBox, _stopPressCountBox, _stopTriggerWindowBox);
         _form.Edited += RememberEdit;
-        _form.Load(pending ?? ScriptRunEdit.From(_draft));
-        RefreshEnabledState();
-        UpdateEditState(pending);
+        Refresh();
         Loaded += (_, _) =>
         {
             SubscribeAssetPropertyChanged();
@@ -98,9 +98,9 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     public void Refresh()
     {
-        _form.Load(ScriptRunEdit.From(_asset.RunSettings));
+        _form.Load(_asset.PendingRunEdit ?? ScriptRunEdit.From(_asset.RunSettings));
         RefreshEnabledState();
-        UpdateEditState(null);
+        UpdateEditState(_asset.PendingRunEdit);
     }
 
     private void RememberEdit(ScriptRunEdit edit)
@@ -112,18 +112,26 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     private void UpdateEditState(ScriptRunEdit? edit)
     {
-        _applyButton.IsEnabled = _resetButton.IsEnabled = edit is not null;
+        _resetButton.IsEnabled = edit is not null;
+        var problem = edit?.Inspect(_asset.RunSettings, out _, _asset.IsScriptEnabled);
+        _form.Highlight(problem);
         if (edit is null) { _statusText.Text = ""; return; }
-        var error = edit.Validate(_asset.RunSettings, out _);
+        var error = problem?.Message;
         SetResource(_statusText, TextBlock.ForegroundProperty, error is null ? "CompileDirtyBorderBrush" : "LogErrorBrush");
-        _statusText.Text = error ?? "修改待应用，保存全部也会一并写入。";
+        _statusText.Text = error ?? "工作区已暂存，保存全部后更新正式版本。" +
+            (_asset.IsScriptEnabled ? _shortcutHint?.Invoke(edit) : "");
     }
 
     internal void ShowInputError(string error)
     {
         SetResource(_statusText, TextBlock.ForegroundProperty, "LogErrorBrush");
         _statusText.Text = error;
-        Dispatcher.BeginInvoke(() => _statusText.BringIntoView());
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsVisible || _statusText.Text != error) return;
+            _statusText.BringIntoView();
+            _form.Highlight(_form.Read().Inspect(_asset.RunSettings, out _, _asset.IsScriptEnabled), reveal: true);
+        });
     }
 
     private void SubscribeAssetPropertyChanged()
@@ -171,6 +179,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         {
             // A rejected change must restore the model state without resetting the draft.
             RefreshEnabledState();
+            UpdateEditState(_asset.PendingRunEdit);
         }
     }
 
@@ -181,11 +190,18 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         {
             bool enabled = _asset.IsScriptEnabled;
             _versionText.Text = _publishedStatus?.Invoke() ?? "";
+            _versionText.Visibility = _versionText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            _currentKeys.Text = _asset.LiveLine;
+            _nextKeys.Text = _asset.PendingLine ?? "";
+            if (_currentKeys.Parent is DockPanel live)
+                live.Visibility = _currentKeys.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (_nextKeys.Parent is DockPanel pending)
+                pending.Visibility = _nextKeys.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             _enabledCheckBox.IsChecked = enabled;
             _enabledCheckBox.ToolTip = _asset.ScriptEnabledToolTip;
             bool changed = _savedEnabled != null && enabled != _savedEnabled();
             _enabledBadgeText.Text = _savedEnabled == null ? (enabled ? "已启用" : "禁止响应") : _asset.ResponseLabel;
-            _enabledBadge.ToolTip = _publishedStatus?.Invoke() ?? _asset.ScriptEnabledToolTip;
+            _enabledBadge.ToolTip = _asset.ScriptEnabledToolTip;
             SetResource(_enabledBadge, Border.BackgroundProperty, enabled || changed ? "EditorSectionHeaderAccentBrush" : "EditorDisabledChipBrush");
             SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, _enabledBadgeText.Text is "响应中" or "已启用" ? "NodeEntryBrush" : "CompileDirtyBorderBrush");
         }
@@ -265,11 +281,27 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         body.Children.Add(assetName);
         if (_publishedStatus is not null)
         {
+            var state = new StackPanel { Margin = new Thickness(0, -8, 0, 12) };
+            void KeyLine(string name, TextBlock value, string role)
+            {
+                var line = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                var caption = new TextBlock { Text = name, FontSize = 12, Width = 72 };
+                SetResource(caption, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
+                value.FontWeight = FontWeights.SemiBold;
+                value.TextWrapping = TextWrapping.Wrap;
+                SetResource(value, TextBlock.ForegroundProperty, role);
+                line.Children.Add(caption);
+                line.Children.Add(value);
+                state.Children.Add(line);
+            }
+            KeyLine("当前生效", _currentKeys, "NodeEntryBrush");
+            KeyLine("待保存", _nextKeys, "CompileDirtyBorderBrush");
             _versionText.TextWrapping = TextWrapping.Wrap;
             _versionText.FontSize = 12;
-            _versionText.Margin = new Thickness(0, -8, 0, 12);
-            SetResource(_versionText, TextBlock.ForegroundProperty, "EditorSelectedAccentBrush");
-            body.Children.Add(_versionText);
+            _versionText.Margin = new Thickness(0, 4, 0, 0);
+            SetResource(_versionText, TextBlock.ForegroundProperty, "EditorMutedTextBrush");
+            state.Children.Add(_versionText);
+            body.Children.Add(state);
         }
 
         if (_openMainGraphAction is not null || _compileAction is not null || _runAction is not null)
@@ -300,13 +332,13 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         duration.Visibility = Visibility.Collapsed;
         _durationRadio.Checked += (_, _) => duration.Visibility = Visibility.Visible;
         _durationRadio.Unchecked += (_, _) => duration.Visibility = Visibility.Collapsed;
-        var runSection = Section("运行方式",
+        var runSection = Section("运行方式", null,
             Row(_countRadio, _loopCountBox, Label("次")),
             Row(_untilStoppedRadio),
             Row(_durationRadio), duration,
             _preventDuplicateCheck);
 
-        var hotkeySection = Section("全局热键",
+        var hotkeySection = Section("全局热键", TestHotkeys,
             HotkeyRow("启动热键", _draft.StartHotkey, _startHotkeyText, _startPressCountBox, _startTriggerWindowBox),
             HotkeyRow("终止热键", _draft.StopHotkey, _stopHotkeyText, _stopPressCountBox, _stopTriggerWindowBox));
         Grid.SetColumn(runSection, 0);
@@ -321,17 +353,28 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         _statusText.TextWrapping = TextWrapping.Wrap;
         body.Children.Add(_statusText);
 
-        var buttons = new StackPanel
+        var buttons = new WrapPanel
         {
             Orientation = System.Windows.Controls.Orientation.Horizontal,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
         };
-        _applyButton.ToolTip = "应用到当前工作区，保存全部后写入正式库。";
-        _applyButton.Click += (_, _) => Save();
-        _resetButton.ToolTip = "放弃还未应用的运行方式和热键修改。";
+        _resetButton.ToolTip = "还原本次修改的运行方式和热键参数，不影响响应开关。";
         _resetButton.Click += (_, _) => { _remember?.Invoke(null); Refresh(); };
         buttons.Children.Add(_resetButton);
-        buttons.Children.Add(_applyButton);
+        if (_publish != null)
+        {
+            var publish = Button("保存全部并生效", 126, primary: true);
+            publish.ToolTip = "保存工作区全部修改并更新已开启的快捷键，不会立即执行脚本。";
+            publish.Click += (_, _) =>
+            {
+                var edit = _form.Read();
+                if (edit.Validate(_asset.RunSettings, out _, _asset.IsScriptEnabled) is { } error) { ShowInputError(error); return; }
+                // Ctrl+S and this button must publish the same validated batch, including other pending edits.
+                RememberEdit(edit);
+                if (_publish()) Refresh();
+            };
+            buttons.Children.Add(publish);
+        }
         body.Children.Add(buttons);
         return new ScrollViewer
         {
@@ -370,20 +413,6 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         Grid.SetColumn(second, 1);
         Grid.SetRow(first, 0);
         Grid.SetRow(second, 0);
-    }
-
-    private void Save()
-    {
-        if (_form.Read().Validate(_asset.RunSettings, out var proposed) is { } error)
-        {
-            ShowInputError(error);
-            return;
-        }
-        if (!_saveAction(_asset, proposed)) return;
-        _remember?.Invoke(null);
-        Refresh();
-        SetResource(_statusText, TextBlock.ForegroundProperty, "NodeEntryBrush");
-        _statusText.Text = "已应用，保存全部后写入正式库。";
     }
 
     private UIElement HotkeyRow(string title, ScriptHotkeySettings settings, TextBlock keyText, WpfTextBox pressCount, WpfTextBox triggerWindow)
@@ -474,7 +503,12 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         _form.NotifyChanged();
     }
 
-    private static Border Section(string title, params UIElement[] fields)
+    private void TestHotkeys()
+    {
+        if (_hotkeyCaptureCoordinator.Test(Window.GetWindow(this), _form.Read()) is { } error) ShowInputError(error);
+    }
+
+    private static Border Section(string title, Action? test, params UIElement[] fields)
     {
         var stack = new StackPanel();
         var header = new TextBlock
@@ -485,7 +519,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             Margin = new Thickness(0, 0, 0, 8),
         };
         SetResource(header, TextBlock.ForegroundProperty, "EditorTextBrush");
-        stack.Children.Add(header);
+        stack.Children.Add(ScriptRunForm.KeyHeader(header, test));
 
         foreach (var field in fields)
             stack.Children.Add(field);

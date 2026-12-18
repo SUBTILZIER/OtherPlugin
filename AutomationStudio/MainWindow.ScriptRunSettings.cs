@@ -10,7 +10,10 @@ public partial class MainWindow
 {
     private readonly PublishedWorkspace _published = new();
 
-    private ContentAssetViewModel? PublishedFor(ContentAssetViewModel? asset) =>
+    private ContentAssetViewModel? SavedFor(ContentAssetViewModel? asset) =>
+        _restoredWorkspace || _recoveryPending ? null : _published.Saved(asset);
+
+    private ContentAssetViewModel? ListeningVersion(ContentAssetViewModel? asset) =>
         _restoredWorkspace || _recoveryPending ? null : _published.Enabled(asset);
 
     private void RunOptions_Opened(object sender, RoutedEventArgs e)
@@ -21,11 +24,13 @@ public partial class MainWindow
         RunSelectedItem.InputGestureText = ShortcutText(EditorShortcutAction.RunFromSelection);
         RunSelectedItem.IsEnabled = !IsExecuting && _activeAssetController?.ActiveItem is { Kind: GraphAssetKind.EventGraph, EntryRole: GraphEntryRole.MainEvent } &&
             _editorService.Nodes.Count(n => n.IsSelected && n.CanBreak && !n.Disabled) == 1;
-        var saved = PublishedFor(asset);
+        var saved = SavedFor(asset);
         RunConfiguredItem.IsEnabled = !IsExecuting && saved is not null;
         RunConfiguredItem.Header = saved is not null
-            ? $"运行正式版本 · {saved.RunSummary}" : "运行正式版本（需开启快捷键响应并保存）";
-        RunConfiguredItem.ToolTip = "执行上次保存的图表和循环配置，不使用未保存改动。";
+            ? $"运行正式版本 · {saved.RunSummary}" : "运行正式版本（请先保存全部）";
+        RunConfiguredItem.ToolTip = saved == null
+            ? "请先将脚本保存到个人资产。临时练习可用试跑。"
+            : $"手动运行「{saved.Name}」上次保存的图表和循环配置，不使用草稿。可用顶部「停止全部」结束。";
     }
 
     private void ActiveScriptSettings_Click(object sender, RoutedEventArgs e)
@@ -36,12 +41,15 @@ public partial class MainWindow
 
     private async void RunConfigured_Click(object sender, RoutedEventArgs e)
     {
-        if (IsExecuting || _executionController.IsManualDebugRunning || _scriptRunManager.IsAnyHotkeyRunActive ||
-            PublishedFor(_activeContentAsset) is not { } asset)
+        if (IsExecuting || !CommitEditorInputs() || _executionController.IsManualDebugRunning || _scriptRunManager.IsAnyHotkeyRunActive ||
+            SavedFor(_activeContentAsset) is not { } asset)
             return;
 
         await _scriptRunManager.StartConfiguredAsync(asset);
     }
+
+    internal string? CaptureNodeKey(Window? owner) =>
+        _hotkeyCaptureCoordinator.Capture(owner, keyboardOnly: true)?.Key;
 
     private void ShowSelectedScriptProperties()
     {
@@ -54,54 +62,40 @@ public partial class MainWindow
 
     private bool ShowScriptProperties(ContentAssetViewModel asset)
     {
-        if (asset.Kind != ContentAssetKind.Script || asset.IsPractice)
+        if (IsExecuting || asset.Kind != ContentAssetKind.Script || asset.IsPractice)
             return false;
 
+        using var suspension = _scriptHotkeyService.SuspendTriggers();
         asset.RunSettings.Normalize();
         var dialog = new ScriptPropertiesWindow(this, asset.Name, asset.RunSettings, _hotkeyCaptureCoordinator,
-            RunEditFor(asset), proposed => ApplyScriptRunSettings(asset, proposed));
-        return dialog.ShowDialog() == true;
+            asset.PendingRunEdit, asset.IsScriptEnabled, HotkeyShortcutHint);
+        if (dialog.ShowDialog() != true || !ContentBrowserItems.Contains(asset)) return false;
+        var edit = ScriptRunEdit.From(dialog.Result);
+        RememberRunEdit(asset, edit == ScriptRunEdit.From(asset.RunSettings) ? null : edit);
+        RefreshScriptPropertiesSummaries(asset);
+        if (dialog.SaveAllRequested) return SaveAndActivateHotkeys(asset);
+        if (asset.PendingRunEdit != null) SetStatus($"「{asset.Name}」的设置已暂存，保存全部后更新正式版本。");
+        return true;
     }
 
-    private bool ApplyScriptRunSettings(ContentAssetViewModel asset, ScriptRunSettings newSettings)
+    private bool SaveAndActivateHotkeys(ContentAssetViewModel asset)
     {
-        if (_scriptRunManager.IsHotkeyRunActive(asset))
-        {
-            ThemedDialog.Show(
-                this,
-                "脚本运行期间不能修改热键或循环设置。请先使用终止热键或顶部停止按钮结束脚本。",
-                "脚本正在运行",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return false;
-        }
-
-        newSettings.Normalize();
-        var conflicts = _scriptHotkeyService.Validate(ContentBrowserItems, asset, newSettings);
-        if (conflicts.Count > 0)
-        {
-            ThemedDialog.Show(this, string.Join(Environment.NewLine, conflicts), "热键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-
-        var previous = asset.RunSettings;
-        bool wasDirty = asset.IsDirty;
-        var existingDraft = RunEditFor(asset);
-        _pendingRunSettings.Remove(asset);
-        asset.RunSettings = newSettings;
-        asset.IsDirty = true;
-        if (!TryCheckpointWorkspace(showPrompt: true))
-        {
-            if (existingDraft != null) _pendingRunSettings.AddOrUpdate(asset, existingDraft);
-            asset.RunSettings = previous;
-            asset.IsDirty = wasDirty;
-            return false;
-        }
-        UpdateEditorSessionChrome();
-        RefreshRunEditBadge();
-        RefreshScriptPropertiesSummaries(asset);
-        SetStatus($"已应用「{asset.Name}」的编辑设置，保存全部后更新热键和正式版本。");
+        if (IsExecuting || !ContentBrowserItems.Contains(asset)) return false;
+        if (!SaveAllAssets()) return false;
+        SetStatus($"已保存全部。「{asset.Name}」{asset.ScriptEnabledToolTip}");
         return true;
+    }
+
+    private string HotkeyShortcutHint(ScriptRunEdit edit)
+    {
+        var keys = new[] { edit.Start, edit.Stop }
+            .Where(k => k.Kind == ScriptHotkeyInputKind.Keyboard &&
+                Enum.TryParse<System.Windows.Input.Key>(k.Key, out var key) &&
+                key is >= System.Windows.Input.Key.F1 and <= System.Windows.Input.Key.F24 &&
+                _editorCommandRouter.Resolve(key, System.Windows.Input.ModifierKeys.None, false) is
+                    EditorShortcutAction.TrialRun or EditorShortcutAction.PauseDebug or EditorShortcutAction.StepDebug or EditorShortcutAction.Compile)
+            .Select(k => k.Key).Distinct().ToArray();
+        return keys.Length == 0 ? "" : $" {string.Join("、", keys)} 与编辑器快捷键重叠。画布中优先响应脚本，手动操作请用工具栏。";
     }
 
     private void RefreshScriptPropertiesSummaries(ContentAssetViewModel asset)
@@ -125,24 +119,28 @@ public partial class MainWindow
         }
     }
 
-    private void RefreshScriptHotkeys()
+    private void RefreshScriptHotkeys(bool runningChange = false)
     {
         var refreshResult = _scriptHotkeyService.Refresh(
             _recoveryPending || _restoredWorkspace ? [] : _published.Bindings(ContentBrowserItems),
-            asset => _scriptRunManager.IsHotkeyRunActive(asset));
+            asset => _scriptRunManager.IsHotkeyRunActive(asset), runningChange);
 
         foreach (var asset in ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script))
         {
-            var saved = PublishedFor(asset);
+            var saved = ListeningVersion(asset);
             bool configured = saved?.RunSettings.StartHotkey.IsConfigured == true;
             bool listening = configured && _scriptHotkeyService.IsListeningForStart(saved!);
-            asset.UpdateResponse(listening ? saved!.RunSettings.StartHotkey.ToString() : null, configured && !listening);
+            var reason = refreshResult.Plan?.BlockedReason(asset);
+            asset.UpdateResponse(listening ? saved!.RunSettings : null,
+                reason ?? (configured && !listening ? "全局快捷键监听失败，请检查设备和日志。" : null),
+                blocked: reason != null, published: SavedFor(asset)?.RunSettings);
         }
 
         if (AssetsMaximized) RefreshAssetDetails();
 
-        foreach (string conflict in refreshResult.Conflicts)
-            Logging.Logger.Warn(conflict);
+        if (!runningChange)
+            foreach (string conflict in refreshResult.Conflicts)
+                Logging.Logger.Warn(conflict);
 
         var hookFailures = new List<string>();
         if (refreshResult.Hooks.Keyboard.Failed)
@@ -162,10 +160,8 @@ public partial class MainWindow
             SetStatus("部分全局热键监听安装失败。");
             ThemedDialog.Show(this, message, "全局热键不可用", MessageBoxButton.OK, MessageBoxImage.Error);
         }
-        else if (refreshResult.Conflicts.Count > 0)
-        {
-            SetStatus("存在热键冲突；冲突项未注册。请修改脚本属性。");
-        }
+        else if (!runningChange && refreshResult.Conflicts.Count > 0)
+            SetStatus($"部分热键未启用：{refreshResult.Conflicts[0]}");
     }
 
     private void HandleScriptHotkey(ScriptHotkeyTrigger trigger)
@@ -181,13 +177,14 @@ public partial class MainWindow
         }
 
         var working = ContentBrowserItems.FirstOrDefault(a => a.Id == trigger.Asset.Id);
-        if (!ReferenceEquals(PublishedFor(working), trigger.Asset) || _projectBusy || _executionController.IsManualDebugRunning) return;
+        if (!ReferenceEquals(ListeningVersion(working), trigger.Asset) || _projectBusy || _executionController.IsManualDebugRunning) return;
         PlayHotkeyTone(800, 150);
         _ = _scriptRunManager.StartFromHotkeyAsync(trigger.Asset);
     }
 
     private static void PlayHotkeyTone(int frequency, int durationMs)
     {
+        if (ApplicationPaths.IsReleaseTestMode) return;
         _ = Task.Run(() =>
         {
             try

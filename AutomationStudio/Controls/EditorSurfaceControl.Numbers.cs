@@ -190,11 +190,13 @@ public partial class EditorSurfaceControl
         ShowQuickEdit(node, label, pin.LiteralText, pin.Name);
     }
 
-    private bool CommitQuickArgument(NumberNodeViewModel number, string argument)
+    private string? CommitQuickArgument(NumberNodeViewModel number, string argument)
     {
-        if (SurfaceContext is null || !NumericUpDown.TryParseFinite(QuickValueBox.Text, out double value)) return false;
         var definition = number.Spec.Arguments.FirstOrDefault(a => a.Name == argument);
-        if (definition is null || definition.Check(value) is not null || number.Connected(argument)) return false;
-        return SurfaceContext.InspectorController.ApplyExternal(number, () => number.TrySetDefault(argument, value));
+        if (SurfaceContext is null || definition == null || number.Connected(argument)) return NotEditable;
+        if (!NumericUpDown.TryParseFinite(QuickValueBox.Text, out double value)) return "请输入有效数字。";
+        if (definition.Check(value) is { } error) return error;
+        return SurfaceContext.InspectorController.ApplyExternal(number, () => number.TrySetDefault(argument, value))
+            ? null : NotEditable;
     }
 }

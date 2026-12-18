@@ -6,7 +6,7 @@ public sealed class KeyboardNodeViewModel : InputNodeBase
 
     public KeyboardNodeViewModel(string id) : base(id, "键盘输入")
     {
-        RefreshDescription();
+        OperationMode = PressReleaseMode.Click;
     }
 
     public override NodeKind NodeKind => NodeKind.Keyboard;

@@ -15,7 +15,8 @@ public sealed class KeyChordNodeExecutor : INodeExecutor
     public NodeExecutionResult Execute(NodeExecutionRequest request)
     {
         string chord = request.Node.Text ?? string.Empty;
-        string[] keys = SplitChord(chord);
+        if (KeyboardKeys.ParseChord(chord, out var keys) is { } error)
+            return NodeExecutionResult.Fatal(error);
         if (keys.Length == 0)
         {
             request.Context.Set(request.Node.Id, "result", false);
@@ -34,9 +35,6 @@ public sealed class KeyChordNodeExecutor : INodeExecutor
         request.Context.Set(request.Node.Id, "result", true);
         return NodeExecutionResult.Ok($"组合键{string.Join("+", keys)}{request.Node.OperationMode}，触发 {TriggerRepeatRunner.CountLabel(request.Node.TriggerCount)}");
     }
-
-    private static string[] SplitChord(string chord) =>
-        chord.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     private static void ExecuteChord(IKeyboardAdapter keyboard, IReadOnlyList<string> keys, PressReleaseMode mode, CancellationToken cancellationToken)
     {

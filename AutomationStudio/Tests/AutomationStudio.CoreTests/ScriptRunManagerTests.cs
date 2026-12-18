@@ -252,6 +252,25 @@ public sealed class ScriptRunManagerTests
         Assert.AreEqual(2, runsB);
     }
 
+    [TestMethod]
+    public async Task DisabledHotkeyStillAllowsExplicitRunWithSavedLoopCount()
+    {
+        var asset = CreateScript(true);
+        asset.IsScriptEnabled = false;
+        asset.RunSettings.LoopCount = 3;
+        int count = 0;
+        using var manager = CreateManager(asset, (_,_,_) =>
+        {
+            count++;
+            return Task.FromResult(GraphExecutionResult.Completed("ok"));
+        });
+        await manager.StartFromHotkeyAsync(asset);
+        Assert.AreEqual(0, count);
+        await manager.StartConfiguredAsync(asset).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(3, count);
+        Assert.IsFalse(asset.IsScriptEnabled);
+    }
+
     private static ScriptRunManager CreateManager(
         ContentAssetViewModel asset,
         Func<ContentAssetViewModel, GraphWorkspaceReadModel, CancellationToken, Task<GraphExecutionResult>> runOnce) =>

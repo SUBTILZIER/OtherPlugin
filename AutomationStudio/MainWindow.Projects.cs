@@ -38,7 +38,7 @@ public partial class MainWindow
 
     private async void ExportProject_Click(object sender, RoutedEventArgs e)
     {
-        if (IsExecuting || _projectBusy) return;
+        if (IsExecuting || _projectBusy || !CommitEditorInputs() || !ActivateBrowserTarget("打包")) return;
         if ((_activeContentAsset ?? PreviewScript) is not { Kind: ContentAssetKind.Script } script)
         {
             SetStatus("请先打开要导出的脚本。");
@@ -97,7 +97,7 @@ public partial class MainWindow
             RefreshContentBrowserViews();
             OpenContentAsset(result.RootClones[0]);
             if (TryCheckpointWorkspace(showPrompt: true))
-                SetStatus($"已导入 {result.AllClones.Count} 个资产 · {images.Count} 张图片 · 脚本默认停用，请检查后保存");
+                SetStatus($"已导入 {result.AllClones.Count} 个资产 · {images.Count} 张图片 · 脚本默认不响应热键，请检查后保存");
         }
         catch (Exception ex)
         {
@@ -136,7 +136,7 @@ public partial class MainWindow
         {
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 12),
             Text = export ? "仅打包此脚本、引用的函数和下列静态图片。运行中生成的路径、外部程序需要在目标电脑另行配置。"
-                : "将创建新资产，不覆盖已有脚本。导入后脚本默认停用，请先检查外部程序、窗口和输入动作。",
+                : "将创建新资产，不覆盖已有脚本。导入后脚本默认不响应热键，请先检查外部程序、窗口和输入动作。",
         };
         caption.SetResourceReference(ForegroundProperty, "EditorMutedTextBrush");
         DockPanel.SetDock(caption, Dock.Top);
@@ -169,11 +169,15 @@ public partial class MainWindow
             SetStatus("请先停止运行、结束当前操作并保存工作区。");
             return;
         }
-        var enabled = _published.Bindings(ContentBrowserItems).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        var savedIds = ContentBrowserItems.Where(a => SavedFor(a) != null).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        var current = AssetsMaximized
+            ? ContentBrowserListBox.SelectedItems.Count == 1 && PersonalAssets.IsVisible
+                ? ContentBrowserListBox.SelectedItem as ContentAssetViewModel : null
+            : _activeContentAsset ?? PreviewScript;
         using var suspension = _scriptHotkeyService.SuspendTriggers();
         try
         {
-            new RunnerWindow(enabled) { Owner = this, ShowInTaskbar = false,
+            new RunnerWindow(savedIds, current is { Kind: ContentAssetKind.Script } ? current.Id : null) { Owner = this, ShowInTaskbar = false,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner }.ShowDialog();
         }
         catch (Exception ex) { SetStatus($"打开运行器失败：{ex.Message}"); }

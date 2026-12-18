@@ -410,6 +410,7 @@ public sealed class GraphListController
         }
         else if (e.Key == Key.Escape)
         {
+            item.Name = _nameBeforeEdit ?? item.Name;
             item.IsEditing = false;
             e.Handled = true;
         }
@@ -417,7 +418,7 @@ public sealed class GraphListController
 
     public void HandleRenameLostFocus(WpfTextBox textBox)
     {
-        if (textBox.DataContext is GraphListItemViewModel item)
+        if (textBox.DataContext is GraphListItemViewModel { IsEditing: true } item)
             CommitRename(item);
     }
 
@@ -614,8 +615,11 @@ public sealed class GraphListController
         }
     }
 
+    private string? _nameBeforeEdit;
+
     private void StartRename(GraphListItemViewModel item)
     {
+        if (!item.IsEditing) _nameBeforeEdit = item.Name;
         item.IsEditing = true;
         _graphListBox.ScrollIntoView(item);
         _graphListBox.Dispatcher.BeginInvoke(new Action(() =>
@@ -629,6 +633,13 @@ public sealed class GraphListController
             tb.Focus();
             tb.SelectAll();
         }), DispatcherPriority.Render);
+    }
+
+    internal void RenameItem(GraphListItemViewModel item, string name)
+    {
+        if (!_items.Contains(item) || item.IsEditing || string.IsNullOrWhiteSpace(name)) return;
+        item.Name = name;
+        CommitRename(item);
     }
 
     private void CommitRename(GraphListItemViewModel item)

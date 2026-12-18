@@ -34,6 +34,7 @@ public sealed class EditorSurfaceContext : IDisposable
     }
 
     internal void ShowStatus(string message) => _services?.SetStatus(message);
+    internal string? CaptureNodeKey() => _host?.CaptureNodeKey(Window.GetWindow(Surface));
 
     public EditorSessionViewModel Session { get; }
 
@@ -438,8 +439,13 @@ public sealed class EditorSurfaceContext : IDisposable
         Session.NodeFactory.ResetCounter(maxSeq);
     }
 
+    internal bool NavigateVariableGraph(GraphListItemViewModel graph) =>
+        _host?.NavigateVariableGraph(this, graph) == true;
+
     private void LoadNodeToInspector(NodeBaseViewModel? node)
     {
+        Surface.ClearVariableSelection();
+        Surface.ClearGraphDetails();
         if (node is not null)
             _host?.HideScriptPropertiesInInspector(Surface);
 

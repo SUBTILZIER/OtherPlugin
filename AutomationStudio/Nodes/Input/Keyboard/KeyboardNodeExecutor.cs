@@ -18,7 +18,8 @@ public sealed class KeyboardNodeExecutor : INodeExecutor
             return NodeExecutionResult.Warn($"已跳过节点：{request.Node.Title} 缺少按键");
         }
 
-        string key = request.Node.Key;
+        if (KeyboardKeys.Canonical(request.Node.Key) is not { } key)
+            return NodeExecutionResult.Fatal($"键盘：不支持的按键「{request.Node.Key}」。");
 
         int interval = Math.Max(1, request.Node.TriggerIntervalMs);
         Logger.Info($"键盘：{key} {request.Node.OperationMode}，触发 {TriggerRepeatRunner.CountLabel(request.Node.TriggerCount)}，间隔 {interval}ms");
@@ -29,6 +30,12 @@ public sealed class KeyboardNodeExecutor : INodeExecutor
             _ => request.Adapters.Keyboard.ExecuteKey(key, request.Node.OperationMode));
 
         request.Context.Set(request.Node.Id, "result", true);
-        return NodeExecutionResult.Ok($"键盘{key}{request.Node.OperationMode}，触发 {TriggerRepeatRunner.CountLabel(request.Node.TriggerCount)}");
+        string action = request.Node.OperationMode switch
+        {
+            PressReleaseMode.Click => "点击",
+            PressReleaseMode.Press => "按下",
+            _ => "抬起"
+        };
+        return NodeExecutionResult.Ok($"已向前台发送 {key} · {action}，触发 {TriggerRepeatRunner.CountLabel(request.Node.TriggerCount)}");
     }
 }

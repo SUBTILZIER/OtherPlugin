@@ -29,7 +29,7 @@ public partial class RunnerWindow : Window
 
     private readonly IReadOnlySet<string>? _allowedIds;
 
-    internal RunnerWindow(IReadOnlySet<string>? allowedIds = null)
+    internal RunnerWindow(IReadOnlySet<string>? allowedIds = null, string? preferredId = null)
     {
         _allowedIds = allowedIds;
         InitializeComponent();
@@ -38,7 +38,7 @@ public partial class RunnerWindow : Window
         var ui = new WpfRuntimeUiAdapter(this);
         _python.SetNotificationSink(ui);
         _executor = new GraphRuntimeExecutor(new RuntimeAdapters(_python, ui), NodeRegistry.CreateDefault()) { Journal = _journal };
-        LoadScripts();
+        LoadScripts(preferredId);
         _timer.Tick += (_, _) => RefreshTrace();
         Closed += (_, _) => { _timer.Stop(); _python.Dispose(); };
     }
@@ -60,9 +60,9 @@ public partial class RunnerWindow : Window
         if (_cancel is null) LoadScripts();
     }
 
-    private void LoadScripts()
+    private void LoadScripts(string? preferredId = null)
     {
-        string? selected = (Scripts.SelectedItem as Entry)?.Script.Id;
+        string? selected = preferredId ?? (Scripts.SelectedItem as Entry)?.Script.Id;
         RunOnce.IsEnabled = false;
         Scripts.ItemsSource = null;
         _model = null;
@@ -72,7 +72,7 @@ public partial class RunnerWindow : Window
         {
             var assets = new GraphLibraryService().LoadContentLibrary().ToArray();
             var index = new ContentBrowserIndex(assets);
-            var entries = assets.Where(a => a.Kind == ContentAssetKind.Script && a.IsScriptEnabled &&
+            var entries = assets.Where(a => a.Kind == ContentAssetKind.Script && !a.IsPractice &&
                     (_allowedIds == null || _allowedIds.Contains(a.Id)))
                 .Select(a => new Entry(a, index.GetContentAssetPath(a).Replace("/", "  /  ")))
                 .OrderBy(a => a.Path, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -83,20 +83,22 @@ public partial class RunnerWindow : Window
             if (entries.Length == 0)
             {
                 SetState("暂无可运行的脚本", "EditorMutedTextBrush");
-                Details.Text = "在编辑器中开启全局快捷键响应并保存全部，然后刷新此列表。";
+                Details.Text = "请在编辑器中保存脚本，然后刷新此列表。手动运行不要求开启快捷键响应。";
                 Footer.Text = "不读取恢复草稿";
                 return;
             }
             // Do not silently select a different action after a reload removes
             // the item a user was about to run.
-            if (selected is not null && !entries.Any(x => x.Script.Id == selected))
+            var target = entries.FirstOrDefault(x => x.Script.Id == selected);
+            if (target == null && (selected != null || entries.Length != 1))
             {
-                SetState("原脚本已移除或停用", "CompileDirtyBorderBrush");
-                Details.Text = "请在列表中重新选择脚本。";
+                SetState(selected == null ? "请选择脚本" : "当前脚本未保存或已移除", "CompileDirtyBorderBrush");
+                Details.Text = "从上方列表选择要运行的已保存版本。";
                 Footer.Text = "等待选择";
+                Scripts.SelectedIndex = -1;
                 return;
             }
-            Scripts.SelectedItem = entries.FirstOrDefault(x => x.Script.Id == selected) ?? entries[0];
+            Scripts.SelectedItem = target ?? entries[0];
         }
         catch (Exception ex)
         {
@@ -109,7 +111,12 @@ public partial class RunnerWindow : Window
 
     private void SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_cancel is not null || Scripts.SelectedItem is not Entry entry) return;
+        if (_cancel is not null) return;
+        if (Scripts.SelectedItem is not Entry entry)
+        {
+            RunOnce.IsEnabled = false;
+            return;
+        }
         var asset = entry.Script;
         SetState("准备就绪", "AccentBrush");
         Elapsed.Text = "";

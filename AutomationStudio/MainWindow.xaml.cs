@@ -245,7 +245,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
         if (!_isClosing)
-            RefreshScriptHotkeys();
+            RefreshScriptHotkeys(runningChange: true);
         UpdateExecutionUI();
     }
 
@@ -256,7 +256,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         string message = isManualDebugRunning && isHotkeyRunActive
             ? "Esc 仅停止手动调试；终止热键停止对应脚本；顶部停止按钮停止全部。"
             : isHotkeyRunActive
-                ? "按配置运行中  ·  使用终止热键或顶部停止按钮"
+                ? "按配置运行中  ·  点击顶部「停止全部」结束"
                 : "试跑中  ·  Esc 停止";
 
         foreach (var session in _editorSessions)

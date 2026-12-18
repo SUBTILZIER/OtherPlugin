@@ -10,7 +10,7 @@ using AutomationStudioWpf.Services;
 
 internal static partial class Program
 {
-    private static void CheckDocking(MainWindow w)
+    private static void CheckDocking(MainWindow w, bool capture)
     {
         FrameworkElement Panel(Drawer kind) => kind switch
         {
@@ -127,11 +127,19 @@ internal static partial class Program
         Expect(Drawer.Issues, Drawer.Trace);
         w.DiagnosticSearch.Clear();
         w.IssueOnlyErrors.IsChecked = false;
-        Drag(w.LogTab, .8, true);
-        Expect(Drawer.Issues, Drawer.Trace);
-        Drag(w.LogTab, .8);
-        Expect(Drawer.Issues, Drawer.Log);
-        Drag(w.TraceTab, .15);
+        if (capture)
+        {
+            Drag(w.LogTab, .8, true);
+            Expect(Drawer.Issues, Drawer.Trace);
+            Drag(w.LogTab, .8);
+            Expect(Drawer.Issues, Drawer.Log);
+            Drag(w.TraceTab, .15);
+        }
+        else
+        {
+            Choose(true, Drawer.Log);
+            Choose(false, Drawer.Trace);
+        }
         Expect(Drawer.Trace, Drawer.Log);
         w.ShowIssues([], "检查通过", false);
         foreach (var theme in new[] { AppThemeMode.Dark, AppThemeMode.Light })
@@ -145,9 +153,13 @@ internal static partial class Program
         Require(w.AssetsMaximized && !w.LeftDockRail.IsVisible, "Asset overlay leaked rails.");
         Click(w.RestoreAssetPage);
         Expect(Drawer.Trace, Drawer.Log);
-        Drag(w.LogTab, .5);
-        Require(!w.LeftDockRail.IsVisible && w.LogPanel.IsVisible && !w.DiagnosticsPanel.IsVisible, "Center merge failed.");
-        Drag(w.IssuesTab, .2);
+        if (capture)
+        {
+            Drag(w.LogTab, .5);
+            Require(!w.LeftDockRail.IsVisible && w.LogPanel.IsVisible && !w.DiagnosticsPanel.IsVisible, "Center merge failed.");
+            Drag(w.IssuesTab, .2);
+        }
+        else Choose(false, Drawer.Issues);
         Expect(Drawer.Issues, Drawer.Log);
         w.ShowIssues([new GraphValidationIssue(GraphValidationSeverity.Warning, "校验提醒"),
             new GraphValidationIssue(GraphValidationSeverity.Error, "校验错误")], "运行前检查", false);
@@ -199,6 +211,11 @@ internal static partial class Program
         else Click(w.IssuesTab);
         Idle(w);
         Require(!w.DrawerBody.IsVisible, "Expected closed drawer for first-drag test.");
+        if (!capture)
+        {
+            Console.WriteLine("PASS all 12 panel orders, independent issues/trace, filters, swap, asset overlay, 840x540, focus and pin restore");
+            return;
+        }
         Drag(w.LogTab, .75, true);
         Require(!w.DrawerBody.IsVisible, "Cancelled drag opened a closed drawer.");
         Drag(w.LogTab, .75);

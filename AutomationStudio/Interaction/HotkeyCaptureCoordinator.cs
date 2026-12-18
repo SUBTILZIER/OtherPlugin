@@ -22,7 +22,7 @@ internal sealed class HotkeyCaptureCoordinator
         _setStatus = setStatus;
     }
 
-    public ScriptHotkeySettings? Capture(Window? owner)
+    public ScriptHotkeySettings? Capture(Window? owner, bool keyboardOnly = false)
     {
         owner ??= _defaultOwner;
         if (_isExecutionActive())
@@ -34,14 +34,21 @@ internal sealed class HotkeyCaptureCoordinator
         }
 
         using var suspension = _hotkeyService.SuspendTriggers();
-        try
-        {
-            var window = new ScriptHotkeyCaptureWindow(owner);
-            return window.ShowDialog() == true ? window.Result : null;
-        }
-        finally
-        {
-            _setStatus("热键监听已恢复。");
-        }
+        var window = new ScriptHotkeyCaptureWindow(owner, keyboardOnly);
+        var result = window.ShowDialog() == true ? window.Result : null;
+        if (!keyboardOnly)
+            _setStatus(result == null ? "已取消热键录入。" : $"已录入 {result.Key}，请保存全部后使用。");
+        return result;
+    }
+
+    internal string? Test(Window? owner, ScriptRunEdit draft)
+    {
+        if (_isExecutionActive()) return "请先停止运行再试按。";
+        var settings = new ScriptRunSettings();
+        if (draft.CheckHotkeys(settings, true) is { } issue) return issue.Message;
+        if (!settings.StartHotkey.IsConfigured && !settings.StopHotkey.IsConfigured) return "请先设置启动键或终止键。";
+        using var suspension = _hotkeyService.SuspendTriggers();
+        new ScriptHotkeyCaptureWindow(owner ?? _defaultOwner, test: settings).ShowDialog();
+        return null;
     }
 }

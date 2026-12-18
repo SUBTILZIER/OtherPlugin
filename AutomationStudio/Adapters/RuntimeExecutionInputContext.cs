@@ -6,6 +6,9 @@ internal static class RuntimeExecutionInputContext
 {
     private static readonly AsyncLocal<Guid?> CurrentExecution = new();
 
+    // Mark only this process's own output so a script cannot retrigger itself or a second script.
+    internal static readonly IntPtr OutputTag = new(0x4E4D000000000000L | (uint)Environment.ProcessId);
+
     public static Guid CurrentExecutionId => CurrentExecution.Value ?? Guid.Empty;
 
     public static IDisposable Enter(Guid executionId)

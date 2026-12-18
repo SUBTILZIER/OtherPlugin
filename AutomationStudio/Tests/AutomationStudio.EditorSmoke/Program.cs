@@ -19,7 +19,7 @@ internal static partial class Program
     private static string _name = "";
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         string root = Path.Combine(ReleaseTestEnvironment.AllowedRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -37,6 +37,7 @@ internal static partial class Program
             var clean = new AppSettingsService().Load();
             Require(clean.ThemeMode == AppThemeMode.Light && clean.AccentColor == "#383D43",
                 "First start should load light graphite.");
+            byte[]? recoveryBaseline = args.Contains("--recovery") ? SeedRecovery() : null;
             var window = new MainWindow
             {
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -24000, Top = -24000,
@@ -47,7 +48,43 @@ internal static partial class Program
             Require(((SolidColorBrush)window.FindResource("AccentBrush")).Color.ToString() == "#FF383D43" &&
                 ((SolidColorBrush)window.FindResource("EditorCanvasBackgroundBrush")).Color.ToString() == "#FFE5E5E4",
                 "Startup resources do not match light graphite.");
+            if (recoveryBaseline != null)
+            {
+                CheckRecovery(window, recoveryBaseline);
+                return 0;
+            }
             Capture(window, "FirstLaunch");
+            if (args.Contains("--keyboard"))
+            {
+                CheckKeyboard(window);
+                return 0;
+            }
+            if (args.FirstOrDefault() == "--endurance")
+            {
+                EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+                    new RoutedEventHandler(RespondToDialog));
+                CheckEndurance(window, int.Parse(args[1]), args.Length > 2 ? int.Parse(args[2]) : 60, args.Contains("--logs"));
+                return 0;
+            }
+            if (args.Contains("--logs"))
+            {
+                CheckLogs(window);
+                return 0;
+            }
+            if (args.Contains("--variables"))
+            {
+                EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+                    new RoutedEventHandler(RespondToDialog));
+                CheckVariableDetails(window);
+                return 0;
+            }
+            if (args.Contains("--workbench"))
+            {
+                EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+                    new RoutedEventHandler(RespondToDialog));
+                CheckWorkbench(window);
+                return 0;
+            }
             CheckAccentPresets(window);
             Console.WriteLine("PASS clean startup: Light / #383D43");
             EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
@@ -158,10 +195,12 @@ internal static partial class Program
                 $"status={window.StatusTextBlock.Text}, details={window.IssueDetails.Text}");
             Console.WriteLine("PASS function reference protection, toolbar undo/redo and recycle receipt");
             CheckInspectorActions(window);
-            CheckVariableDrag(window);
+            bool capture = !args.Contains("--no-pointer-capture");
+            if (capture) CheckVariableDrag(window);
+            else Console.WriteLine("SKIP pointer capture: variable drag and panel drag/drop (non-interactive session)");
             CheckColorWorkspace(window);
             CheckAssetWorkspace(window);
-            CheckDocking(window);
+            CheckDocking(window, capture);
             return 0;
         }
         catch (Exception ex)
@@ -449,7 +488,7 @@ internal static partial class Program
     {
         if (sender is not Window dialog || e.OriginalSource != dialog || dialog is MainWindow) return;
         dialog.Opacity = 0;
-        if (dialog is FrameColorPicker or AutomationStudioWpf.Interaction.MousePickOverlayWindow || dialog.Tag as string == "color-smoke") return;
+        if (dialog is FrameColorPicker or RunnerWindow or AutomationStudioWpf.Interaction.MousePickOverlayWindow || dialog.Tag as string == "color-smoke") return;
         dialog.Dispatcher.BeginInvoke(() =>
         {
             if (dialog is VariableEditorWindow editor)

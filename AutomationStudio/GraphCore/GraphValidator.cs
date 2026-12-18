@@ -408,6 +408,12 @@ public sealed class GraphValidator
                 case NodeKind.MouseMove:
                     WarnIfMissingPoint(plan, issues, node, "position", node.HasManualPosition, "鼠标移动");
                     break;
+                case NodeKind.Keyboard when KeyboardKeys.KeyError(node.Key) is { } keyError:
+                    issues.Add(Error($"{node.Title}：{keyError}") with { NodeId = node.Id });
+                    break;
+                case NodeKind.KeyChord when KeyboardKeys.ParseChord(node.Text, out _) is { } chordError:
+                    issues.Add(Error($"{node.Title}：{chordError}") with { NodeId = node.Id });
+                    break;
                 case NodeKind.Keyboard when string.IsNullOrWhiteSpace(node.Key):
                     issues.Add(Warning($"键盘未设置按键：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     break;

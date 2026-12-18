@@ -11,13 +11,24 @@ public partial class EditorSurfaceControl
 {
     private bool _syncVariable;
     private sealed record TypeChoice(PinKind Kind, string Label);
-    private sealed record VariableRow(VariableBinding Binding)
+    private sealed class VariableRow(VariableBinding binding) : ObservableObject
     {
+        private bool _selected;
+        public bool Selected { get => _selected; set => SetProperty(ref _selected, value); }
+        public VariableBinding Binding { get; private set; } = binding;
+
+        public void Update(VariableBinding value)
+        {
+            if (value == Binding) return;
+            Binding = value;
+            OnPropertyChanged(string.Empty);
+        }
+
         public string Name => Binding.Name;
         public System.Windows.Media.Brush Color => PinBrushes.ForKind(Binding.Type);
         public string Summary => $"{Binding.ScopeLabel} · {VariableBinding.TypeLabel(Binding.Type)}";
         public string Marker => ArrayKinds.IsArray(Binding.Type) ? "[]" : "●";
-        public string Hint => $"{Name}  ·  {Summary}\n{(Binding.Literal.Length > 85 ? Binding.Literal[..85] + "…" : Binding.Literal)}\n双击编辑 · 拖动读取 GET · Alt 拖动设置 SET · Esc 取消";
+        public string Hint => $"{Name}  ·  {Summary}\n{(Binding.Literal.Length > 85 ? Binding.Literal[..85] + "…" : Binding.Literal)}\n单击查看详情 · 双击重命名 · 拖动读取 GET · Alt 拖动设置 SET · Esc 取消";
     }
 
     private void InitializeVariables()
@@ -52,7 +63,7 @@ public partial class EditorSurfaceControl
         NewVariableButton.IsEnabled = hasGraph;
         VariableList.IsEnabled = hasGraph;
         NewVariableButton.ToolTip = hasGraph ? "新建变量 · 选择类型、作用域和初始值" : empty;
-        VariablesHint.Text = hasGraph ? "拖动读取变量，按住 Alt 拖动设置变量。" : empty;
+        VariablesHint.Text = hasGraph ? "单击编辑变量，拖动读取，Alt 拖动设置。" : empty;
         VariablesHint.Visibility = hasGraph && VariableList.Items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -60,10 +71,23 @@ public partial class EditorSurfaceControl
     {
         RefreshColors();
         if (_displayed is IterationNodeViewModel) ResetLoopPreview();
-        if (!IsLoaded || Session is null || !GraphSidebar.IsVisible) return;
-        var rows = AvailableVariables().Select(v => new VariableRow(v)).ToList();
+        if (Session is null) return;
+        RefreshVariableSelection();
+        // Structural edits can arrive while the parameter editor owns focus; the
+        // main window intentionally skips reloading its controls in that case.
+        if (_detailsGraph?.Kind == GraphAssetKind.Function)
+            RefreshGraphDetails(Session.Nodes.FirstOrDefault(n => n.IsSelected));
+        if (!IsLoaded || !GraphSidebar.IsVisible) return;
+        var values = AvailableVariables().ToArray();
         CancelVariableDrag();
-        VariableList.ItemsSource = rows;
+        // A pending edit can commit in PreviewMouseDown on another row.
+        // Keep its hit target alive until the click/drag completes.
+        if (VariableList.ItemsSource is List<VariableRow> rows && rows.Count == values.Length)
+        {
+            for (int i = 0; i < rows.Count; ++i) rows[i].Update(values[i]);
+        }
+        else VariableList.ItemsSource = values.Select(v => new VariableRow(v)).ToList();
+        HighlightVariable();
         RefreshVariableEntry();
     }
 
@@ -81,9 +105,10 @@ public partial class EditorSurfaceControl
             VariableName.IsReadOnly = defined;
             VariableScopeBox.IsEnabled = !defined;
             VariableName.Text = binding.Name;
-            DefinitionAction.Content = defined ? "编辑定义" : "定义为变量";
-            DefinitionAction.IsEnabled = binding.Scope != VariableScope.Script || IsMain;
-            DefinitionAction.ToolTip = DefinitionAction.IsEnabled ? "在左侧变量表中管理名称和初始值" : "请在主事件图中编辑脚本变量。";
+            bool external = binding.Scope == VariableScope.Script && !IsMain;
+            DefinitionAction.IsEnabled = !external || Session?.GraphListItems.Any(g => g.EntryRole == GraphEntryRole.MainEvent) == true;
+            DefinitionAction.Content = external ? "前往主事件图" : defined ? "编辑定义" : "定义为变量";
+            DefinitionAction.ToolTip = external ? "在主事件图中编辑共享变量。" : "在变量详情中管理名称和初始值";
             VariableTip.Text = defined ? "变量在左侧列表独立保存。修改初始值不会替换「设置变量」的写入值。"
                 : "当前是节点内引用。同名同作用域共享运行值。定义后可独立保存和管理。";
             VariableScopeBox.SelectedIndex = (int)binding.Scope;
@@ -99,7 +124,7 @@ public partial class EditorSurfaceControl
             VariableLiteral.Text = linked ? "来自连线" : !variable.IsWrite && defined ? definition!.Literal : binding.Literal;
             EditVariableArray.Visibility = ArrayKinds.IsArray(binding.Type) && !linked ? Visibility.Visible : Visibility.Collapsed;
             EditVariableArray.IsEnabled = variable.IsWrite || !defined || DefinitionAction.IsEnabled;
-            EditVariableArray.Content = !variable.IsWrite && defined ? "编辑数组初始值…" : "编辑数组元素…";
+            EditVariableArray.Content = !variable.IsWrite && defined ? external ? "前往主事件图" : "编辑数组初始值" : "编辑数组元素…";
             if (binding.Type == PinKind.Color)
                 VariableColor.Pin = variable.FindPin(variable.IsWrite ? "input" : "value");
             ValidateVariable(variable);
@@ -164,14 +189,7 @@ public partial class EditorSurfaceControl
             write ? NodeKind.SetVariable : NodeKind.GetVariable, binding);
         node.CenterAt(center);
         // Only clicks lack a user-chosen point. Never nudge a drag after previewing it.
-        if (!fromDrag)
-        {
-            while (Session.Nodes.Any(n => Math.Abs(n.X - node.X) < 55 && Math.Abs(n.Y - node.Y) < 40))
-            {
-                node.X += 24;
-                node.Y += 80;
-            }
-        }
+        if (!fromDrag) ctx.NodePaletteController.PlaceAutomatically(node);
         ctx.CommandService.Execute("添加变量节点", () => Session.EditorService.AddNode(node));
         ctx.SelectNode(node);
         // Opening the inspector can resize and refit the canvas under the pointer.

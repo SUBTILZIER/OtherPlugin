@@ -57,7 +57,7 @@ public partial class MainWindow
         {
             if (item.Kind == ContentAssetKind.Script && batch.PendingEdits?.TryGetValue(item.Id, out var edit) == true &&
                 edit is { Start: not null, Stop: not null })
-                _pendingRunSettings.AddOrUpdate(item, edit);
+                item.SetRunEdit(edit);
             ContentBrowserItems.Add(item);
         }
         foreach (var place in batch.PromotedChildren)
@@ -103,7 +103,7 @@ public partial class MainWindow
             ShowPersonalAssets();
             RefreshContentBrowserViews();
             LocateContentAsset(items[0]);
-            if (TryCheckpointWorkspace(false)) SetStatus($"已恢复 {items.Count} 项，脚本默认停用。请保存全部。");
+            if (TryCheckpointWorkspace(false)) SetStatus($"已恢复 {items.Count} 项，脚本默认不响应热键。请保存全部。");
         }
         catch (Exception ex) { AssetFailure(ex); }
     }
@@ -140,7 +140,7 @@ public partial class MainWindow
                     var ids = from.Select(p => p.Id).ToHashSet();
                     var children = ContentBrowserItems.Where(a => a.ParentFolderId is { } parent && ids.Contains(parent) &&
                         !ids.Contains(a.Id)).ToDictionary(a => a.Id, a => byId[a.ParentFolderId!].ParentFolderId);
-                    if (items.Any(a => a.IsDirty && !a.IsFolder && _editorSessions.Any(s => s.ContentAsset == a)) &&
+                    if (items.Any(a => a.HasUnsavedChanges && !a.IsFolder && _editorSessions.Any(s => s.ContentAsset == a)) &&
                         ThemedDialog.Show(this, "将关闭编辑页并把当前修改一起移到回收站。确定继续？", "回收资产",
                             MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return null;
                     var batch = MoveToTrash(new(ids, children));

@@ -18,25 +18,30 @@ public partial class MainWindow
     private ScriptPropertiesSummaryControl CreateScriptPropertiesSummary(ContentAssetViewModel asset, bool overview = false) =>
         new(
             asset,
-            ApplyScriptRunSettings,
             _hotkeyCaptureCoordinator,
             enabled => SetScriptAssetEnabled(asset, enabled),
             overview ? () => OpenOrActivateAsset(asset) : null,
             overview ? () => CompileActiveAsset(showPrompt: false) : null,
             overview ? () => _ = RunActiveScriptFromToolbarAsync() : null,
-            RunEditFor(asset),
             edit => RememberRunEdit(asset, edit),
             () => PublishedStatus(asset),
-            () => !_restoredWorkspace && !_recoveryPending && _published.Find(asset.Id)?.IsScriptEnabled == true);
+            () => !_restoredWorkspace && !_recoveryPending && _published.Find(asset.Id)?.IsScriptEnabled == true,
+            () => SaveAndActivateHotkeys(asset), HotkeyShortcutHint);
 
     private string PublishedStatus(ContentAssetViewModel asset)
     {
+        if (_restoredWorkspace || _recoveryPending)
+            return "恢复草稿未发布，快捷键已暂停。请核对脚本后再保存全部。";
+        var saved = _published.Find(asset.Id);
         if (!asset.IsScriptEnabled)
-            return asset.ScriptEnabledToolTip + (_published.Find(asset.Id)?.IsScriptEnabled == true ? "保存全部后保留此设置。" : "");
-        if (_restoredWorkspace || _recoveryPending) return "恢复工作区中 · 快捷键响应已暂停，保存全部后生效。";
-        if (_published.Find(asset.Id) is not { IsScriptEnabled: true } saved)
-            return "开启响应后需保存全部才会生效。试跑使用当前编辑内容。";
-        return asset.ScriptEnabledToolTip + (saved.TriggerSummary == asset.TriggerSummary ? "" : "修改快捷键后需保存全部才会生效。");
+            return saved?.IsScriptEnabled == true
+                ? "本次已停止监听，请保存全部以保留设置。"
+                : "不监听热键，仍可试跑或手动运行已保存版本。";
+        if (asset.ResponseKey.Length != 0 && saved != null)
+            return HotkeyShortcutHint(ScriptRunEdit.From(saved.RunSettings)).Trim();
+        if (asset.PendingShortcuts != null && saved?.IsScriptEnabled != true)
+            return "保存全部后更新全局热键。";
+        return asset.ResponseDescription;
     }
 
     private void ShowContentAssetPreviewIfIdle(ContentAssetViewModel? asset)
@@ -98,6 +103,11 @@ public partial class MainWindow
 
     internal bool TryShowScriptPropertiesInInspector(EditorSessionViewModel? session, EditorSurfaceControl surface)
     {
+        if (surface.HasVariableSelection || surface.HasAuxiliaryDetails)
+        {
+            surface.NodeBasicsSection.Visibility = surface.ScriptPropertiesSummaryHost.Visibility = Visibility.Collapsed;
+            return true;
+        }
         if (session?.ContentAsset is not { Kind: ContentAssetKind.Script } asset ||
             session.EditorService.Nodes.Any(node => node.IsSelected))
         {

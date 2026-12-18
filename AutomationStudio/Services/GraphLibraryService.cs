@@ -205,7 +205,7 @@ public sealed class ScriptRunSettings
     }
 }
 
-public sealed class ContentAssetViewModel : ObservableObject
+public sealed partial class ContentAssetViewModel : ObservableObject
 {
     private string _name = string.Empty;
     private string? _parentFolderId;
@@ -269,9 +269,8 @@ public sealed class ContentAssetViewModel : ObservableObject
         {
             if (SetProperty(ref _runSettings, value ?? new ScriptRunSettings()))
             {
-                OnPropertyChanged(nameof(TriggerSummary));
-                OnPropertyChanged(nameof(RunSummary));
-                NotifyResponseChanged();
+                ValidateRunEdit();
+                NotifyRunSettingsChanged();
             }
         }
     }
@@ -285,19 +284,6 @@ public sealed class ContentAssetViewModel : ObservableObject
         _ => "",
     };
 
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string TriggerSummary => Kind != ContentAssetKind.Script ? "" :
-        RunSettings.StartHotkey.IsConfigured ? $"启动  {RunSettings.StartHotkey}" +
-            (RunSettings.StopHotkey.IsConfigured ? $"   ·   终止  {RunSettings.StopHotkey}" : "") : "未设置热键";
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string RunSummary => Kind != ContentAssetKind.Script ? "" : RunSettings.LoopMode switch
-    {
-        ScriptLoopMode.UntilStopped => "持续运行",
-        ScriptLoopMode.Duration => $"{RunSettings.DurationHours:00}:{RunSettings.DurationMinutes:00}:{RunSettings.DurationSeconds:00}",
-        _ => $"运行 {RunSettings.LoopCount} 次",
-    };
-
     public bool IsScriptEnabled
     {
         get => Kind == ContentAssetKind.Script && _isScriptEnabled;
@@ -306,7 +292,8 @@ public sealed class ContentAssetViewModel : ObservableObject
             bool next = Kind == ContentAssetKind.Script && value;
             if (SetProperty(ref _isScriptEnabled, next))
             {
-                NotifyResponseChanged();
+                ValidateRunEdit();
+                NotifyRunSettingsChanged();
             }
         }
     }
@@ -327,7 +314,10 @@ public sealed class ContentAssetViewModel : ObservableObject
     public bool IsDirty
     {
         get => _isDirty;
-        set => SetProperty(ref _isDirty, value);
+        set
+        {
+            if (SetProperty(ref _isDirty, value)) OnPropertyChanged(nameof(HasUnsavedChanges));
+        }
     }
 
     [System.Text.Json.Serialization.JsonIgnore]
@@ -409,44 +399,6 @@ public sealed class ContentAssetViewModel : ObservableObject
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ShowScriptEnableToggle => Kind == ContentAssetKind.Script;
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string AssetCaption => !ShowScriptEnableToggle ? KindLabel : !IsScriptEnabled ? "禁止响应" :
-        RunSettings.StartHotkey.IsConfigured ? $"脚本  ·  {RunSettings.StartHotkey}" : $"脚本  ·  {RunSummary}";
-
-    // Runtime-only: the editor can still be listening to a saved key while the draft changes.
-    private string? _listeningKey;
-    private bool _registrationFailed;
-    internal void UpdateResponse(string? key, bool failed)
-    {
-        if (_listeningKey == key && _registrationFailed == failed) return;
-        _listeningKey = key;
-        _registrationFailed = failed;
-        NotifyResponseChanged();
-    }
-
-    private void NotifyResponseChanged()
-    {
-        OnPropertyChanged(nameof(AssetCaption));
-        OnPropertyChanged(nameof(ResponseLabel));
-        OnPropertyChanged(nameof(ResponseKey));
-        OnPropertyChanged(nameof(ScriptEnabledToolTip));
-    }
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string ResponseLabel => !IsScriptEnabled ? "禁止响应" : _registrationFailed ? "监听失败" :
-        _listeningKey != null ? "响应中" : RunSettings.StartHotkey.IsConfigured ? "待生效" : "未设热键";
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string ResponseKey => IsScriptEnabled && _listeningKey != null ? _listeningKey :
-        RunSettings.StartHotkey.IsConfigured ? RunSettings.StartHotkey.ToString() : "";
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string ScriptEnabledToolTip => !IsScriptEnabled ? "已禁止响应全局快捷键，仍可手动试跑。" :
-        _registrationFailed ? "全局快捷键监听失败，请检查热键冲突和日志。" :
-        _listeningKey != null ? $"正在监听全局快捷键 {_listeningKey}，触发时运行已保存的版本。" :
-        RunSettings.StartHotkey.IsConfigured ? "已开启响应，尚未监听。请保存全部并检查热键设置。" :
-        "已开启响应，尚未设置启动快捷键。设置并保存后生效。";
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string TileGlyph => Kind switch

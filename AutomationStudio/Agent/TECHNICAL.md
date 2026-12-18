@@ -8,6 +8,18 @@
 
 ## 大纲 / 索引
 
+- 左栏详情：选择属于 EditorSurfaceControl 和当前图表，不入图文件。变量行松开且未越过拖动阈值才选中，真实拖动仍由 VariableGesture 处理。VariableEditorForm 由弹窗和右栏共用。紧凑直编只在 Inline 下启用，按实际宽度换行但不重建控件；仅有改动时显示操作栏，引用列表默认收起。离开面板、保存和运行通过 FinishPendingInput 校验，提交经 VariableDefinitions.Save 与 GraphCommandService。当前图查活动节点，脚本引用只在其他图查快照。重命名不能改写 SET 的写入值。
+- 重新点击当前图也要刷新详情。函数详情切到真实入口/返回节点，复用现有参数编辑器；隐藏标题不回写。辅助图只显示自定义事件入口，主图保留脚本设置。EditorSmoke --variables 覆盖选择、校验、颜色数组、作用域、跨图引用、图表切换、函数参数和撤销；默认 EditorSmoke 另测鼠标捕获与拖动。
+
+- 1.6.5：ScriptHotkeyCaptureWindow 的输入仅来自前台 WPF 控件。试按用局部 HotkeySequence 并暂停原热键，不创建执行器、不保存绑定。数字键盘与方向键区分 E0，通用修饰键和左修饰键共用按下计数。实际按键测试单独使用 --keyboard。
+- 日志：后台文件队列和 UI 历史分开。LogFileStore 按小时及受控分卷轮转；Logger 只保留 5000 条待刷新数据。主窗口和独立日志窗口共用 LogPanelController，隐藏不排版；按筛选后的快照每页绘制 100 条，翻看或选区冻结内容。Ctrl+A 后复制以及「复制全部」仍取整批筛选记录。--logs 覆盖滚动、溢出、选择和窄栏；--recovery 核对旧草稿迁移。
+
+- 1.6.5：ScriptHotkeyPlan 对同一设备和物理键统一检查；终止独占，不受连按次数影响；启动同键不同次数仍按时间窗区分。模态窗口通过 ComponentDispatcher.EnterThreadModal 撤销未完成的启动手势，保留运行中的停止手势。HotkeySequence 使用单调时钟，发布和暂停清空先前排队的输入，普通运行状态更新保留无关手势。RuntimeExecutionInputContext.OutputTag 防止自身输入触发回环。PublishedWorkspace.Saved 只检查正式版本，Enabled 额外检查热键，两者不得混用。
+- 1.6.5：PendingRunEdit 保存原始输入，EditingSettings 是可用于复制和打包的参数快照；表单不直接改正式配置。资产列表与详情的 TriggerSummary 指实际监听，PendingShortcuts 单独显示；保存失败不清草稿。ActivateBrowserTarget 负责最大化时校验单选并切到正确会话。CommitEditorInputs 在按钮和快捷键路径共用，QuickValueBox 或 NumericUpDown 的无效文本只允许修正或显式取消。不要把编辑阶段的步长校验写进旧图反序列化。
+- Tests/AutomationStudio.EditorSmoke 追加 --workbench（选中资产、手动执行、运行器、批量保存与编辑校验），--endurance 分钟数 [轮次间隔秒数]（真实草稿计时器、历史轮转、日志脚本和长延迟取消）。均使用独立数据目录。
+
+- 键盘节点：KeyboardKeys 是输出键名、别名、虚拟键码和组合键解析的唯一来源；结构化属性和旧属性均取同一列表，编译、运行前检查和执行器都拒绝非法值。新建默认 Click，文件反序列化沿用原模式。脚本热键使用单独的 WPF 键名，保存全部后发布。EditorSmoke 增加可选 --keyboard，隔离目录中验证下拉框与热键注册，不向桌面发送按键。
+
 - 侧边停靠：AppSettings.SplitPanels 保存 DrawerPair，默认资产 / 日志。MainWindow.Docking 根据左右槽位改变同一控件的 Grid.Column，不重建资产或日志；Showing(kind) 判断实际可见性，包含并排、专注与临时资产页。问题和运行记录分别使用 IssueList、DiagnosticsList 及其独立筛选、详情和键盘路由。侧栏、底部按钮和六点手柄使用 WPF 局部捕获；拖出或 Esc 取消，不写布局。
 - AppSettings.DefaultTheme 为 Light：无配置、缺失或非法主题、WPF 启动资源都默认“浅石墨” #383D43。保留已经保存的亮暗选择和显式自定义颜色。外观强调色采用山海七色预设：石墨、海蓝、松石、松绿、苔青、赭金、豆沙。图表连线继续使用 PinBrushes、EditorConnection*、EditorPreviewConnectionBrush、NodeEntryBrush、NodeLogBrush；外壳配色不要替换连线语义色。
 

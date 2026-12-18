@@ -128,6 +128,7 @@ public partial class App : System.Windows.Application
             _singleInstanceCoordinator = null;
         }
 
+        Logging.Logger.FinishFileWrites(TimeSpan.FromSeconds(1));
         base.OnExit(e);
     }
 

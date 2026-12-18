@@ -16,9 +16,35 @@ public partial class MainWindow
             TryShowActiveScriptPropertiesInInspector();
     }
 
+    // A non-focusable toolbar button can invoke a command without a keyboard
+    // focus change. Inspect the actual editors, not just Keyboard.FocusedElement.
+    private bool CommitEditorInputs(DependencyObject? mouseTarget = null)
+    {
+        if (IsExecuting || _isClosing) return true;
+        foreach (var session in _editorSessions)
+        {
+            if (session.Surface is not { HasPendingInput: true } surface ||
+                surface.FinishPendingInput(mouseTarget)) continue;
+
+            if (AssetsMaximized) SetAssetsMaximized(false);
+            if (!ReferenceEquals(session, _activeEditorSession))
+            {
+                if (session.DetachedWindow is { } host) host.Activate();
+                else ActivateEditorSessionFromMainTab(session);
+            }
+            if (!surface.IsQuickEditing && !surface.InspectorOpen)
+                SetSideVisibility(surface, false, true);
+            surface.RevealPendingInput();
+            SetStatus($"「{session.ContentAsset.Name}」{surface.InputError}" +
+                (surface.IsQuickEditing ? "" : "。Esc 放弃本次输入"));
+            return false;
+        }
+        return true;
+    }
+
     private void ApplyInspectorChanges()
     {
-        TryGetActiveEditorSurface()?.FinishQuickEdit(commit: true, discardInvalid: true);
+        if (TryGetActiveEditorSurface()?.FinishPendingInput() == false) return;
         _inspectorController.ApplyChanges();
     }
 

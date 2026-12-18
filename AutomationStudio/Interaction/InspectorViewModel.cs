@@ -54,6 +54,7 @@ public sealed class InspectorFieldViewModel : ObservableObject
     public ObservableCollection<InspectorOption> Options { get; } = [];
 
     public bool IsMultiline { get; init; }
+    public bool ExcludeZero { get; init; }
 
     private string? _helpText;
     public string? HelpText { get => _helpText; init => _helpText = value; }
@@ -89,7 +90,16 @@ public sealed class InspectorFieldViewModel : ObservableObject
     }
 
     public bool IsValid { get => _isValid; private set => SetProperty(ref _isValid, value); }
-    public string ValidationMessage => IsValid ? string.Empty : "请输入有效数字";
+    public string ValidationMessage => IsValid ? string.Empty : _validationError ?? "请输入有效数字";
+    private string? _validationError;
+
+    internal void SetFeedback(string hint, string? error)
+    {
+        _validationError = error;
+        IsValid = error == null;
+        SetProperty(ref _helpText, error ?? hint, nameof(HelpText));
+        OnPropertyChanged(nameof(ValidationMessage));
+    }
 
     public double NumericValue
     {
@@ -106,7 +116,7 @@ public sealed class InspectorFieldViewModel : ObservableObject
             {
                 IsValid = Kind != InspectorFieldKind.Number ||
                     (double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out var number) &&
-                     double.IsFinite(number) && Number?.Check(number) is null);
+                     double.IsFinite(number) && (!ExcludeZero || number != 0) && Number?.Check(number) is null);
                 OnPropertyChanged(nameof(NumericValue));
                 OnPropertyChanged(nameof(ValidationMessage));
                 Changed?.Invoke(this);
@@ -258,7 +268,8 @@ public sealed class InspectorViewModel : ObservableObject
         bool multiline = false,
         string? helpText = null,
         GraphCore.NumberInput? number = null,
-        string unit = "")
+        string unit = "",
+        bool excludeZero = false)
     {
         var field = new InspectorFieldViewModel(key, label, kind)
         {
@@ -266,6 +277,7 @@ public sealed class InspectorViewModel : ObservableObject
             IsMultiline = multiline,
             Number = number,
             Unit = unit,
+            ExcludeZero = excludeZero,
             HelpText = helpText,
         };
         field.SetText(value);

@@ -47,7 +47,7 @@ internal sealed class AssetCloneService
                 Kind = source.Kind,
                 Name = name,
                 ParentFolderId = parentId,
-                RunSettings = source.RunSettings.Clone(),
+                RunSettings = source.SettingsForTransfer(),
                 IsScriptEnabled = false,
                 IsDirty = true,
             };

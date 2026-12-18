@@ -257,7 +257,7 @@ public partial class MainWindow
     {
         if (!_editorSessions.Contains(session)) return;
         if (ReferenceEquals(_activeEditorSession, session) || ActivateEditorSessionForSurfaceInteraction(session))
-            ExecuteWorkbenchCommand(action);
+            ExecuteWorkbenchCommand(action, fromDetached: true);
     }
 
     private void ActivateEditorSessionFromDetachedWindow(EditorSessionViewModel session)

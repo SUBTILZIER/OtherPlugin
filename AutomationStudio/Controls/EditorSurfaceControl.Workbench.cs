@@ -331,8 +331,9 @@ public partial class EditorSurfaceControl
         return true;
     }
 
-    private void ShowQuickEdit(NodeBaseViewModel node, FrameworkElement summary, string value, string? argument)
+    internal void ShowQuickEdit(NodeBaseViewModel node, FrameworkElement summary, string value, string? argument)
     {
+        if (!FinishPendingInput()) return;
         _editArgument = argument;
         var location = summary.TranslatePoint(new System.Windows.Point(summary.ActualWidth / 2, 0), GraphViewport);
         bool multiline = node is ValueToolNodeViewModel tool && tool.Fields.Any(f => f.Name == argument && f.Multiline);
@@ -348,58 +349,124 @@ public partial class EditorSurfaceControl
         QuickValueBox.DataContext = node;
         QuickValueBox.Text = value;
         QuickValueBox.ClearValue(BorderBrushProperty);
-        QuickValueBox.ToolTip = argument is null ? node.EditHint : multiline ? "Enter 确认，Shift+Enter 换行，Esc 放弃" : "Enter 确认，Esc 放弃";
+        _quickHint = argument is null ? node.EditHint : multiline ? "Enter 确认，Shift+Enter 换行，Esc 放弃" : "Enter 确认，Esc 放弃";
+        QuickValueBox.ToolTip = _quickHint;
         QuickValueBox.Visibility = Visibility.Visible;
         QuickValueBox.Focus();
         QuickValueBox.SelectAll();
     }
 
+    private const string NotEditable = "当前引脚已连接，或不再是可编辑状态。";
+    private string? _quickHint;
+    private bool _finishingQuickEdit;
+    private WeakReference<NumericUpDown>? _editingNumber;
+
+    internal void TrackNumberEdit(NumericUpDown number) => _editingNumber = new(number);
+    internal bool IsQuickEditing => QuickValueBox.Visibility == Visibility.Visible;
+    private NumericUpDown? PendingNumber => _editingNumber != null &&
+        _editingNumber.TryGetTarget(out var number) && number.HasPendingInput && IsAncestorOf(number) ? number : null;
+
+    private bool HasDefinitionDraft => DefinitionForm is { Pending: true, IsEnabled: true };
+    internal bool HasPendingInput => IsQuickEditing || PendingNumber != null || HasDefinitionDraft || HasGraphNameDraft;
+    internal string InputError => IsQuickEditing ? QuickErrorText.Text : PendingNumber?.ErrorMessage ?? DefinitionForm?.Message.Text ?? "";
+
     private void QuickValue_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key is not (Key.Enter or Key.Escape)) return;
+        if (e.Key is not (Key.Enter or Key.Escape or Key.Tab)) return;
         if (e.Key == Key.Enter && QuickValueBox.AcceptsReturn && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
         e.Handled = true;
-        if (FinishQuickEdit(e.Key == Key.Enter)) GraphViewport.Focus();
+        if (FinishQuickEdit(e.Key != Key.Escape)) GraphViewport.Focus();
+    }
+
+    private void QuickValue_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (QuickError is null || QuickError.Visibility != Visibility.Visible) return;
+        QuickValueBox.ClearValue(BorderBrushProperty);
+        QuickValueBox.ToolTip = _quickHint;
+        QuickError.Visibility = Visibility.Collapsed;
     }
 
     private void QuickValue_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        // Switching applications is not an editing decision. Focus may also be null
-        // while the inline field first takes focus during the routed mouse event.
-        if (e.NewFocus is not null) FinishQuickEdit(commit: true, discardInvalid: true);
+        // Focus can be null during activation or an Alt+Tab. Keep the pending editor in that case.
+        if (e.NewFocus != null && IsQuickEditing && !IsExecutionFrozen) FinishQuickEdit(commit: true);
     }
 
-    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    internal bool FinishPendingInput(DependencyObject? mouseTarget = null)
     {
-        if (QuickValueBox.IsVisible && !QuickValueBox.IsMouseOver)
-            FinishQuickEdit(commit: true, discardInvalid: true);
-        base.OnPreviewMouseDown(e);
-    }
-
-    internal bool FinishQuickEdit(bool commit, bool discardInvalid = false)
-    {
-        if (QuickValueBox.DataContext is not NodeBaseViewModel node) return true;
-        if (commit && !IsExecutionFrozen && SurfaceContext is not null &&
-            Session?.Nodes.Contains(node) == true &&
-            !(_editArgument is null ? SurfaceContext.InspectorController.ApplyInline(node, QuickValueBox.Text) :
-                node switch
-                {
-                    NumberNodeViewModel number => CommitQuickArgument(number, _editArgument),
-                    ValueToolNodeViewModel value => CommitToolArgument(value, _editArgument),
-                    IterationNodeViewModel range when int.TryParse(QuickValueBox.Text, out int value)
-                        && (_editArgument != "step" || value != 0) => SurfaceContext.InspectorController.ApplyExternal(range,
-                            () => range.SetBound(_editArgument,value)),
-                    _ => false
-                }) && !discardInvalid)
-        {
-            QuickValueBox.SetResourceReference(BorderBrushProperty, "ValidationErrorBrush");
-            QuickValueBox.ToolTip = "输入无效，请检查类型或范围。Esc 放弃";
-            QuickValueBox.SelectAll();
+        if (IsExecutionFrozen) return true;
+        static bool Inside(FrameworkElement element, DependencyObject? target) =>
+            target == element || target is System.Windows.Media.Visual && element.IsAncestorOf(target);
+        if (HasGraphNameDraft && !Inside(GraphNameEditor, mouseTarget)) CommitGraphName();
+        if (HasDefinitionDraft && !Inside(VariableDetails, mouseTarget) && !CommitDefinition()) return false;
+        if (IsQuickEditing && !Inside(QuickValueBox, mouseTarget) && !FinishQuickEdit(commit: true))
             return false;
+        return PendingNumber is not { } number || Inside(number, mouseTarget) || number.Commit();
+    }
+
+    internal void RevealPendingInput()
+    {
+        if (IsQuickEditing)
+        {
+            QuickValueBox.Focus();
+            QuickValueBox.SelectAll();
         }
-        _editArgument = null;
-        QuickValueBox.ClearValue(DataContextProperty);
-        QuickValueBox.Visibility = Visibility.Collapsed;
-        return true;
+        else if (HasDefinitionDraft && DefinitionForm is { } form)
+        {
+            form.Message.BringIntoView();
+            if (!form.IsKeyboardFocusWithin) form.NameBox.Focus();
+        }
+        else if (PendingNumber is { } number)
+        {
+            number.BringIntoView();
+            number.Input.Focus();
+            number.Input.SelectAll();
+        }
+    }
+
+    internal bool FinishQuickEdit(bool commit)
+    {
+        if (!IsQuickEditing || _finishingQuickEdit) return true;
+        _finishingQuickEdit = true;
+        try
+        {
+            if (commit && QuickValueBox.DataContext is NodeBaseViewModel node &&
+                Session?.Nodes.Contains(node) == true && CommitQuickValue(node) is { } problem)
+            {
+                QuickValueBox.SetResourceReference(BorderBrushProperty, "ValidationErrorBrush");
+                QuickErrorText.Text = problem + "  Esc 放弃本次输入";
+                QuickValueBox.ToolTip = QuickErrorText.Text;
+                double width = Math.Max(40, GraphViewport.ActualWidth - 8);
+                QuickError.MaxWidth = Math.Min(300, width);
+                QuickError.Visibility = Visibility.Visible;
+                QuickError.Measure(new System.Windows.Size(width, double.PositiveInfinity));
+                double x = Canvas.GetLeft(QuickValueBox), y = Canvas.GetTop(QuickValueBox);
+                double bottom = y + Math.Max(32, QuickValueBox.ActualHeight) + 4;
+                double top = bottom + QuickError.DesiredSize.Height <= GraphViewport.ActualHeight
+                    ? bottom : y - QuickError.DesiredSize.Height - 4;
+                Canvas.SetLeft(QuickError, Math.Max(4, Math.Min(x, width - QuickError.DesiredSize.Width + 4)));
+                Canvas.SetTop(QuickError, Math.Max(4, top));
+                QuickValueBox.SelectAll();
+                return false;
+            }
+            _editArgument = null;
+            QuickError.Visibility = QuickValueBox.Visibility = Visibility.Collapsed;
+            QuickValueBox.ClearValue(DataContextProperty);
+            return true;
+        }
+        finally { _finishingQuickEdit = false; }
+    }
+
+    private string? CommitQuickValue(NodeBaseViewModel node)
+    {
+        if (IsExecutionFrozen || SurfaceContext == null) return NotEditable;
+        if (_editArgument is not { } arg) return SurfaceContext.InspectorController.ApplyInline(node, QuickValueBox.Text);
+        if (node is NumberNodeViewModel number) return CommitQuickArgument(number, arg);
+        if (node is ValueToolNodeViewModel tool) return CommitToolArgument(tool, arg);
+        if (node is not IterationNodeViewModel range || range.FindPin(arg)?.HasConnection != false) return NotEditable;
+        if (!int.TryParse(QuickValueBox.Text, out int value)) return "请输入整数。";
+        if (arg == "step" && value == 0) return "步长不能为 0。";
+        return SurfaceContext.InspectorController.ApplyExternal(range, () => range.SetBound(arg, value))
+            ? null : NotEditable;
     }
 }

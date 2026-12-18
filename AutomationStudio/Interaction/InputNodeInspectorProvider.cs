@@ -8,6 +8,17 @@ namespace AutomationStudioWpf.Interaction;
 /// </summary>
 internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
 {
+    private static readonly InspectorOption[] KeyOptions =
+    [
+        new("", "未设置"),
+        .. KeyboardKeys.Names.Select(name => new InspectorOption(name, name switch
+        {
+            "Control" => "Control (Ctrl)", "Escape" => "Escape (Esc)", "DeleteKey" => "Delete",
+            _ when name.Length == 2 && name[0] == 'D' => $"{name[1]}  ·  {name}",
+            _ => name
+        }))
+    ];
+
     private static readonly InspectorOption[] OperationModes =
     [
         new(nameof(PressReleaseMode.Press), "按下"),
@@ -35,8 +46,8 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
         switch (node)
         {
             case KeyboardNodeViewModel keyboard:
-                inspector.AddField(values, "key", "按键", InspectorFieldKind.Text, keyboard.Key,
-                    helpText: "未设置按键时不会发送键盘输入。");
+                var selected = string.IsNullOrWhiteSpace(keyboard.Key) ? "" : KeyboardKeys.Canonical(keyboard.Key);
+                inspector.AddEnumField(values, "key", "按键", KeyOptions, selected);
                 AddOperationMode(inspector, values, keyboard.OperationMode);
                 AddRepeatFields(inspector, values, keyboard);
                 break;
@@ -54,12 +65,12 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
                 break;
 
             case KeyChordNodeViewModel chord:
-                inspector.AddField(values, "chord", "组合键", InspectorFieldKind.Text, chord.Chord,
-                    helpText: "例如 Ctrl+C、Ctrl+Shift+Esc。");
+                inspector.AddField(values, "chord", "组合键", InspectorFieldKind.Text, chord.Chord);
                 AddOperationMode(inspector, values, chord.OperationMode);
                 AddRepeatFields(inspector, values, chord);
                 break;
         }
+        UpdateKeyboardHints(node, inspector);
     }
 
     public void Apply(NodeBaseViewModel node, InspectorViewModel inspector)
@@ -67,7 +78,10 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
         switch (node)
         {
             case KeyboardNodeViewModel keyboard:
-                keyboard.Key = inspector.Find("key")?.Value.Trim() ?? string.Empty;
+                // A legacy invalid value has no selected item. Keep it visible as an error until repaired.
+                if (inspector.Find("key")?.SelectedOption is { } key &&
+                    (key.Length == 0 || KeyboardKeys.Canonical(key) != null))
+                    keyboard.Key = key;
                 ApplyOperationMode(keyboard, inspector);
                 ApplyRepeatFields(keyboard, inspector);
                 break;
@@ -90,6 +104,24 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
                 ApplyRepeatFields(chord, inspector);
                 break;
         }
+        UpdateKeyboardHints(node, inspector);
+    }
+
+    private static void UpdateKeyboardHints(NodeBaseViewModel node, InspectorViewModel inspector)
+    {
+        if (node is KeyboardNodeViewModel keyboard)
+            inspector.Find("key")?.SetFeedback("发送到当前前台窗口。展开列表后可键入键名定位。", KeyboardKeys.KeyError(keyboard.Key));
+        else if (node is KeyChordNodeViewModel chord)
+            inspector.Find("chord")?.SetFeedback("例如 Ctrl+C、Ctrl+Shift+Esc。", KeyboardKeys.ParseChord(chord.Chord, out _));
+        else return;
+
+        var input = (InputNodeBase)node;
+        inspector.Find("operation_mode")?.SetFeedback(input.OperationMode switch
+        {
+            PressReleaseMode.Click => "每次按下并抬起。连续输入请用「点击」。",
+            PressReleaseMode.Press => "只按下，不在两次触发之间抬起。连续输入请改用「点击」。",
+            _ => "释放此前按下的键，不产生新的按下动作。"
+        }, null);
     }
 
     private static void AddOperationMode(InspectorViewModel inspector, InspectorSectionViewModel section, PressReleaseMode mode) =>

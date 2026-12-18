@@ -181,8 +181,9 @@ public partial class MainWindow
 
     private bool SaveAllAssets()
     {
+        if (!CommitEditorInputs()) return false;
         CommitAllSessionsToAssets(applyInspectorForActive: true);
-        if (!ConfirmSavePractices() || !PersistIncludingRunEdits())
+        if (!PersistIncludingRunEdits())
             return false;
         _trash?.CompleteSave();
         _draftTimer.Stop();
@@ -210,6 +211,7 @@ public partial class MainWindow
             RefreshScriptPropertiesSummaries(asset);
         UpdateGraphSectionVisibility();
         UpdateEditorSessionChrome();
+        if (AssetsMaximized) RefreshAssetDetails();
         SetStatus($"已保存全部内容资产：{ContentBrowserItems.Count} 个。");
         return true;
     }
@@ -224,6 +226,7 @@ public partial class MainWindow
 
     private void CheckDependencies_Click(object sender, RoutedEventArgs e)
     {
+        if (!CommitEditorInputs() || !ActivateBrowserTarget("检查依赖")) return;
         if (IsExecuting || _assetCompileCoordinator.ResolveActiveAsset() is not { Kind: ContentAssetKind.Script } asset)
         {
             SetStatus("请打开要检查的脚本。");
@@ -243,7 +246,7 @@ public partial class MainWindow
 
     private void CompileWorkspace_Click(object sender, RoutedEventArgs e)
     {
-        if (IsExecuting || _isClosing) return;
+        if (IsExecuting || _isClosing || !CommitEditorInputs()) return;
         CommitInspectorAndSnapshotAllSessions();
         if (ConfirmCompile(null)) CompileAllAssets(showPrompt: true, out _);
     }
@@ -311,6 +314,7 @@ public partial class MainWindow
 
     private bool CompileActiveAsset(bool showPrompt)
     {
+        if (!CommitEditorInputs()) return false;
         var targetSession = _activeEditorSession;
         var targetAsset = _assetCompileCoordinator.ResolveActiveAsset();
         if (targetAsset is null || targetAsset.Kind == ContentAssetKind.Folder)

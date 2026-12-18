@@ -1,0 +1,193 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using AutomationStudioWpf;
+using AutomationStudioWpf.Graph;
+using AutomationStudioWpf.Help;
+using AutomationStudioWpf.Interaction;
+using AutomationStudioWpf.Services;
+
+internal static partial class Program
+{
+    // Opt in to a brief registration over the isolated log-only lesson. No physical input is sent.
+    private static void CheckKeyboard(MainWindow window)
+    {
+        var captures = new Queue<Key>([Key.F5, Key.F6, Key.F8]);
+        var trialTheme = "Light";
+        bool tested = false;
+        bool multi = false;
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+            new RoutedEventHandler((sender, e) =>
+            {
+                if (sender is not Window popup || popup == window || popup != e.OriginalSource) return;
+                popup.Opacity = 0;
+                popup.Dispatcher.BeginInvoke(() =>
+                {
+                    if (popup is ScriptHotkeyCaptureWindow probe && probe.Title == "试按快捷键")
+                    {
+                        RouteKey(window: popup, key: Key.F11);
+                        Require(probe.Outcome.Text == "未匹配", "Unrelated key matched");
+                        RouteKey(popup, Key.F5);
+                        if (multi)
+                        {
+                            Require(probe.Outcome.Text.Contains("已按 1 次"), "Single key was mistaken for double");
+                            RouteKey(popup, Key.F5);
+                        }
+                        Require(probe.Outcome.Text == "匹配启动热键", "Expected start");
+                        Capture(probe, "HotkeyTrial" + trialTheme);
+                        RouteKey(popup, Key.F6);
+                        Require(probe.Outcome.Text == "匹配终止热键" && probe.Result == null, "Expected stop");
+                        tested = true;
+                        RouteKey(popup, Key.Escape);
+                    }
+                    else if (popup is ScriptHotkeyCaptureWindow keyWindow && captures.TryDequeue(out var key))
+                    {
+                        if (keyWindow.Title == "录入按键")
+                        {
+                            RouteKey(keyWindow, Key.F23);
+                            Require(keyWindow.IsVisible && keyWindow.Result == null, "Unsupported keyboard output accepted");
+                            Capture(keyWindow, "KeyboardUnsupported");
+                        }
+                        RouteKey(popup, key);
+                    }
+                    if (popup.IsVisible) popup.Close();
+                });
+            }));
+        window.OpenLesson(Lessons.All.Single(l => l.Number == 7), true);
+        Idle(window);
+        var session = window.EditorSessions.Single(s => s.IsActive);
+        var asset = session.ContentAsset;
+        var view = session.Surface!;
+        var ctx = session.SurfaceContext!;
+        view.SetPanel(true, true);
+        ctx.SelectNode(null);
+        Idle(window);
+        Require(window.TryShowScriptPropertiesInInspector(session, view), "Missing settings.");
+        Idle(window);
+        var settings = (ScriptPropertiesSummaryControl)view.ScriptPropertiesSummaryHost.Content;
+        var enabled = Visuals<CheckBox>(settings).Single(c => Equals(c.Content, "全局快捷键响应"));
+        enabled.IsChecked = true;
+        Idle(window);
+        var capture = Visuals<Button>(settings).Where(b => Equals(b.Content, "设置")).ToArray();
+        Require(capture.Length == 2, "Missing capture fields");
+        foreach (var b in capture) { Click(b); Idle(window); }
+        Require(captures.Count == 1, "Missing key captures.");
+        Require(!Visuals<Button>(settings).Any(b => Equals(b.Content, "仅存草稿") || Equals(b.Content, "应用设置")),
+            "An intermediate apply step returned.");
+        Require(asset.IsScriptEnabled && asset.EditingSettings.StartHotkey.Key == "F5" &&
+            asset.EditingSettings.StopHotkey.Key == "F6" && asset.ResponseLabel == "待生效" &&
+            asset.ResponseKey == "" && asset.HasUnsavedChanges, "Draft incorrectly armed.");
+        var publish = Visuals<Button>(settings).Single(b => Equals(b.Content, "保存全部并生效"));
+        Require(publish.IsEnabled, "Cannot publish saved draft.");
+        publish.BringIntoView();
+        Idle(window);
+        Capture(window, "HotkeyDraft");
+        foreach (var theme in new[] { AppThemeMode.Dark, AppThemeMode.Light })
+        {
+            tested = false;
+            AppThemeService.Apply(new AppSettings { ThemeMode = theme });
+            trialTheme = theme.ToString();
+            Idle(window);
+            Click(Visuals<Button>(settings).Single(b => Equals(b.Content, "试按")));
+            Idle(window);
+            Require(tested && !window.IsExecuting && window.Journal.Snapshot().Length == 0 && asset.ResponseKey == "",
+                "Rehearsal must never publish or run.");
+        }
+        var advanced = Visuals<Expander>(settings).First(e => Equals(e.Header, "连续按键设置"));
+        advanced.IsExpanded = true;
+        Idle(window);
+        var pressCount = Visuals<TextBox>(settings).Single(b =>
+            System.Windows.Automation.AutomationProperties.GetName(b) == "启动按下次数");
+        pressCount.Text = "2";
+        multi = true;
+        trialTheme = "Double";
+        tested = false;
+        Idle(window);
+        Click(Visuals<Button>(settings).Single(b => Equals(b.Content, "试按")));
+        Require(tested && !window.IsExecuting && window.Journal.Snapshot().Length == 0 && asset.ResponseKey == "",
+            "Double-press rehearsal affected live bindings.");
+        pressCount.Text = "1";
+        advanced.IsExpanded = false;
+        Idle(window);
+        Console.WriteLine("PASS local rehearsal with unrelated key, F5 single and double, F6 stop, Esc, both themes, no real execution");
+        Click(publish);
+        Idle(window);
+        Require(asset.ResponseLabel == "响应中" && asset.ResponseKey == "F5", "Not listening: " + asset.ScriptEnabledToolTip);
+        var saved = new GraphLibraryService().LoadContentLibrary().Single(a => a.Id == asset.Id);
+        Require(saved.IsScriptEnabled && saved.RunSettings.StartHotkey.Key == "F5" &&
+            saved.RunSettings.StopHotkey.Key == "F6", "Bindings missing from saved copy.");
+        enabled.BringIntoView();
+        Idle(window);
+        Capture(window, "HotkeyActive");
+        var f5 = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.F5)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        window.RaiseEvent(f5);
+        Idle(window);
+        Require(f5.Handled && window.Journal.Snapshot().Length == 0, "Local trial stole the global shortcut.");
+        Click(capture[0]);
+        Idle(window);
+        Require(captures.Count == 0 && asset.ResponseKey == "F5" &&
+            asset.TriggerSummary.Contains("F5") && !asset.TriggerSummary.Contains("F8") &&
+            asset.PendingShortcuts?.Contains("F8") == true, "Pending edit replaced the saved key.");
+        enabled.BringIntoView();
+        Idle(window);
+        Capture(window, "HotkeyPending");
+        Click(window.AssetPageTab);
+        Idle(window);
+        window.ContentBrowserListBox.SelectedItem = asset;
+        Idle(window);
+        Require(Visuals<TextBlock>(window.AssetDetailRows).Any(t => t.Text.Contains("F5")) &&
+            Visuals<TextBlock>(window.AssetDetailRows).Any(t => t.Text.Contains("F8")), "Active/draft details missing");
+        Capture(window, "HotkeyDetails");
+        Click(window.RestoreAssetPage);
+        Idle(window);
+        Click(publish);
+        Idle(window);
+        Require(asset.ResponseLabel == "响应中" && asset.ResponseKey == "F8" &&
+            new GraphLibraryService().LoadContentLibrary().Single(a => a.Id == asset.Id).RunSettings.StartHotkey.Key == "F8",
+            "Direct save should activate F8 without an intermediate draft click.");
+        Console.WriteLine("PASS F5 remains active until direct save, F8 registered after one click");
+        enabled.IsChecked = false;
+        Idle(window);
+        Require(asset.ResponseLabel == "禁止响应", "Stop listening failed");
+        Console.WriteLine("PASS F5/F6 capture -> draft -> explicit save -> registration, persisted keys, no local trial, disable.");
+        window.AddFromHandbook(NodeKind.Keyboard);
+        var node = session.Nodes.OfType<KeyboardNodeViewModel>().Single();
+        Require(node.OperationMode == PressReleaseMode.Click, "New keyboard should click");
+        node.Key = "Easda";
+        ctx.SelectNode(null);
+        ctx.SelectNode(node);
+        Idle(window);
+        ComboBox SelectorForKey() => Visuals<ComboBox>(view.InspectorPanel)
+            .Single(c => c.IsVisible && c.DataContext is InspectorFieldViewModel { Key: "key" });
+        var combo = SelectorForKey();
+        Require(!combo.IsEditable && combo.Items.Count > 75 && combo.SelectedIndex == -1 &&
+            node.Key == "Easda", "Unrecognized saved key must remain repairable.");
+        Capture(window, "KeyboardInvalid");
+        combo.SelectedValue = "E";
+        Idle(window);
+        Require(node.Key == "E", "Selection did not apply");
+        foreach (var (input, expected) in new[] { (Key.Delete, "DeleteKey"), (Key.Escape, "DeleteKey"), (Key.E, "E") })
+        {
+            captures.Enqueue(input);
+            Click(Visuals<Button>(view.InspectorPanel).Single(b => b.IsVisible && Equals(b.Content, "录入")));
+            Idle(window);
+            Require(node.Key == expected && Equals(combo.SelectedValue, expected), "Recording not applied: " + expected);
+        }
+        Console.WriteLine("PASS focused key entry rejects F23, maps Delete, Esc preserves value");
+        foreach (var theme in new[] { AppThemeMode.Light, AppThemeMode.Dark })
+        {
+            AppThemeService.Apply(new AppSettings { ThemeMode = theme });
+            Idle(window);
+            combo = SelectorForKey();
+            Require(Equals(combo.SelectedValue,"E") && combo.IsTextSearchEnabled, "Selection lost on theme change");
+            combo.IsDropDownOpen = true;
+            Idle(window);
+            Require(combo.IsDropDownOpen, "Dropdown did not open");
+            combo.IsDropDownOpen = false;
+            Idle(window);
+            Capture(window, "Keyboard" + theme);
+        }
+        Console.WriteLine($"PASS non-editable keyboard dropdown: {combo.Items.Count - 1} keys; Easda -> E, click, Light/Dark.");
+    }
+}

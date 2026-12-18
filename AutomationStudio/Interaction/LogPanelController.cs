@@ -5,9 +5,9 @@ using System.Windows;
 using System.Windows.Input;
 using WpfRichTextBox = System.Windows.Controls.RichTextBox;
 using WpfRadioButton = System.Windows.Controls.RadioButton;
-using WpfTextBlock = System.Windows.Controls.TextBlock;
-using WpfButton = System.Windows.Controls.Button;
 using System.Windows.Media;
+using System.Windows.Threading;
+using AutomationStudioWpf.Controls;
 
 namespace AutomationStudioWpf.Interaction;
 
@@ -18,10 +18,18 @@ public sealed class LogPanelController
     private readonly WpfRadioButton _filterInfoRadio;
     private readonly WpfRadioButton _filterWarnRadio;
     private readonly WpfRadioButton _filterErrorRadio;
-    private readonly WpfTextBlock? _unreadText;
-    private readonly WpfButton? _jumpButton;
+    // Keep the entire bounded history in Logger, but never format thousands of
+    // Paragraphs during a running script. A reader on an older page owns a stable snapshot.
+    internal const int PageSize = 100;
+    private LogLevel? _level;
+    private readonly LogHistoryBar _history;
+    private readonly DispatcherTimer _render;
+    private LogEntry[] _snapshot = [];
+    private int _backPages;
     private int _unread;
-    private bool _followWhenReopened = true;
+    private bool _dirty = true;
+    private bool _following = true;
+    private bool _selectAll;
 
     public LogPanelController(
         WpfRichTextBox logTextBox,
@@ -29,26 +37,61 @@ public sealed class LogPanelController
         WpfRadioButton filterInfoRadio,
         WpfRadioButton filterWarnRadio,
         WpfRadioButton filterErrorRadio,
-        WpfTextBlock? unreadText = null,
-        WpfButton? jumpButton = null)
+        LogHistoryBar history)
     {
         _logTextBox = logTextBox;
+        _logTextBox.IsUndoEnabled = false;
         _filterAllRadio = filterAllRadio;
         _filterInfoRadio = filterInfoRadio;
         _filterWarnRadio = filterWarnRadio;
         _filterErrorRadio = filterErrorRadio;
-        _unreadText = unreadText; _jumpButton = jumpButton;
-        if (_jumpButton is not null) _jumpButton.Click += (_, _) => JumpToEnd();
+        _history = history;
+        _render = new DispatcherTimer(DispatcherPriority.Background, _logTextBox.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(160)
+        };
+        _render.Tick += (_, _) =>
+        {
+            _render.Stop();
+            if (!_logTextBox.IsVisible || !_dirty) return;
+            if (Following()) RenderLatest();
+            else UpdateNavigation();
+        };
+        history.Older.Click += (_, _) => Page(1);
+        history.Newer.Click += (_, _) => Page(-1);
+        history.Jump.Click += (_, _) => JumpToEnd();
+        history.CopyAll.Click += (_, _) => CopyAll();
+        _logTextBox.PreviewKeyDown += (_, e) =>
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.End) JumpToEnd();
+            else if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.Home && _snapshot.Length > PageSize)
+            {
+                _backPages = (_snapshot.Length - 1) / PageSize;
+                RenderPage(false);
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.PageUp) Page(1);
+            else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.PageDown) Page(-1);
+            else return;
+            e.Handled = true;
+        };
+        _logTextBox.SelectionChanged += (_, _) => _selectAll = false;
         _logTextBox.IsVisibleChanged += (_, args) =>
         {
-            if (!(bool)args.NewValue) _followWhenReopened = IsNearBottom();
-            else if (_followWhenReopened)
+            if (!(bool)args.NewValue)
             {
-                // Collapsed RichTextBox has no valid scroll range until layout.
+                _following = Following();
+                _render.Stop();
+            }
+            else
+            {
                 _logTextBox.Dispatcher.InvokeAsync(() =>
                 {
-                    if (_logTextBox.IsVisible && _followWhenReopened) JumpToEnd();
-                }, System.Windows.Threading.DispatcherPriority.Loaded);
+                    if (!_logTextBox.IsVisible) return;
+                    if (_following && _dirty) RenderLatest();
+                    else if (_following) _logTextBox.ScrollToEnd();
+                    else UpdateNavigation();
+                }, DispatcherPriority.Loaded);
             }
         };
         BindTextCommands();
@@ -56,82 +99,163 @@ public sealed class LogPanelController
 
     public void Refresh()
     {
-        bool wasBottom = IsNearBottom();
-        var filtered = LoggingModule.Filter(Logger.Entries).ToList();
-        var document = new FlowDocument
+        // Theme switches must not throw away a selection or jump away from a history page.
+        int index = PageStart;
+        foreach (var block in _logTextBox.Document.Blocks)
         {
-            PagePadding = new System.Windows.Thickness(0),
-            FontFamily = _logTextBox.FontFamily,
-            FontSize = _logTextBox.FontSize,
-        };
-
-        foreach (var entry in filtered)
-            document.Blocks.Add(LogEntryDocumentRenderer.CreateBlock(entry, _logTextBox));
-
-        _logTextBox.Document = document;
-        if (filtered.Count > 0 && wasBottom) { _logTextBox.ScrollToEnd(); _unread = 0; UpdateUnread(); }
+            if (index >= PageEnd) break;
+            block.Foreground = LoggingModule.GetLevelBrush(_snapshot[index++].Level);
+        }
     }
 
     public void HandleEntriesChanged(NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action != NotifyCollectionChangedAction.Add || e.NewItems is null)
+        if (Logger.Entries.Count == 0)
         {
-            Refresh();
+            Reset();
             return;
         }
+        int added = e.NewItems?.OfType<LogEntry>().Count(MatchesFilter) ?? 0;
+        if (e.Action == NotifyCollectionChangedAction.Add && added == 0) return;
+        _unread = Math.Min(Logger.MaxUiEntries, _unread + added);
+        _dirty = true;
+        // Hidden panels need data, not a RichTextBox layout. Do not restart
+        // the timer on every entry or a continuous stream will starve rendering.
+        if (_logTextBox.IsVisible && !_render.IsEnabled) _render.Start();
+    }
 
-        bool appendedAny = false; bool wasBottom = IsNearBottom();
-        foreach (var item in e.NewItems)
+    private void RenderLatest(bool rebuild = false)
+    {
+        _render.Stop();
+        var latest = Logger.Entries.Where(MatchesFilter).ToArray();
+        bool appended = !rebuild && _backPages == 0 && TryAppend(latest);
+        _snapshot = latest;
+        _backPages = 0;
+        _dirty = false;
+        _unread = 0;
+        _following = true;
+        if (appended) UpdateNavigation();
+        else RenderPage(true);
+    }
+
+    // A normal trickle should not rebuild the page. Large bursts are cheaper to
+    // replace as a detached document than to apply to a live text container.
+    private bool TryAppend(LogEntry[] latest)
+    {
+        if (_snapshot.Length == 0 || latest.Length == 0 || !_logTextBox.Selection.IsEmpty) return false;
+        int first = Math.Max(0, latest.Length - PageSize);
+        int start = PageStart;
+        int count = PageEnd - start;
+        if (_logTextBox.Document.Blocks.Count != count) return false;
+        int last = latest.Length - 1;
+        while (last >= first && !ReferenceEquals(latest[last], _snapshot[^1])) --last;
+        int added = latest.Length - last - 1;
+        int removed = count + added - (latest.Length - first);
+        if (last < first || added > 12 || removed < 0 || removed >= count ||
+            !ReferenceEquals(_snapshot[start + removed], latest[first])) return false;
+        if (added == 0 && removed == 0) return true;
+        var blocks = _logTextBox.Document.Blocks;
+        using (_logTextBox.DeclareChangeBlock())
         {
-            if (item is not LogEntry entry || !MatchesFilter(entry))
-                continue;
-
-            AppendEntry(entry);
-            appendedAny = true;
+            for (int n = 0; n < removed; n++) blocks.Remove(blocks.FirstBlock);
+            for (int i = last + 1; i < latest.Length; i++)
+                blocks.Add(LogEntryDocumentRenderer.CreateBlock(latest[i], _logTextBox));
         }
+        _logTextBox.ScrollToEnd();
+        return true;
+    }
 
-        if (appendedAny && wasBottom) { _logTextBox.ScrollToEnd(); _unread = 0; UpdateUnread(); }
-        else if (appendedAny) { _unread += e.NewItems.OfType<LogEntry>().Count(MatchesFilter); UpdateUnread(); }
+    private int PageEnd => Math.Max(0, _snapshot.Length - _backPages * PageSize);
+    private int PageStart => Math.Max(0, PageEnd - PageSize);
+
+    private void RenderPage(bool atBottom)
+    {
+        var document = new FlowDocument
+        {
+            PagePadding = new Thickness(0),
+            FontFamily = _logTextBox.FontFamily,
+            FontSize = _logTextBox.FontSize,
+        };
+        int end = PageEnd;
+        var widths = new Dictionary<string, double>(StringComparer.Ordinal);
+        for (int i = PageStart; i < end; i++)
+            document.Blocks.Add(LogEntryDocumentRenderer.CreateBlock(_snapshot[i], _logTextBox, widths));
+        _selectAll = false;
+        _logTextBox.Document = document;
+        UpdateNavigation();
+        if (atBottom) _logTextBox.ScrollToEnd();
+        else _logTextBox.ScrollToHome();
+    }
+
+    private void Page(int delta)
+    {
+        if (delta > 0 ? PageStart == 0 : _backPages == 0) return;
+        _backPages += delta;
+        _following = false;
+        RenderPage(false);
     }
 
     public void ApplyFilterFromUi()
     {
-        LoggingModule.FilterLevel = _filterAllRadio.IsChecked == true ? null :
+        _level = _filterAllRadio.IsChecked == true ? null :
                                     _filterInfoRadio.IsChecked == true ? LogLevel.Info :
                                     _filterWarnRadio.IsChecked == true ? LogLevel.Warn :
                                     _filterErrorRadio.IsChecked == true ? LogLevel.Error : null;
-        bool wasBottom = IsNearBottom();
-        Refresh();
-        if (wasBottom) { _unread = 0; UpdateUnread(); }
+        if (_logTextBox.IsVisible) RenderLatest(rebuild: true);
+        else Reset();
     }
 
     public void Clear()
     {
-        _followWhenReopened = true;
         Logger.ClearUiEntries();
-        _logTextBox.Document.Blocks.Clear();
-        _unread = 0; UpdateUnread();
     }
 
-    private bool IsNearBottom()
+    private void Reset()
     {
+        _render.Stop();
+        _snapshot = [];
+        _backPages = _unread = 0;
+        _dirty = _following = true;
+        _logTextBox.Document.Blocks.Clear();
+        UpdateNavigation();
+    }
+
+    private bool Following()
+    {
+        if (_backPages > 0 || !_logTextBox.Selection.IsEmpty) return false;
         var viewer = FindVisualChild<System.Windows.Controls.ScrollViewer>(_logTextBox);
         return viewer is null || viewer.ScrollableHeight - viewer.VerticalOffset <= 24;
     }
 
-    public void JumpToEnd() { _logTextBox.ScrollToEnd(); _unread = 0; UpdateUnread(); }
-    private void UpdateUnread()
+    public void JumpToEnd()
     {
-        if (_unreadText is not null)
-            _unreadText.Text = _unread > 999 ? "999+" : _unread > 0 ? _unread.ToString() : string.Empty;
-        if (_jumpButton is not null)
+        if (!_logTextBox.IsVisible) return;
+        if (_dirty || _backPages > 0) RenderLatest();
+        else
         {
-            _jumpButton.Visibility = _unread > 0 ? Visibility.Visible : Visibility.Collapsed;
-            _jumpButton.ToolTip = _unread > 0 ? $"有 {_unread} 条新日志，跳到底部" : "跳到日志底部";
+            var end = _logTextBox.Document.ContentEnd;
+            _logTextBox.Selection.Select(end, end);
+            _logTextBox.ScrollToEnd();
         }
     }
 
-    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject { for (int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){ var c=VisualTreeHelper.GetChild(root,i); if(c is T t)return t; var r=FindVisualChild<T>(c); if(r is not null)return r;} return null; }
+    private void UpdateNavigation() => _history.Update(PageStart, PageEnd, _snapshot.Length, _unread);
+
+    internal static string CopyText(IEnumerable<LogEntry> entries) =>
+        string.Join(Environment.NewLine, entries.Select(e => LogEntryDocumentRenderer.Prefix(e) + (e.Message ?? "").ReplaceLineEndings()));
+
+    public void CopyAll() => ClipboardHelper.TrySetText(CopyText(Logger.Entries.Where(MatchesFilter)));
+
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            if (FindVisualChild<T>(child) is { } descendant) return descendant;
+        }
+        return null;
+    }
 
     private void BindTextCommands()
     {
@@ -142,7 +266,7 @@ public sealed class LogPanelController
             ApplicationCommands.Copy,
             (_, e) =>
             {
-                string text = _logTextBox.Selection.Text;
+                string text = _selectAll ? CopyText(_snapshot) : _logTextBox.Selection.Text;
                 if (!string.IsNullOrEmpty(text))
                     ClipboardHelper.TrySetText(text);
                 e.Handled = true;
@@ -154,16 +278,11 @@ public sealed class LogPanelController
             (_, e) =>
             {
                 _logTextBox.SelectAll();
+                _selectAll = _snapshot.Length > PageSize;
                 e.Handled = true;
             },
             (_, e) => e.CanExecute = true));
     }
 
-    private void AppendEntry(LogEntry entry)
-    {
-        _logTextBox.Document.Blocks.Add(LogEntryDocumentRenderer.CreateBlock(entry, _logTextBox));
-    }
-
-    private static bool MatchesFilter(LogEntry entry) =>
-        LoggingModule.FilterLevel is null || entry.Level == LoggingModule.FilterLevel.Value;
+    private bool MatchesFilter(LogEntry entry) => _level is null || entry.Level == _level;
 }

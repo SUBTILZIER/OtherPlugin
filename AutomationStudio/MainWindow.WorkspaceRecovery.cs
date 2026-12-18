@@ -140,7 +140,7 @@ public partial class MainWindow
         foreach (var asset in ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script))
             if (draft.PendingRunEdits?.TryGetValue(asset.Id, out var edit) == true &&
                 edit is { Start: not null, Stop: not null })
-                _pendingRunSettings.AddOrUpdate(asset, edit);
+                asset.SetRunEdit(edit);
         RefreshRunEditBadge();
     }
 

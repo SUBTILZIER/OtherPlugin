@@ -49,6 +49,7 @@ public partial class EditorSurfaceControl
 
     internal void DisplayNode(NodeBaseViewModel? node)
     {
+        if (node is not null || HasFrameSelection) ClearVariableSelection();
         int count = Session?.Nodes.Count(n => n.IsSelected) ?? 0;
         MultiSelectionTools.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
         MultiSelectionLabel.Text = count > 1 ? $"已选 {count} 个节点 · 下方属性仅编辑首个节点" : "";
@@ -61,6 +62,7 @@ public partial class EditorSurfaceControl
         }
 
         DisplayMetadata(node);
+        RefreshGraphDetails(node);
         ShowNumberTools(node);
         ShowValueTools(node);
         DisplayVariable(node);

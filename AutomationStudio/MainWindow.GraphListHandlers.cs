@@ -49,18 +49,19 @@ public partial class MainWindow
     {
         SnapshotActiveAsset();
         SetSessionActiveGraphController(GetOperationEditorSession(), _graphListController, remember: false);
-        _graphListController.AddAndRename(snapshotCurrent: false);
+        var item = _graphListController.AddAndRename(snapshotCurrent: false);
         SetSessionActiveGraphController(GetOperationEditorSession(), _graphListController);
         SaveSectionExpansionForActiveAsset(_graphListController);
         MarkCurrentContentDirty();
         UpdateGraphSectionVisibility();
+        TryGetActiveEditorSurface()?.ShowGraphDetails(item);
     }
 
     private void GraphListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (_graphListController.TryGetItemFromMouse(e, out var item))
         {
-            LoadGraphItem(_graphListController, item, snapshotCurrent: true);
+            SelectSidebarGraph(_graphListController, item);
             e.Handled = true;
             UpdateGraphSectionVisibility();
         }
@@ -76,7 +77,7 @@ public partial class MainWindow
         if (e.Handled || IsExecuting || e.OriginalSource is WpfTextBox || Keyboard.FocusedElement is WpfTextBox) return;
         if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && controller.SelectedItem is { IsEditing: false } item)
         {
-            LoadGraphItem(controller, item, snapshotCurrent: true);
+            SelectSidebarGraph(controller, item);
             e.Handled = true;
         }
         else controller.HandleKeyDown(e);
@@ -114,18 +115,19 @@ public partial class MainWindow
     {
         SnapshotActiveAsset();
         SetSessionActiveGraphController(GetOperationEditorSession(), _functionListController, remember: false);
-        _functionListController.AddAndRename(snapshotCurrent: false);
+        var item = _functionListController.AddAndRename(snapshotCurrent: false);
         SetSessionActiveGraphController(GetOperationEditorSession(), _functionListController);
         SaveSectionExpansionForActiveAsset(_functionListController);
         MarkCurrentContentDirty();
         UpdateGraphSectionVisibility();
+        TryGetActiveEditorSurface()?.ShowGraphDetails(item);
     }
 
     private void FunctionListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (_functionListController.TryGetItemFromMouse(e, out var item))
         {
-            LoadGraphItem(_functionListController, item, snapshotCurrent: true);
+            SelectSidebarGraph(_functionListController, item);
             e.Handled = true;
             UpdateGraphSectionVisibility();
         }
@@ -173,14 +175,26 @@ public partial class MainWindow
         if (source is not null && HasVisualAncestor<System.Windows.Controls.Primitives.ToggleButton>(source))
             return;
 
-        if (ReferenceEquals(_activeAssetController, controller) &&
-            ReferenceEquals(controller.ActiveItem, item))
-        {
-            return;
-        }
+        if (e.ChangedButton == System.Windows.Input.MouseButton.Left) SelectSidebarGraph(controller, item);
+        else LoadGraphItem(controller, item, snapshotCurrent: true);
+        UpdateGraphSectionVisibility();
+    }
 
+    private void SelectSidebarGraph(GraphListController controller, GraphListItemViewModel item)
+    {
+        if (IsExecuting || item.IsEditing || !CommitEditorInputs()) return;
+        LoadGraphItem(controller, item, snapshotCurrent: true);
+        TryGetActiveEditorSurface()?.ShowGraphDetails(item);
+    }
+
+    internal bool NavigateVariableGraph(EditorSurfaceContext context, GraphListItemViewModel item)
+    {
+        if (IsExecuting || GetOperationEditorSession()?.SurfaceContext != context || !CommitEditorInputs()) return false;
+        var controller = GetControllerFor(item);
+        if (!controller.Items.Contains(item)) return false;
         LoadGraphItem(controller, item, snapshotCurrent: true);
         UpdateGraphSectionVisibility();
+        return context.ActiveAssetController?.ActiveItem == item;
     }
 
     private void LoadGraphItem(GraphListController controller, GraphListItemViewModel item, bool snapshotCurrent)

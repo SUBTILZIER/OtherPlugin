@@ -54,12 +54,13 @@ internal sealed class ScriptRunManager : IDisposable
 
     internal async Task StartConfiguredAsync(ContentAssetViewModel asset, bool fromHotkey = false)
     {
-        if (RuntimeShutdownGate.IsShutdownStarted || asset.Kind != ContentAssetKind.Script || !asset.IsScriptEnabled)
+        if (RuntimeShutdownGate.IsShutdownStarted || asset.Kind != ContentAssetKind.Script || asset.IsPractice ||
+            (fromHotkey && !asset.IsScriptEnabled))
             return;
 
         var settings = asset.RunSettings.Clone();
         settings.Normalize();
-        if (settings.RequiresStopHotkey || (fromHotkey && settings.LoopMode == ScriptLoopMode.UntilStopped && !settings.StopHotkey.IsConfigured))
+        if (fromHotkey && settings.LoopMode == ScriptLoopMode.UntilStopped && !settings.StopHotkey.IsConfigured)
         {
             string message = $"脚本未启动：{asset.Name} 的循环到终止键模式必须配置终止热键。";
             Logger.Warn(message);
@@ -157,10 +158,10 @@ internal sealed class ScriptRunManager : IDisposable
             ScriptRunStopReason.ApplicationExit => "应用退出",
             _ => "终止热键",
         };
-        Logger.Info($"{reasonText}请求停止全部热键脚本。");
+        Logger.Info($"{reasonText}请求停止全部正式运行的脚本。");
         foreach (var state in states)
             state.TryCancel();
-        PublishStatus("正在停止热键脚本...");
+        PublishStatus("正在停止运行中的脚本…");
     }
 
     internal void BeginShutdown()
@@ -283,6 +284,7 @@ internal sealed class ScriptRunManager : IDisposable
 
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         long iteration = 0;
+        long lastYield = 0;
         Logger.Info($"正式版本开始：{asset.Name} · {asset.RunSummary}");
         Runtime.GraphExecutionResult? fatalResult = null;
         try
@@ -307,6 +309,15 @@ internal sealed class ScriptRunManager : IDisposable
 
                 if (settings.LoopMode == ScriptLoopMode.Count && iteration >= settings.LoopCount)
                     break;
+                // Very short graphs can continuously enqueue normal-priority continuations.
+                // Periodically let input/stop commands and paint work drain, without adding
+                // a fixed sleep to the user's per-iteration timing.
+                if (elapsed.ElapsedMilliseconds - lastYield >= 12 &&
+                    SynchronizationContext.Current is System.Windows.Threading.DispatcherSynchronizationContext)
+                {
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                    lastYield = elapsed.ElapsedMilliseconds;
+                }
             }
         }
         catch (OperationCanceledException) when (durationCancellation?.IsCancellationRequested == true && !ct.IsCancellationRequested)

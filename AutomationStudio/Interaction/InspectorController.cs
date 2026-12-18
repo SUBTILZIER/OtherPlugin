@@ -715,18 +715,18 @@ public sealed partial class InspectorController : IDisposable
         return true;
     }
 
-    internal bool ApplyInline(NodeBaseViewModel node, string text)
+    internal string? ApplyInline(NodeBaseViewModel node, string text)
     {
-        if (!_editorService.Nodes.Contains(node)) return false;
+        if (!_editorService.Nodes.Contains(node)) return "节点已不在当前图表。";
         var before = NodeSerializer.ToFileModel(node);
         if (InlineNodeValue.Apply(node, text) is { } error)
         {
             _setStatus(error);
-            return false;
+            return error;
         }
         CompleteApply(node, before);
         if (ReferenceEquals(node, _displayedNode)) LoadNode(node);
-        return true;
+        return null;
     }
 
     public void ApplyChanges()
@@ -735,7 +735,10 @@ public sealed partial class InspectorController : IDisposable
             return;
 
         NodeFileModel before = NodeSerializer.ToFileModel(node);
-        node.Title = _nodeTitleTextBox.Text.Trim();
+        // Function details use the entry/return for their pins, not for their title.
+        // A graph rename may already have updated the entry since this box was loaded.
+        if (_nodeTitleTextBox.IsVisible || node is not (FunctionEntryNodeViewModel or FunctionReturnNodeViewModel))
+            node.Title = _nodeTitleTextBox.Text.Trim();
 
         if (_activeStructuredProvider is not null &&
             ReferenceEquals(_structuredInspector.Node, node))

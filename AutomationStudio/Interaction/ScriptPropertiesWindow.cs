@@ -13,7 +13,6 @@ using ScrollViewer = System.Windows.Controls.ScrollViewer;
 using StackPanel = System.Windows.Controls.StackPanel;
 using TextBlock = System.Windows.Controls.TextBlock;
 using TextBox = System.Windows.Controls.TextBox;
-using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Dock = System.Windows.Controls.Dock;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using Orientation = System.Windows.Controls.Orientation;
@@ -24,7 +23,8 @@ public sealed class ScriptPropertiesWindow : Window
 {
     private ScriptRunSettings _settings;
     private readonly ScriptRunForm _form;
-    private readonly Func<ScriptRunSettings, bool>? _apply;
+    private readonly bool _hotkeysEnabled;
+    internal bool SaveAllRequested { get; private set; }
     private readonly HotkeyCaptureCoordinator _hotkeyCaptureCoordinator;
     private readonly RadioButton _countRadio = new() { Content = "按次数循环" };
     private readonly RadioButton _untilStoppedRadio = new() { Content = "持续运行至停止" };
@@ -47,7 +47,8 @@ public sealed class ScriptPropertiesWindow : Window
         string assetName,
         ScriptRunSettings settings,
         HotkeyCaptureCoordinator hotkeyCaptureCoordinator,
-        ScriptRunEdit? pending = null, Func<ScriptRunSettings, bool>? apply = null)
+        ScriptRunEdit? pending = null, bool hotkeysEnabled = true,
+        Func<ScriptRunEdit, string>? shortcutHint = null)
     {
         _hotkeyCaptureCoordinator = hotkeyCaptureCoordinator;
         Owner = owner;
@@ -62,12 +63,22 @@ public sealed class ScriptPropertiesWindow : Window
         _settings = settings.Clone();
         _settings.Normalize();
         Content = BuildContent(assetName);
-        _apply = apply;
+        _hotkeysEnabled = hotkeysEnabled;
         _form = new(_settings, _countRadio, _untilStoppedRadio, _durationRadio, _preventDuplicateCheck,
             _startHotkeyText, _stopHotkeyText, _loopCountBox, _hoursBox, _minutesBox, _secondsBox,
             _startPressCountBox, _startTriggerWindowBox, _stopPressCountBox, _stopTriggerWindowBox);
         _form.Load(pending ?? ScriptRunEdit.From(_settings));
-        _form.Edited += draft => _errorText.Text = draft.Validate(_settings, out _) ?? "";
+        void ShowFeedback(ScriptRunEdit draft)
+        {
+            var problem = draft.Inspect(_settings, out _, _hotkeysEnabled);
+            _form.Highlight(problem);
+            var error = problem?.Message;
+            _errorText.SetResourceReference(TextBlock.ForegroundProperty, error == null ? "CompileDirtyBorderBrush" : "LogErrorBrush");
+            _errorText.Text = error ?? (_hotkeysEnabled ? shortcutHint?.Invoke(draft) ?? "" :
+                "全局快捷键响应已关闭。保存后可手动运行，开启响应后才监听快捷键。");
+        }
+        _form.Edited += ShowFeedback;
+        ShowFeedback(_form.Read());
     }
 
     public ScriptRunSettings Result => _settings.Clone();
@@ -112,13 +123,16 @@ public sealed class ScriptPropertiesWindow : Window
             Margin = new Thickness(0, 18, 0, 0),
         };
         DockPanel.SetDock(buttons, Dock.Bottom);
-        var save = CreateButton("应用设置", 96, primary: true);
-        save.ToolTip = "应用到当前工作区，保存全部后写入正式库。";
-        save.IsDefault = true;
-        save.Click += (_, _) => SaveAndClose();
+        var draft = CreateButton("完成编辑", 92);
+        draft.ToolTip = "将参数暂存到当前工作区，不更新全局快捷键。";
+        draft.Click += (_, _) => SaveAndClose(false);
+        var save = CreateButton("保存全部并生效", 130, primary: true);
+        save.ToolTip = "保存工作区全部修改并更新已开启的快捷键，不会立即执行脚本。";
+        save.Click += (_, _) => SaveAndClose(true);
         var cancel = CreateButton("取消", 72);
         cancel.IsCancel = true;
         buttons.Children.Add(cancel);
+        buttons.Children.Add(draft);
         buttons.Children.Add(save);
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(buttons);
@@ -147,13 +161,13 @@ public sealed class ScriptPropertiesWindow : Window
         _startTriggerWindowBox.ToolTip = "启动热键的计数时间窗。超过该毫秒数后，按下次数会重新累计";
         _stopTriggerWindowBox.ToolTip = "终止热键的计数时间窗。超过该毫秒数后，按下次数会重新累计";
 
-        panel.Children.Add(Section("运行设置",
+        panel.Children.Add(Section("运行设置", null,
             Row(_countRadio, _loopCountBox, Label("次")),
             Row(_untilStoppedRadio),
             Row(_durationRadio, _hoursBox, Label("小时"), _minutesBox, Label("分钟"), _secondsBox, Label("秒")),
             _preventDuplicateCheck));
 
-        panel.Children.Add(Section("热键",
+        panel.Children.Add(Section("全局热键", TestHotkeys,
             HotkeyRow("启动热键", _settings.StartHotkey, _startHotkeyText, _startPressCountBox, _startTriggerWindowBox,
                 () => CaptureHotkey(_settings.StartHotkey, _startHotkeyText)),
             HotkeyRow("终止热键", _settings.StopHotkey, _stopHotkeyText, _stopPressCountBox, _stopTriggerWindowBox,
@@ -167,15 +181,16 @@ public sealed class ScriptPropertiesWindow : Window
         return shell;
     }
 
-    private void SaveAndClose()
+    private void SaveAndClose(bool publish)
     {
-        if (_form.Read().Validate(_settings, out var proposed) is { } error)
+        if (_form.Read().Inspect(_settings, out var proposed, _hotkeysEnabled) is { } problem)
         {
-            _errorText.Text = error;
+            _form.Highlight(problem, reveal: true);
+            _errorText.Text = problem.Message;
             return;
         }
 
-        if (_apply is not null && !_apply(proposed)) return;
+        SaveAllRequested = publish;
         _settings = proposed;
         DialogResult = true;
     }
@@ -226,7 +241,14 @@ public sealed class ScriptPropertiesWindow : Window
         return tb;
     }
 
-    private static Border Section(string text, params UIElement[] children)
+    private void TestHotkeys()
+    {
+        if (_hotkeyCaptureCoordinator.Test(this, _form.Read()) is not { } error) return;
+        _errorText.SetResourceReference(TextBlock.ForegroundProperty, "LogErrorBrush");
+        _errorText.Text = error;
+    }
+
+    private static Border Section(string text, Action? test, params UIElement[] children)
     {
         var body = new StackPanel();
         foreach (var child in children)
@@ -242,7 +264,7 @@ public sealed class ScriptPropertiesWindow : Window
         {
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
             Padding = new Thickness(14, 11, 14, 10), Margin = new Thickness(0, 0, 0, 10),
-            Child = new StackPanel { Children = { title, body } }
+            Child = new StackPanel { Children = { ScriptRunForm.KeyHeader(title, test), body } }
         };
         card.SetResourceReference(Border.BackgroundProperty, "EditorPanelCardBrush");
         card.SetResourceReference(Border.BorderBrushProperty, "EditorPanelBorderBrush");
@@ -382,77 +404,5 @@ public sealed class ScriptPropertiesWindow : Window
         };
         if (primary) button.SetResourceReference(StyleProperty, "PrimaryAction");
         return button;
-    }
-}
-
-internal sealed class ScriptHotkeyCaptureWindow : Window
-{
-    public ScriptHotkeySettings? Result { get; private set; }
-    private bool _captured;
-
-    public ScriptHotkeyCaptureWindow(Window owner)
-    {
-        Owner = owner;
-        Title = "修改热键";
-        Width = 340;
-        Height = 160;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        SetResourceReference(BackgroundProperty, "EditorPanelBackgroundBrush");
-        SetResourceReference(ForegroundProperty, "EditorTextBrush");
-        Content = new TextBlock
-        {
-            Text = "按下键盘键或鼠标键作为热键。\n支持鼠标滚轮前滚/后滚。\nEsc 取消。",
-            Margin = new Thickness(18),
-            TextWrapping = TextWrapping.Wrap,
-        };
-        PreviewKeyDown += CaptureKeyDown;
-        PreviewMouseDown += CaptureMouseDown;
-        PreviewMouseWheel += CaptureMouseWheel;
-    }
-
-    private void CaptureKeyDown(object sender, KeyEventArgs e)
-    {
-        if (_captured) return;
-        _captured = true;
-        if (e.Key == Key.Escape)
-        {
-            DialogResult = false;
-            return;
-        }
-
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        Result = new ScriptHotkeySettings
-        {
-            InputKind = ScriptHotkeyInputKind.Keyboard,
-            Key = key.ToString(),
-            PressCount = 1,
-        };
-        DialogResult = true;
-    }
-
-    private void CaptureMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (_captured) return;
-        _captured = true;
-        Result = new ScriptHotkeySettings
-        {
-            InputKind = ScriptHotkeyInputKind.Mouse,
-            Key = e.ChangedButton.ToString(),
-            PressCount = 1,
-        };
-        DialogResult = true;
-    }
-
-    private void CaptureMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (_captured) return;
-        _captured = true;
-        Result = new ScriptHotkeySettings
-        {
-            InputKind = ScriptHotkeyInputKind.Mouse,
-            Key = e.Delta > 0 ? "WheelForward" : "WheelBackward",
-            PressCount = 1,
-        };
-        DialogResult = true;
     }
 }

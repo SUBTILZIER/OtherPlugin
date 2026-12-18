@@ -1,0 +1,48 @@
+<Window x:Class="AutomationStudioWpf.Interaction.ScriptHotkeyCaptureWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False"
+        UseLayoutRounding="True" SizeToContent="Height" ResizeMode="NoResize"
+        Width="402" WindowStartupLocation="CenterOwner" PreviewKeyDown="CaptureKeyDown">
+    <Grid>
+        <Border Margin="10" Padding="16,12,16,14" Background="{DynamicResource EditorPanelElevatedBrush}"
+                BorderBrush="{DynamicResource EditorPanelStrongBorderBrush}" BorderThickness="1" CornerRadius="9">
+            <Border.Effect>
+                <DropShadowEffect ShadowDepth="2" Opacity=".25" BlurRadius="13"/>
+            </Border.Effect>
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource PlainAction}" Width="28"
+                            AutomationProperties.Name="关闭" ToolTip="关闭 · Esc" Padding="3" Click="Close_Click">
+                        <Path Data="{StaticResource Glyph.Close}" Style="{StaticResource OutlineGlyph}"/>
+                    </Button>
+                    <DockPanel Background="Transparent" MouseLeftButtonDown="MoveTitle">
+                        <Path Data="{StaticResource Glyph.Keys}" Style="{StaticResource OutlineGlyph}"
+                              Stroke="{DynamicResource EditorMutedTextBrush}" Margin="0,0,8,0"/>
+                        <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource EditorTextBrightBrush}"/>
+                    </DockPanel>
+                </DockPanel>
+                <TextBlock x:Name="Description" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"
+                           Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                <TextBlock x:Name="BindingList" Visibility="Collapsed" TextWrapping="Wrap" LineHeight="21"
+                           Margin="0,0,0,10" FontWeight="Medium" Foreground="{DynamicResource EditorTextBrush}"/>
+                <Border x:Name="Pad" Padding="12" CornerRadius="6" MinHeight="94" Focusable="True"
+                        Background="{DynamicResource InputBackgroundBrush}"
+                        BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1"
+                        PreviewMouseDown="CaptureMouseDown" PreviewMouseWheel="CaptureMouseWheel">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="Outcome" FontSize="17" FontWeight="SemiBold" TextAlignment="Center"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource EditorTextBrightBrush}"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock x:Name="Hint" FontSize="12" Margin="0,6,0,0" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource EditorMutedTextBrush}"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="Footer" Margin="0,10,0,0" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource EditorMutedTextBrush}"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -45,7 +45,7 @@ public partial class MainWindow
     private void InitializeControllers()
     {
         RebuildEditorControllers();
-        _scriptHotkeyService = new ScriptHotkeyService(this, HandleScriptHotkey);
+        _scriptHotkeyService = new ScriptHotkeyService(this, HandleScriptHotkey, EditorOwnsKey);
         _mousePickController = new MousePickController(this, SetStatus, _scriptHotkeyService.SuspendTriggers);
         PreviewKeyUp += (_, e) =>
         {
@@ -72,8 +72,7 @@ public partial class MainWindow
             FilterInfoRadio,
             FilterWarnRadio,
             FilterErrorRadio,
-            LogUnreadText,
-            LogJumpButton);
+            LogHistory);
     }
 
     private void RebuildEditorControllers()

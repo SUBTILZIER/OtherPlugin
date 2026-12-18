@@ -42,10 +42,11 @@ public partial class EditorSurfaceControl
         {
             CancelVariableDrag();
             e.Handled = true;
-            EditDefinition(row.Binding, true);
+            SelectVariable(row.Binding, rename: true);
             return;
         }
-        e.Handled = BeginVariableDrag(source, e.GetPosition(GraphViewport));
+        if (!BeginVariableDrag(source, e.GetPosition(GraphViewport))) SelectVariable(row.Binding);
+        e.Handled = true;
     }
 
     internal bool BeginVariableDrag(FrameworkElement source, Point point)
@@ -150,10 +151,20 @@ public partial class EditorSurfaceControl
     internal void FinishVariableDrag(Point point, ModifierKeys modifiers)
     {
         if (_variableGesture is not { } drag) return;
-        bool commit;
-        try { commit = drag.Moving && CanContinueVariableDrag(drag) && IsVariableDropPoint(point); }
+        bool active = CanContinueVariableDrag(drag);
+        // Moving is latched only after a move crosses the native drag threshold.
+        // Capture can change the coordinate origin; do not classify the gesture twice.
+        bool click = !drag.Moving;
+        bool drop;
+        try { drop = active && drag.Moving && IsVariableDropPoint(point); }
         finally { CancelVariableDrag(); }
-        if (commit && SurfaceContext is { } ctx && ReferenceEquals(drag.Graph, ctx.ActiveAssetController?.ActiveItem))
+        if (!active || SurfaceContext is not { } ctx || !ReferenceEquals(drag.Graph, ctx.ActiveAssetController?.ActiveItem)) return;
+        if (click)
+        {
+            drag.Source.Focus();
+            SelectVariable(drag.Binding);
+        }
+        else if (drop)
         {
             AddVariable(drag.Binding, (modifiers & ModifierKeys.Alt) != 0, ctx.ViewportToGraph(point), fromDrag: true);
             GraphViewport.Focus();

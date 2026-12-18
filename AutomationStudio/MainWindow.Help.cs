@@ -109,7 +109,7 @@ public partial class MainWindow
                 context.Surface.RevealNode(node);
             }
         }
-        SetStatus("已打开 " + asset.Name + (copy ? " · 副本默认停用，请保存全部。" : " · 临时练习，按 F5 手动试跑。"));
+        SetStatus("已打开 " + asset.Name + (copy ? " · 副本默认不响应热键，请保存全部。" : " · 临时练习，按 F5 手动试跑。"));
     }
 
     private Lesson? ActiveLesson => Lessons.All.FirstOrDefault(l => l.Key == _activeContentAsset?.PracticeKey);
@@ -155,7 +155,7 @@ public partial class MainWindow
         var edited = EditedPractices().ToList();
         if (edited.Count == 0) return true;
         var answer = ThemedDialog.ShowCustom(this,
-            $"{edited.Count} 个临时练习有改动。是否另存为停用的个人脚本？原版案例不受影响。",
+            $"{edited.Count} 个临时练习有改动。是否另存为不响应热键的个人脚本？原版案例不受影响。",
             "保存全部", MessageBoxImage.Question,
             new ThemedDialogButton("另存并保存", MessageBoxResult.Yes, true),
             new ThemedDialogButton("只保存我的资产", MessageBoxResult.No),

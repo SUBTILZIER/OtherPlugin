@@ -177,7 +177,7 @@ public sealed partial class InspectorController
 
     private void CommitPendingParameterNames(ParameterNodeBaseViewModel node)
     {
-        foreach (Grid row in _parameterRowsPanel.Children.OfType<Grid>())
+        foreach (Grid row in _parameterRowsPanel.Children.OfType<Grid>().ToArray())
         {
             WpfTextBox? nameBox = row.Children
                 .OfType<WpfTextBox>()

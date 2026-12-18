@@ -171,6 +171,17 @@ internal sealed class GraphValidationService
                 issues.Add(Error(graphName, $"未知节点类型：{fileNode.NodeTypeKey}。") with { NodeId = fileNode.Id });
                 continue;
             }
+            if (!node.Disabled)
+            {
+                string? keyError = node switch
+                {
+                    KeyboardNodeViewModel keyboard => KeyboardKeys.KeyError(keyboard.Key),
+                    KeyChordNodeViewModel chord => KeyboardKeys.ParseChord(chord.Chord, out _),
+                    _ => null
+                };
+                if (keyError != null)
+                    issues.Add(Error(graphName, $"{node.Title}：{keyError}") with { NodeId = node.Id });
+            }
             nodesById.TryAdd(fileNode.Id, node);
         }
 

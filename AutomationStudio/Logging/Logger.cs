@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Channels;
@@ -12,13 +11,13 @@ namespace AutomationStudioWpf.Logging;
 
 public static class Logger
 {
-    private const int MaxUiEntries = 5000;
-    private const int LogRetentionDays = 5;
-    private const long MaxLogDirectoryBytes = 128L * 1024 * 1024;
+    internal const int MaxUiEntries = 5000;
+    private static readonly Task FileWriter;
+    private static LogFileStore? _files;
 
     private static readonly object _lock = new();
     private static readonly object _uiLock = new();
-    private static readonly List<LogEntry> _pendingUiEntries = [];
+    private static readonly Queue<LogEntry> _pendingUiEntries = new();
     private static readonly AsyncLocal<LogCaptureScope?> _activeCapture = new();
     private static readonly AsyncLocal<NodeLogScope?> _nodeScope = new();
 
@@ -59,8 +58,7 @@ public static class Logger
 
     static Logger()
     {
-        _ = Task.Run(WriteFileLoop);
-        _ = Task.Run(CleanupOldLogs);
+        FileWriter = Task.Run(WriteFileLoop);
     }
 
     public static void Info(string message) => Write(LogLevel.Info, message);
@@ -107,8 +105,12 @@ public static class Logger
 
     private static string LogDirectory => ApplicationPaths.LogDirectory;
 
-    private static string CurrentLogFilePath(DateTime localTime) =>
-        Path.Combine(LogDirectory, $"Log_{localTime:yyyy_MM_dd_HH}.txt");
+    // Only call on process shutdown; do not block the UI indefinitely on a slow disk.
+    internal static bool FinishFileWrites(TimeSpan timeout)
+    {
+        _fileQueue.Writer.TryComplete();
+        return FileWriter.Wait(timeout);
+    }
 
     private static void QueueFileEntry(LogLevel level, LogEntry entry)
     {
@@ -147,93 +149,18 @@ public static class Logger
         {
             try
             {
-                var grouped = entries
-                    .GroupBy(entry => CurrentLogFilePath(entry.LocalTime), StringComparer.OrdinalIgnoreCase);
-                foreach (var group in grouped)
+                _files ??= new LogFileStore(LogDirectory);
+                foreach (var group in entries.GroupBy(entry => (entry.LocalTime.Date, entry.LocalTime.Hour)))
                 {
-                    Directory.CreateDirectory(LogDirectory);
                     var builder = new StringBuilder();
-                    foreach (FileLogEntry entry in group)
-                        builder.Append(entry.Line);
-                    File.AppendAllText(group.Key, builder.ToString());
+                    foreach (var entry in group) builder.Append(entry.Line);
+                    _files.Append(group.First().LocalTime, builder.ToString());
                 }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"日志写入失败：{ex.Message}");
             }
-        }
-    }
-
-    private static void CleanupOldLogs()
-    {
-        lock (_lock)
-        {
-            try
-            {
-                Directory.CreateDirectory(LogDirectory);
-                string currentLogPath = Path.GetFullPath(CurrentLogFilePath(DateTime.Now));
-                DateTime cutoffUtc = DateTime.UtcNow.AddDays(-LogRetentionDays);
-                var files = Directory
-                    .EnumerateFiles(LogDirectory, "Log_*.txt", SearchOption.TopDirectoryOnly)
-                    .Select(path => new FileInfo(path))
-                    .OrderBy(file => file.LastWriteTimeUtc)
-                    .ToList();
-
-                foreach (FileInfo file in files.Where(file =>
-                             !IsCurrentLog(file, currentLogPath) &&
-                             file.LastWriteTimeUtc < cutoffUtc))
-                {
-                    TryDeleteLog(file);
-                }
-
-                files = files.Where(file => file.Exists).OrderBy(file => file.LastWriteTimeUtc).ToList();
-                long totalBytes = files.Sum(file => SafeLength(file));
-                foreach (FileInfo file in files)
-                {
-                    if (totalBytes <= MaxLogDirectoryBytes)
-                        break;
-                    if (IsCurrentLog(file, currentLogPath))
-                        continue;
-
-                    long length = SafeLength(file);
-                    if (TryDeleteLog(file))
-                        totalBytes = Math.Max(0, totalBytes - length);
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"日志清理失败：{ex.Message}");
-            }
-        }
-    }
-
-    private static bool IsCurrentLog(FileInfo file, string currentLogPath) =>
-        string.Equals(file.FullName, currentLogPath, StringComparison.OrdinalIgnoreCase);
-
-    private static long SafeLength(FileInfo file)
-    {
-        try
-        {
-            return file.Exists ? file.Length : 0;
-        }
-        catch
-        {
-            return 0;
-        }
-    }
-
-    private static bool TryDeleteLog(FileInfo file)
-    {
-        try
-        {
-            file.Delete();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"日志文件清理失败：{file.FullName}：{ex.Message}");
-            return false;
         }
     }
 
@@ -254,7 +181,10 @@ public static class Logger
 
         lock (_uiLock)
         {
-            _pendingUiEntries.Add(entry);
+            // A busy dispatcher must not hold an unbounded second copy of the log.
+            // The independent file queue has already received this entry.
+            if (_pendingUiEntries.Count == MaxUiEntries) _pendingUiEntries.Dequeue();
+            _pendingUiEntries.Enqueue(entry);
             if (_uiFlushQueued)
                 return;
 

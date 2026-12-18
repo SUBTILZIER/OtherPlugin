@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Windows;
 using AutomationStudioWpf.Interaction;
 using AutomationStudioWpf.Services;
@@ -7,41 +6,41 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    // A form can be replaced by the canvas, another tab or an asset preview.
-    // Keep text, not controls. Deleted assets must not be retained by this cache.
-    private readonly ConditionalWeakTable<ContentAssetViewModel, ScriptRunEdit> _pendingRunSettings = new();
-
-    private ScriptRunEdit? RunEditFor(ContentAssetViewModel asset) =>
-        _pendingRunSettings.TryGetValue(asset, out var edit) ? edit : null;
+    private static ScriptRunEdit? RunEditFor(ContentAssetViewModel asset) => asset.PendingRunEdit;
 
     private IEnumerable<ContentAssetViewModel> PendingRunAssets() =>
-        ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script && _pendingRunSettings.TryGetValue(a, out _));
+        ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script && a.PendingRunEdit != null);
 
     private void RememberRunEdit(ContentAssetViewModel asset, ScriptRunEdit? edit)
     {
-        if (asset.IsPractice || RunEditFor(asset) == edit) return;
-        if (edit is null) _pendingRunSettings.Remove(asset);
-        else _pendingRunSettings.AddOrUpdate(asset, edit);
+        if (asset.IsPractice || !ContentBrowserItems.Contains(asset) || asset.PendingRunEdit == edit) return;
+        asset.SetRunEdit(edit);
+        foreach (var session in _editorSessions.Where(s => s.ContentAsset == asset)) session.RefreshDirtyState();
         RefreshRunEditBadge();
+        if (AssetsMaximized && ContentBrowserListBox.SelectedItem == asset) RefreshAssetDetails();
         ScheduleDraft();
     }
 
     private void RefreshRunEditBadge()
     {
         if (RunEditBadge is null) return;
-        int count = PendingRunAssets().Count();
-        RunEditBadge.Content = count > 1 ? $"设置待应用 {count}" : "设置待应用";
+        var edits = PendingRunAssets().ToArray();
+        int count = edits.Length;
+        string label = edits.Any(a => a.RunEditError != null) ? "设置有误" : "设置更改";
+        RunEditBadge.Content = count > 1 ? $"{label} {count}" : label;
         RunEditBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RunEditBadge_Click(object sender, RoutedEventArgs e)
     {
-        if (!IsExecuting && PendingRunAssets().FirstOrDefault() is { } asset)
-            RevealRunSettings(asset, null);
+        if (IsExecuting) return;
+        var asset = PendingRunAssets().FirstOrDefault(a => a.RunEditError != null) ?? PendingRunAssets().FirstOrDefault();
+        if (asset != null) RevealRunSettings(asset, asset.RunEditError);
     }
 
     private void RevealRunSettings(ContentAssetViewModel asset, string? problem)
     {
+        SetAssetsMaximized(false);
         ScriptPropertiesSummaryControl? form = null;
         if (PreviewScript == asset)
             form = EmptyEditorPanel.Child as ScriptPropertiesSummaryControl;
@@ -68,29 +67,30 @@ public partial class MainWindow
         {
             if (IsExecuting || _scriptRunManager.IsHotkeyRunActive(asset))
             {
-                SetStatus("请先停止运行再应用脚本设置。");
+                SetStatus("请先停止运行再保存脚本设置。");
                 return false;
             }
-            if (RunEditFor(asset)!.Validate(asset.RunSettings, out var proposed) is { } error)
+            if (asset.RunEditError is { } error)
             {
                 RevealRunSettings(asset, error);
                 return false;
             }
-            edits.Add((asset, asset.RunSettings, proposed));
+            edits.Add((asset, asset.RunSettings, asset.EditingSettings));
         }
 
         // Validate the entire proposed batch before touching live hotkey state.
         // This also permits swapping the bindings of two scripts in one save.
-        var proposedByAsset = edits.ToDictionary(i => i.Asset, i => i.Proposed);
-        var conflicts = _scriptHotkeyService.Validate(ContentBrowserItems, pending: proposedByAsset);
-        if (conflicts.Count > 0)
+        var plan = ScriptHotkeyPlan.Build(ContentBrowserItems, a => a.EditingSettings);
+        if (plan.Issues.FirstOrDefault() is { } conflict)
         {
-            string message = string.Join(Environment.NewLine, conflicts);
-            if (edits.Count > 0) RevealRunSettings(edits[0].Asset, message);
-            else ThemedDialog.Show(this, message, "保存前请解决热键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+            var target = _activeContentAsset is { PendingRunEdit: not null } current && conflict.Involves(current)
+                ? current : PendingRunAssets().FirstOrDefault(conflict.Involves) ?? conflict.Asset;
+            RevealRunSettings(target, conflict.Message);
             return false;
         }
 
+        // Avoid promoting unsaved lessons when the user's settings already prevent saving.
+        if (!ConfirmSavePractices()) return false;
         bool saved = false;
         try
         {
@@ -103,11 +103,7 @@ public partial class MainWindow
             if (!saved)
                 foreach (var item in edits) item.Asset.RunSettings = item.Original;
         }
-        foreach (var item in edits)
-        {
-            _pendingRunSettings.Remove(item.Asset);
-            RefreshScriptPropertiesSummaries(item.Asset);
-        }
+        foreach (var item in edits) item.Asset.SetRunEdit(null);
         RefreshRunEditBadge();
         return true;
     }

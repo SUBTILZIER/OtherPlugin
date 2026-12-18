@@ -3,8 +3,10 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using AutomationStudioWpf.Services;
+using AutomationStudioWpf.Adapters;
 
 namespace AutomationStudioWpf.Interaction;
 
@@ -31,24 +33,24 @@ internal sealed class ScriptHotkeyService : IDisposable
     private const int WM_MOUSEWHEEL = 0x020A;
 
     private readonly Window _owner;
-    private readonly Action<ScriptHotkeyTrigger> _onTrigger;
+    private readonly HotkeySequence _sequence;
+    private readonly Func<Key, bool>? _localCommand;
     private readonly LowLevelKeyboardProc _keyboardProc;
     private readonly LowLevelMouseProc _mouseProc;
-    private readonly Dictionary<ScriptHotkeyMatchKey, ScriptHotkeyBinding> _bindings = [];
-    private readonly Dictionary<ScriptHotkeyPressKey, PressState> _pressStates = [];
-    private readonly Dictionary<ScriptHotkeyPressKey, int> _pressWindows = [];
     private readonly HashSet<int> _pressedKeys = [];
     private readonly DispatcherTimer _flushTimer;
     private IntPtr _keyboardHook;
     private IntPtr _mouseHook;
     private int _triggerSuspendCount;
     private long _inputEpoch;
+    private long _modalEpoch;
     private bool _disposed;
 
-    public ScriptHotkeyService(Window owner, Action<ScriptHotkeyTrigger> onTrigger)
+    public ScriptHotkeyService(Window owner, Action<ScriptHotkeyTrigger> onTrigger, Func<Key, bool>? localCommand = null)
     {
         _owner = owner;
-        _onTrigger = onTrigger;
+        _sequence = new HotkeySequence(onTrigger);
+        _localCommand = localCommand;
         _keyboardProc = KeyboardHookCallback;
         _mouseProc = MouseHookCallback;
         _flushTimer = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher)
@@ -56,91 +58,52 @@ internal sealed class ScriptHotkeyService : IDisposable
             Interval = TimeSpan.FromMilliseconds(80),
         };
         _flushTimer.Tick += (_, _) => FlushReadyPresses();
+        ComponentDispatcher.EnterThreadModal += EnterModal;
+    }
+
+    // Owner dialogs have their own shortcuts. A key used to edit a shortcut
+    // must not also start a script, even if the dialog closes before dispatch.
+    // Stop commands for already running scripts remain available.
+    private void EnterModal(object? sender, EventArgs args)
+    {
+        _modalEpoch++;
+        _sequence.CancelStarts();
+        if (!_sequence.HasPending) _flushTimer.Stop();
     }
 
     public ScriptHotkeyRefreshResult Refresh(
         IEnumerable<ContentAssetViewModel> assets,
-        Func<ContentAssetViewModel, bool> isStopHotkeyActive)
+        Func<ContentAssetViewModel, bool> isStopHotkeyActive, bool runningChange = false)
     {
         if (_disposed || _owner.Dispatcher.HasShutdownStarted || _owner.Dispatcher.HasShutdownFinished)
             return new ScriptHotkeyRefreshResult([], HookInstallResult.None);
 
-        var assetList = assets.ToList();
-        var conflicts = Validate(assetList);
-        _bindings.Clear();
-        _pressStates.Clear();
-        _pressWindows.Clear();
-        foreach (var asset in assetList.Where(asset => asset.Kind == ContentAssetKind.Script && asset.IsScriptEnabled))
-        {
-            asset.RunSettings.Normalize();
-            AddBinding(asset, ScriptHotkeyAction.Start, asset.RunSettings.StartHotkey);
-            if (isStopHotkeyActive(asset))
-                AddBinding(asset, ScriptHotkeyAction.Stop, asset.RunSettings.StopHotkey);
-        }
-
-        if (_bindings.Count == 0)
-        {
-            UninstallHooks();
-            _flushTimer.Stop();
-            return new ScriptHotkeyRefreshResult(conflicts, HookInstallResult.None);
-        }
-
-        bool keyboardRequired = _bindings.Keys.Any(key => key.InputKind == ScriptHotkeyInputKind.Keyboard);
-        bool mouseRequired = _bindings.Keys.Any(key => key.InputKind == ScriptHotkeyInputKind.Mouse);
-        var hooks = InstallHooks(keyboardRequired, mouseRequired);
-        if (hooks.Keyboard.Installed || hooks.Mouse.Installed)
-        {
-            if (!_flushTimer.IsEnabled)
-                _flushTimer.Start();
-        }
-        else
-        {
-            _flushTimer.Stop();
-        }
-
-        return new ScriptHotkeyRefreshResult(conflicts, hooks);
+        var plan = ScriptHotkeyPlan.Build(assets);
+        if (!runningChange) CancelQueuedPresses();
+        // Arm both devices before dispatching a start. A mouse stop must be ready
+        // even when the start key is on the keyboard (and vice versa).
+        var needed = plan.Bindings.Where(b => b.Action == ScriptHotkeyAction.Start ||
+            b.Asset.RunSettings.StartHotkey.IsConfigured || isStopHotkeyActive(b.Asset)).ToArray();
+        var hooks = InstallHooks(needed.Any(b => b.Address.Device == ScriptHotkeyInputKind.Keyboard),
+            needed.Any(b => b.Address.Device == ScriptHotkeyInputKind.Mouse));
+        bool Available(HotkeyBinding b) => b.Address.Device == ScriptHotkeyInputKind.Keyboard
+            ? hooks.Keyboard.Installed : hooks.Mouse.Installed;
+        var unavailable = needed.Where(b => !Available(b)).Select(b => b.Asset.Id).ToHashSet();
+        _sequence.Replace(needed.Where(b => Available(b) &&
+            (b.Action == ScriptHotkeyAction.Stop || !unavailable.Contains(b.Asset.Id))), isStopHotkeyActive, runningChange);
+        if (!_sequence.HasPending) _flushTimer.Stop();
+        return new ScriptHotkeyRefreshResult(plan.Issues.Select(i => i.Message).ToArray(), hooks) { Plan = plan };
     }
 
     public IReadOnlyList<string> Validate(IEnumerable<ContentAssetViewModel> assets,
         ContentAssetViewModel? editingAsset = null, ScriptRunSettings? editingSettings = null,
-        IReadOnlyDictionary<ContentAssetViewModel, ScriptRunSettings>? pending = null)
-    {
-        var errors = new List<string>();
-        var seen = new Dictionary<ScriptHotkeyMatchKey, string>();
-        foreach (var asset in assets.Where(asset => asset.Kind == ContentAssetKind.Script && asset.IsScriptEnabled))
-        {
-            var settings = ReferenceEquals(asset, editingAsset) && editingSettings is not null
-                ? editingSettings
-                : pending?.GetValueOrDefault(asset) ?? asset.RunSettings;
-            settings = settings.Clone();
-            settings.Normalize();
-            Check(asset.Name, "启动", settings.StartHotkey);
-            Check(asset.Name, "终止", settings.StopHotkey);
-        }
+        IReadOnlyDictionary<ContentAssetViewModel, ScriptRunSettings>? pending = null) =>
+        ScriptHotkeyPlan.Build(assets, asset => ReferenceEquals(asset, editingAsset) && editingSettings != null
+            ? editingSettings : pending?.GetValueOrDefault(asset) ?? asset.RunSettings)
+            .Issues.Select(i => i.Message).ToArray();
 
-        return errors;
-
-        void Check(string assetName, string actionName, ScriptHotkeySettings hotkey)
-        {
-            if (!hotkey.IsConfigured)
-                return;
-
-            var key = ToMatchKey(hotkey);
-            string label = $"{assetName}/{actionName}";
-            if (seen.TryGetValue(key, out var existing))
-                errors.Add($"热键冲突：{label} 与 {existing} 都使用 {hotkey}。");
-            else
-                seen[key] = label;
-        }
-    }
-
-    public static bool SameHotkey(ScriptHotkeySettings left, ScriptHotkeySettings right)
-    {
-        if (!left.IsConfigured || !right.IsConfigured)
-            return false;
-
-        return ToMatchKey(left).Equals(ToMatchKey(right));
-    }
+    public static bool SameHotkey(ScriptHotkeySettings left, ScriptHotkeySettings right) =>
+        HotkeyAddress.Resolve(left) is { } a && a == HotkeyAddress.Resolve(right);
 
     public IDisposable SuspendTriggers()
     {
@@ -148,8 +111,7 @@ internal sealed class ScriptHotkeyService : IDisposable
         _triggerSuspendCount++;
         if (_triggerSuspendCount == 1)
         {
-            _pressStates.Clear();
-            _pressedKeys.Clear();
+            CancelQueuedPresses();
         }
 
         return new TriggerSuspension(this);
@@ -157,95 +119,63 @@ internal sealed class ScriptHotkeyService : IDisposable
 
     public void Dispose()
     {
+        ComponentDispatcher.EnterThreadModal -= EnterModal;
         if (_disposed)
             return;
 
         _disposed = true;
         _flushTimer.Stop();
-        _bindings.Clear();
+        _sequence.Cancel();
         UninstallHooks();
     }
 
     internal void EmergencyStopWithoutUi()
     {
         _disposed = true;
-        _bindings.Clear();
-        _pressStates.Clear();
-        _pressWindows.Clear();
-        _pressedKeys.Clear();
         UninstallHooks();
     }
 
-    internal bool IsListeningForStart(ContentAssetViewModel saved)
+    // The global hook already dispatches these keys. Do not start a second, local debug action.
+    internal bool OwnsFunctionKey(Key key)
     {
-        var key = saved.RunSettings.StartHotkey;
-        return key.IsConfigured && (key.InputKind == ScriptHotkeyInputKind.Keyboard ? _keyboardHook : _mouseHook) != IntPtr.Zero &&
-            _bindings.TryGetValue(ToMatchKey(key), out var binding) && binding.Action == ScriptHotkeyAction.Start &&
-            ReferenceEquals(binding.Asset, saved);
+        if (_disposed || _triggerSuspendCount != 0 || _keyboardHook == IntPtr.Zero ||
+            key is < Key.F1 or > Key.F24) return false;
+        var address = new HotkeyAddress(ScriptHotkeyInputKind.Keyboard, key.ToString());
+        return !(ComponentDispatcher.IsThreadModal && _sequence.IsStart(address)) && _sequence.Handles(address);
     }
 
-    private void AddBinding(ContentAssetViewModel asset, ScriptHotkeyAction action, ScriptHotkeySettings hotkey)
+    internal bool IsListeningForStart(ContentAssetViewModel saved) => !_disposed && _sequence.HasStart(saved);
+
+    private void QueuePress(HotkeyAddress key)
     {
-        if (!hotkey.IsConfigured)
-            return;
-
-        var matchKey = ToMatchKey(hotkey);
-        if (!_bindings.TryAdd(matchKey, new ScriptHotkeyBinding(asset, action, Math.Max(1, hotkey.PressCount), hotkey.TriggerWindowMs)))
-            return;
-
-        var pressKey = new ScriptHotkeyPressKey(hotkey.InputKind, hotkey.Key);
-        int window = hotkey.TriggerWindowMs > 0 ? hotkey.TriggerWindowMs : 1000;
-        if (!_pressWindows.TryGetValue(pressKey, out int existing) || window > existing)
-            _pressWindows[pressKey] = window;
+        if (_triggerSuspendCount > 0 || !_sequence.HasKey(key)) return;
+        bool start = _sequence.IsStart(key);
+        if (start && ComponentDispatcher.IsThreadModal) return;
+        long modal = _modalEpoch;
+        long now = Environment.TickCount64;
+        PostToOwner(() =>
+        {
+            if (_triggerSuspendCount > 0 || start && (modal != _modalEpoch || ComponentDispatcher.IsThreadModal)) return;
+            _sequence.Press(key, now);
+            if (!_disposed && _sequence.HasPending && !_flushTimer.IsEnabled) _flushTimer.Start();
+        });
     }
 
-    private void HandlePress(ScriptHotkeyPressKey key)
+    // A letter bound to a script must not turn editor commands (e.g. Ctrl+S)
+    // into script starts. A stop always wins, even with a modifier held.
+    private bool AnotherModifierDown(int vk) =>
+        _pressedKeys.Count > 1 && _pressedKeys.Any(k => k != vk && k is
+            0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5);
+
+    private void KeyDown(int vk)
     {
-        if (_disposed || _triggerSuspendCount > 0)
-            return;
-
-        var now = DateTime.UtcNow;
-        var candidates = _bindings
-            .Where(pair => pair.Key.InputKind == key.InputKind && pair.Key.Key == key.Key)
-            .ToArray();
-        if (candidates.Length == 0)
-            return;
-
-        int windowMs = candidates.Max(pair => Math.Max(100, pair.Value.TriggerWindowMs));
-        var window = TimeSpan.FromMilliseconds(windowMs);
-
-        if (_pressStates.TryGetValue(key, out var state))
-        {
-            var pendingHigherCounts = candidates
-                .Where(pair => pair.Key.PressCount > state.Count)
-                .ToArray();
-            if (pendingHigherCounts.Length > 0)
-            {
-                int pendingWindowMs = pendingHigherCounts.Max(pair => Math.Max(100, pair.Value.TriggerWindowMs));
-                if (now - state.FirstPressAt >= TimeSpan.FromMilliseconds(pendingWindowMs))
-                {
-                    TryTriggerPressState(key, state, candidates, now, ignoreBindingWindow: true);
-                    state = new PressState(now, 0);
-                }
-            }
-            else if (now - state.FirstPressAt > window)
-            {
-                state = new PressState(now, 0);
-            }
-        }
-        else
-        {
-            state = new PressState(now, 0);
-        }
-
-        state = state with { Count = state.Count + 1 };
-        _pressStates[key] = state;
-
-        bool hasHigherPressCount = candidates.Any(pair => pair.Key.PressCount > state.Count);
-        if (hasHigherPressCount)
-            return;
-
-        TryTriggerPressState(key, state, candidates, now);
+        if (!_pressedKeys.Add(vk) || _triggerSuspendCount > 0) return;
+        var key = KeyInterop.KeyFromVirtualKey(vk);
+        var address = new HotkeyAddress(ScriptHotkeyInputKind.Keyboard, key.ToString());
+        // Decide before posting: the local command can close the asset page.
+        if (_sequence.IsStart(address) && _owner.IsActive &&
+            (AnotherModifierDown(vk) || _localCommand?.Invoke(key) == true)) return;
+        QueuePress(address);
     }
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -254,17 +184,14 @@ internal sealed class ScriptHotkeyService : IDisposable
         {
             if (nCode >= 0 && !_disposed)
             {
-                int message = wParam.ToInt32();
-                if (message is WM_KEYDOWN or WM_SYSKEYDOWN)
+                var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                if (info.dwExtraInfo != RuntimeExecutionInputContext.OutputTag)
                 {
-                    int vkCode = Marshal.ReadInt32(lParam);
-                    if (_pressedKeys.Add(vkCode) && _triggerSuspendCount == 0)
-                        PostToOwner(() => HandlePress(new ScriptHotkeyPressKey(ScriptHotkeyInputKind.Keyboard, KeyInterop.KeyFromVirtualKey(vkCode).ToString())));
-                }
-                else if (message is WM_KEYUP or WM_SYSKEYUP)
-                {
-                    int vkCode = Marshal.ReadInt32(lParam);
-                    _pressedKeys.Remove(vkCode);
+                    int message = wParam.ToInt32();
+                    if (message is WM_KEYDOWN or WM_SYSKEYDOWN)
+                        KeyDown(info.vkCode);
+                    else if (message is WM_KEYUP or WM_SYSKEYUP)
+                        _pressedKeys.Remove(info.vkCode);
                 }
             }
         }
@@ -280,19 +207,21 @@ internal sealed class ScriptHotkeyService : IDisposable
     {
         try
         {
-            if (nCode >= 0 && !_disposed)
+            int message = wParam.ToInt32();
+            if (nCode >= 0 && !_disposed && _triggerSuspendCount == 0 &&
+                message is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL)
             {
-                string? key = wParam.ToInt32() switch
+                var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                string? key = info.dwExtraInfo == RuntimeExecutionInputContext.OutputTag ? null : message switch
                 {
                     WM_LBUTTONDOWN => "Left",
                     WM_RBUTTONDOWN => "Right",
                     WM_MBUTTONDOWN => "Middle",
-                    WM_XBUTTONDOWN => GetXButton(lParam),
-                    WM_MOUSEWHEEL => GetWheelDirection(lParam),
+                    WM_XBUTTONDOWN => (short)(info.mouseData >> 16) == 1 ? "XButton1" : "XButton2",
+                    WM_MOUSEWHEEL => (short)(info.mouseData >> 16) > 0 ? "WheelForward" : "WheelBackward",
                     _ => null,
                 };
-                if (key is not null && _triggerSuspendCount == 0)
-                    PostToOwner(() => HandlePress(new ScriptHotkeyPressKey(ScriptHotkeyInputKind.Mouse, key)));
+                if (key is not null) QueuePress(new HotkeyAddress(ScriptHotkeyInputKind.Mouse, key));
             }
         }
         catch (Exception ex)
@@ -305,100 +234,8 @@ internal sealed class ScriptHotkeyService : IDisposable
 
     private void FlushReadyPresses()
     {
-        if (_disposed || _triggerSuspendCount > 0 || _pressStates.Count == 0)
-            return;
-
-        var now = DateTime.UtcNow;
-        var keysToRemove = new List<ScriptHotkeyPressKey>();
-
-        // Dispatching a command can synchronously refresh bindings or cancel queued presses.
-        foreach (var (pressKey, state) in _pressStates.ToArray())
-        {
-            if (!_pressStates.ContainsKey(pressKey)) continue;
-            var candidates = _bindings
-                .Where(pair => pair.Key.InputKind == pressKey.InputKind && pair.Key.Key == pressKey.Key)
-                .ToArray();
-            if (candidates.Length == 0)
-            {
-                keysToRemove.Add(pressKey);
-                continue;
-            }
-
-            var higherCountCandidates = candidates
-                .Where(pair => pair.Key.PressCount > state.Count)
-                .ToArray();
-            if (higherCountCandidates.Length > 0)
-            {
-                int higherWindowMs = higherCountCandidates.Max(pair => Math.Max(100, pair.Value.TriggerWindowMs));
-                if (now - state.FirstPressAt < TimeSpan.FromMilliseconds(higherWindowMs))
-                    continue;
-
-                TryTriggerPressState(pressKey, state, candidates, now, ignoreBindingWindow: true);
-                keysToRemove.Add(pressKey);
-                continue;
-            }
-
-            if (TryTriggerPressState(pressKey, state, candidates, now))
-            {
-                keysToRemove.Add(pressKey);
-                continue;
-            }
-
-            int pressWindowMs = _pressWindows.GetValueOrDefault(pressKey, 1000);
-            var pressWindow = TimeSpan.FromMilliseconds(Math.Max(100, pressWindowMs));
-
-            if (now - state.FirstPressAt >= pressWindow)
-                keysToRemove.Add(pressKey);
-        }
-
-        foreach (var key in keysToRemove)
-            _pressStates.Remove(key);
-    }
-
-    private bool TryTriggerPressState(
-        ScriptHotkeyPressKey key,
-        PressState state,
-        KeyValuePair<ScriptHotkeyMatchKey, ScriptHotkeyBinding>[] candidates,
-        DateTime now,
-        bool ignoreBindingWindow = false)
-    {
-        foreach (var (matchKey, binding) in candidates)
-        {
-            if (matchKey.PressCount != state.Count)
-                continue;
-
-            int bindingWindowMs = Math.Max(100, binding.TriggerWindowMs);
-            if (!ignoreBindingWindow && now - state.FirstPressAt > TimeSpan.FromMilliseconds(bindingWindowMs))
-                continue;
-
-            _pressStates.Remove(key);
-            if (binding.Action == ScriptHotkeyAction.Stop)
-            {
-                // A delayed one-press start may still be waiting for a possible
-                // second press. Stopping this script cancels that gesture too.
-                foreach (var pair in _bindings.Where(p => p.Value.Asset.Id == binding.Asset.Id &&
-                             p.Value.Action == ScriptHotkeyAction.Start))
-                    _pressStates.Remove(new ScriptHotkeyPressKey(pair.Key.InputKind, pair.Key.Key));
-            }
-            _onTrigger(new ScriptHotkeyTrigger(binding.Asset, binding.Action));
-            return true;
-        }
-
-        return false;
-    }
-
-    private static string GetXButton(IntPtr lParam)
-    {
-        var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-        int button = (short)(info.mouseData >> 16);
-        return button == 1 ? "XButton1" : "XButton2";
-    }
-
-    private static string GetWheelDirection(IntPtr lParam)
-    {
-        var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-        int delta = (short)(info.mouseData >> 16);
-        return delta > 0 ? "WheelForward" : "WheelBackward";
+        if (!_disposed && _triggerSuspendCount == 0) _sequence.Flush(Environment.TickCount64);
+        if (!_sequence.HasPending) _flushTimer.Stop();
     }
 
     private HookInstallResult InstallHooks(bool keyboardRequired, bool mouseRequired)
@@ -407,6 +244,9 @@ internal sealed class ScriptHotkeyService : IDisposable
             UninstallKeyboardHook();
         if (!mouseRequired)
             UninstallMouseHook();
+        if (!keyboardRequired && !mouseRequired) return HookInstallResult.None;
+        if ((!keyboardRequired || _keyboardHook != IntPtr.Zero) && (!mouseRequired || _mouseHook != IntPtr.Zero))
+            return new(new(keyboardRequired, keyboardRequired, 0), new(mouseRequired, mouseRequired, 0));
 
         IntPtr moduleHandle;
         try
@@ -455,8 +295,6 @@ internal sealed class ScriptHotkeyService : IDisposable
         UninstallMouseHook();
 
         _pressedKeys.Clear();
-        _pressStates.Clear();
-        _pressWindows.Clear();
     }
 
     private void UninstallKeyboardHook()
@@ -486,14 +324,14 @@ internal sealed class ScriptHotkeyService : IDisposable
             return;
 
         _triggerSuspendCount--;
-        if (_triggerSuspendCount == 0)
-            _pressStates.Clear();
+        if (_triggerSuspendCount == 0) CancelQueuedPresses();
     }
 
     internal void CancelQueuedPresses()
     {
         Interlocked.Increment(ref _inputEpoch);
-        _pressStates.Clear();
+        _sequence.Cancel();
+        _flushTimer.Stop();
     }
 
     private void PostToOwner(Action action)
@@ -525,16 +363,15 @@ internal sealed class ScriptHotkeyService : IDisposable
         }
     }
 
-    private static ScriptHotkeyMatchKey ToMatchKey(ScriptHotkeySettings hotkey) =>
-        new(hotkey.InputKind, hotkey.Key, Math.Max(1, hotkey.PressCount));
-
-    private sealed record ScriptHotkeyBinding(ContentAssetViewModel Asset, ScriptHotkeyAction Action, int PressCount, int TriggerWindowMs);
-
-    private sealed record PressState(DateTime FirstPressAt, int Count);
-
-    private readonly record struct ScriptHotkeyPressKey(ScriptHotkeyInputKind InputKind, string Key);
-
-    private readonly record struct ScriptHotkeyMatchKey(ScriptHotkeyInputKind InputKind, string Key, int PressCount);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT
+    {
+        public int vkCode;
+        public int scanCode;
+        public int flags;
+        public int time;
+        public IntPtr dwExtraInfo;
+    }
 
     private sealed class TriggerSuspension(ScriptHotkeyService owner) : IDisposable
     {

@@ -20,7 +20,11 @@ public sealed class InspectorProviderTests
         var provider = new InputNodeInspectorProvider();
 
         provider.Load(node, inspector);
-        inspector.Find("key")!.Value = "F3";
+        var key = inspector.Find("key")!;
+        Assert.IsTrue(key.IsEnum);
+        Assert.AreEqual("F2", key.SelectedOption);
+        Assert.IsTrue(key.Options.Any(o => o.Value == "F3"));
+        key.SelectedOption = "F3";
         inspector.Find("operation_mode")!.SelectedOption = nameof(PressReleaseMode.Click);
         inspector.Find("trigger_count")!.Value = "4";
         inspector.Find("trigger_interval")!.Value = "400";

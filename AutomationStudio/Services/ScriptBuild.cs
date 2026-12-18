@@ -92,7 +92,7 @@ internal sealed class PublishedWorkspace
         var rows = assets.ToArray();
         var model = GraphWorkspaceReadModel.Create(rows);
         var scripts = new Dictionary<string, ContentAssetViewModel>(StringComparer.Ordinal);
-        foreach (var group in rows.Where(a => a.Kind == ContentAssetKind.Script).GroupBy(a => a.Id, StringComparer.Ordinal))
+        foreach (var group in rows.Where(a => a.Kind == ContentAssetKind.Script && !a.IsPractice).GroupBy(a => a.Id, StringComparer.Ordinal))
         {
             if (group.Count() != 1 || string.IsNullOrWhiteSpace(group.Key)) continue;
             var source = group.First();
@@ -108,14 +108,17 @@ internal sealed class PublishedWorkspace
 
     internal ContentAssetViewModel? Find(string? id) => id is null ? null : _scripts.GetValueOrDefault(id);
 
+    // The switch gates global input, not the user's explicit decision to run a saved graph.
+    internal ContentAssetViewModel? Saved(ContentAssetViewModel? working) =>
+        working is { Kind: ContentAssetKind.Script, IsPractice: false } ? Find(working.Id) : null;
+
     internal ContentAssetViewModel? Enabled(ContentAssetViewModel? working) =>
-        working is { Kind: ContentAssetKind.Script, IsScriptEnabled: true } && Find(working.Id) is { IsScriptEnabled: true } saved
-            ? saved : null;
+        working?.IsScriptEnabled == true && Saved(working) is { IsScriptEnabled: true } saved ? saved : null;
 
     internal IEnumerable<ContentAssetViewModel> Bindings(IEnumerable<ContentAssetViewModel> working) =>
         working.Select(Enabled).OfType<ContentAssetViewModel>().DistinctBy(a => a.Id);
 
     internal GraphCompileResult? Prepare(ContentAssetViewModel saved) =>
-        _model is not null && ReferenceEquals(Find(saved.Id), saved) && saved.IsScriptEnabled
+        _model is not null && ReferenceEquals(Find(saved.Id), saved)
             ? ScriptBuild.Prepare(_model, saved.Id) : null;
 }

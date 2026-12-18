@@ -61,8 +61,10 @@ public sealed class RangeObservableCollection<T> : ObservableCollection<T>
         _suppressNotifications = true;
         try
         {
-            for (int i = 0; i < removeCount; i++)
-                Items.RemoveAt(0);
+            if (Items is List<T> list)
+                list.RemoveRange(0, removeCount);
+            else
+                for (int i = 0; i < removeCount; i++) Items.RemoveAt(0);
         }
         finally
         {

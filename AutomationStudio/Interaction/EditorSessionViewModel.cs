@@ -158,7 +158,7 @@ public sealed class EditorSessionViewModel : ObservableObject, IDisposable
 
     public void RefreshDirtyState()
     {
-        IsDirty = ContentAsset.IsDirty ||
+        IsDirty = ContentAsset.HasUnsavedChanges ||
                   GraphListItems.Concat(FunctionListItems).Any(item => item.IsDirty);
         IsCompileDirty = GraphListItems.Concat(FunctionListItems).Any(item => item.IsCompileDirty);
     }

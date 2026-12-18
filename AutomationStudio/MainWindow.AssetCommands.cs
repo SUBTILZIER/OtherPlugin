@@ -10,6 +10,7 @@ public partial class MainWindow
 {
     private void SaveGraphAs_Click(object sender, RoutedEventArgs e)
     {
+        if (!CommitEditorInputs() || !ActivateBrowserTarget("导出图表", allowLibrary: true)) return;
         var controller = _activeEditorSession is null
             ? _activeAssetController
             : GetSessionActiveAssetController(_activeEditorSession);
@@ -64,7 +65,8 @@ public partial class MainWindow
         {
             var graph = GraphListController.ReadGraphFile(path);
             GraphResources.ResolveImportedPaths(graph, path);
-            if (_activeContentAsset is null || _activeContentAsset.IsPractice)
+            // A browser import has no visible target graph. Create a separate asset instead of modifying a hidden tab.
+            if (AssetsMaximized || _activeContentAsset is null || _activeContentAsset.IsPractice)
             {
                 CreateAssetFromImportedGraph(graph, path);
                 return;
@@ -209,12 +211,13 @@ public partial class MainWindow
 
     private void ShowFinalCode_Click(object sender, RoutedEventArgs e)
     {
-        ShowFinalCodePreview();
+        if (ActivateBrowserTarget("查看伪代码", allowLibrary: true)) ShowFinalCodePreview();
     }
 
     private async Task RunActiveScriptFromToolbarAsync(Runtime.DebugLaunch? launch = null)
     {
         if (IsExecuting || _executionController.IsManualDebugRunning || _scriptRunManager.IsAnyHotkeyRunActive) return;
+        if (!CommitEditorInputs()) return;
         if (PreviewScript is { } preview)
         {
             OpenContentAsset(preview);

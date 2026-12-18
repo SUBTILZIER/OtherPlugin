@@ -9,15 +9,18 @@ namespace AutomationStudioWpf.Interaction;
 
 internal static class LogEntryDocumentRenderer
 {
-    public static Block CreateBlock(LogEntry entry, WpfRichTextBox owner)
+    // Keep copy-all and display prefixes identical, including the space before the message.
+    internal static string Prefix(LogEntry entry)
+    {
+        string level = $"[{LoggingModule.LevelLabel(entry.Level)}]";
+        return $"[{entry.Timestamp}] {level,-7} ";
+    }
+
+    public static Block CreateBlock(LogEntry entry, WpfRichTextBox owner, Dictionary<string, double>? widths = null)
     {
         var paragraph = new Paragraph { Foreground = LoggingModule.GetLevelBrush(entry.Level) };
-
-        // Reserve the same column for [INFO], [WARN] and [ERROR] in the log's
-        // monospace font. The original message and file log are not padded.
-        string level = $"[{LoggingModule.LevelLabel(entry.Level)}]";
-        string prefix = $"[{entry.Timestamp}] {level,-7} ";
-        ApplyIndent(paragraph, prefix, owner);
+        string prefix = Prefix(entry);
+        ApplyIndent(paragraph, prefix, owner, widths);
         paragraph.Inlines.Add(new Run(prefix));
 
         string[] lines = (entry.Message ?? string.Empty).ReplaceLineEndings("\n").Split('\n');
@@ -51,16 +54,20 @@ internal static class LogEntryDocumentRenderer
         window.DpiChanged += (_, _) => owner.Dispatcher.InvokeAsync(Update);
     }
 
-    private static void ApplyIndent(Paragraph paragraph, string prefix, WpfRichTextBox owner)
+    private static void ApplyIndent(Paragraph paragraph, string prefix, WpfRichTextBox owner, Dictionary<string, double>? widths = null)
     {
         // Display rounds each glyph advance; Ideal keeps fractional advances.
         // Measure in the actual host mode, including the space before the body.
-        var formatted = new FormattedText(
-            prefix, CultureInfo.CurrentUICulture, owner.FlowDirection,
-            new Typeface(owner.FontFamily, owner.FontStyle, owner.FontWeight, owner.FontStretch),
-            owner.FontSize, owner.Foreground, null, TextOptions.GetTextFormattingMode(owner),
-            VisualTreeHelper.GetDpi(owner).PixelsPerDip);
-        double indent = formatted.WidthIncludingTrailingWhitespace;
+        if (widths == null || !widths.TryGetValue(prefix, out double indent))
+        {
+            var formatted = new FormattedText(
+                prefix, CultureInfo.CurrentUICulture, owner.FlowDirection,
+                new Typeface(owner.FontFamily, owner.FontStyle, owner.FontWeight, owner.FontStretch),
+                owner.FontSize, owner.Foreground, null, TextOptions.GetTextFormattingMode(owner),
+                VisualTreeHelper.GetDpi(owner).PixelsPerDip);
+            indent = formatted.WidthIncludingTrailingWhitespace;
+            if (widths != null) widths[prefix] = indent;
+        }
         paragraph.Margin = new Thickness(indent, 0, 0, 0);
         paragraph.TextIndent = -indent;
     }

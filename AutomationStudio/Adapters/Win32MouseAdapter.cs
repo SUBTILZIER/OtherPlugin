@@ -233,7 +233,7 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
                 mouseData = data,
                 dwFlags = flags,
                 time = 0,
-                dwExtraInfo = IntPtr.Zero,
+                dwExtraInfo = RuntimeExecutionInputContext.OutputTag,
             },
         };
         if (SendInput(1, new[] { input }, Marshal.SizeOf<INPUT64>()) != 1)
