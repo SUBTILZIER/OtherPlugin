@@ -130,43 +130,38 @@ internal sealed class NumericInputAnalysis(GraphExecutionPlan plan)
         }
     }
 
+    // A connected numeric control cannot fall back to its old literal when
+    // the producer hasn't run. Keep availability and range checks in lockstep.
+    internal readonly record struct Control(string Label, int Minimum, int Maximum = int.MaxValue);
+
+    internal static Control? ControlFor(GraphRuntimeNode node, string pin) => (node.NodeKind, pin) switch
+    {
+        (NodeKind.Delay, "delay_ms") => new("等待时长", 0),
+        (NodeKind.ForLoop, "loop_count") => new("循环次数", 1),
+        (NodeKind.WhileLoop, "max_iterations") when node.WhileLoopMode != WhileLoopMode.Infinite =>
+            new("最大次数", 1),
+        (NodeKind.DoN, "limit") => new("放行次数", 0),
+        (NodeKind.WaitUntil, WaitInputs.Interval) => new("检测间隔", 10),
+        (_, WaitInputs.Timeout) when WaitInputs.IsWait(node.NodeKind) || node.NodeKind == NodeKind.WaitUntil =>
+            new("超时时间", 0),
+        (_, WaitInputs.Interval) when WaitInputs.IsWait(node.NodeKind) =>
+            new("检测间隔", WaitInputs.MinimumInterval(node.NodeKind)),
+        (NodeKind.FindImage or NodeKind.WaitImage or NodeKind.WaitImageDisappear, WaitInputs.Threshold) =>
+            new("相似度阈值", 1, 100),
+        _ => null
+    };
+
     public void CheckConsumer(GraphRuntimeNode node, ICollection<GraphValidationIssue> issues)
     {
         if (node.Disabled) return;
-        switch (node.NodeKind)
+        foreach (var wire in plan.Index.GetNonExecutionInputs(node.Id))
         {
-            case NodeKind.Delay:
-                Check("delay_ms", "等待时长", 0);
-                break;
-            case NodeKind.ForLoop:
-                Check("loop_count", "循环次数", 1);
-                break;
-            case NodeKind.WhileLoop when node.WhileLoopMode != WhileLoopMode.Infinite:
-                Check("max_iterations", "最大次数", 1);
-                break;
-            case NodeKind.WaitImage or NodeKind.WaitImageDisappear or NodeKind.WaitWindow:
-                Check(WaitInputs.Timeout, "超时时间", 0);
-                Check(WaitInputs.Interval, "检测间隔", WaitInputs.MinimumInterval(node.NodeKind));
-                if (node.NodeKind != NodeKind.WaitWindow) Check(WaitInputs.Threshold, "相似度阈值", 1, 100);
-                break;
-            case NodeKind.DoN:
-                Check("limit", "放行次数", 0);
-                break;
-            case NodeKind.WaitUntil:
-                Check(WaitInputs.Timeout, "超时时间", 0);
-                Check(WaitInputs.Interval, "检测间隔", 10);
-                break;
-            case NodeKind.FindImage:
-                Check(WaitInputs.Threshold, "相似度阈值", 1, 100);
-                break;
-        }
-
-        void Check(string pin, string label, int minimum, int maximum = int.MaxValue)
-        {
-            if (plan.Index.GetInputConnection(node.Id, pin) is not { } wire) return;
+            string pin = wire.TargetPinName;
+            if (ControlFor(node, pin) is not { } control) continue;
+            var (label, minimum, maximum) = control;
             Interval? known = Bounds(wire.SourceNodeId);
             if (known == null && FixedInput(node, pin) is double exact) known = new(exact, exact);
-            if (known is not { } range || range.Minimum >= minimum && range.Maximum <= maximum) return;
+            if (known is not { } range || range.Minimum >= minimum && range.Maximum <= maximum) continue;
             bool invalid = range.Maximum < minimum || range.Minimum > maximum;
             string message = $"「{node.Title}」{label}的来源为 {range}，" +
                 (invalid ? "超出" : "可能超出") + $"有效范围 {minimum}～{maximum}。请检查上游或使用「限制范围」。";

@@ -49,28 +49,31 @@ public partial class MainWindow
 
     private void LeaveShelf_Click(object sender, RoutedEventArgs e)
     {
+        using var scope = InBank(SourceBank(sender) ?? Bank(Drawer.Assets));
         ShowPersonalAssets();
         ContentBrowserListBox.Focus();
     }
 
-    private void DemoShelf_Click(object sender, RoutedEventArgs e) => BrowseLessons();
-    private void TrashShelf_Click(object sender, RoutedEventArgs e) => ShowShelf(true);
+    private void DemoShelf_Click(object sender, RoutedEventArgs e) => ShowShelf(false, sender);
+    private void TrashShelf_Click(object sender, RoutedEventArgs e) => ShowShelf(true, sender);
 
     internal string RestoreLessons()
     {
         if (IsExecuting) return "请在停止执行后操作。";
         _appSettings.HideDemoFolder = false;
         QueueLayoutSave();
-        RefreshShelfVisibility();
+        EachBank(RefreshShelfVisibility);
         return "已显示案例库 · 原版案例始终可用";
     }
 
-    private void ShowShelf(bool trash)
+    private void ShowShelf(bool trash, object? source = null)
     {
         if (IsExecuting || _isClosing) return;
+        var owner = SourceBank(source) ?? Bank(Drawer.Assets);
         SetAssetsMaximized(false);
         if (_focusMode) ToggleFocusMode();
         if (!Showing(Drawer.Assets)) OpenDrawer(Drawer.Assets);
+        using var scope = InBank(source == null ? Bank(Drawer.Assets) : owner);
         _showTrash = trash;
         _shelfGroup = -1;
         PersonalAssets.Visibility = Visibility.Collapsed;
@@ -82,11 +85,19 @@ public partial class MainWindow
             ReloadTrash();
         else
         {
+            ShelfStage.ItemsSource ??= new[] { "全部阶段", "递进课程" }.Concat(Course.Units.Select(l => l.Stage).Distinct()).ToArray();
+            ShelfDifficulty.ItemsSource ??= new[] { "全部难度", "入门", "基础", "进阶" };
+            ShelfStage.SelectedIndex = ShelfDifficulty.SelectedIndex = 0;
             for (int i = -1; i < Lessons.Groups.Length; i++)
             {
                 int group = i;
                 var category = ShelfAction(i < 0 ? "全部案例" : Lessons.Groups[i],
-                    () => { _shelfGroup = group; FilterShelf(); });
+                    () =>
+                    {
+                        _shelfGroup = group;
+                        if (group < 0) ShelfStage.SelectedIndex = ShelfDifficulty.SelectedIndex = 0;
+                        FilterShelf();
+                    });
                 category.HorizontalContentAlignment = HorizontalAlignment.Left;
                 category.Margin = new Thickness(0, 1, 0, 1);
                 category.Padding = new Thickness(10, 3, 5, 3);
@@ -142,6 +153,7 @@ public partial class MainWindow
         button.Click += (_, _) =>
         {
             if (IsExecuting) return;
+            using var scope = InBank(SourceBank(button) ?? Bank(Drawer.Assets));
             try { click(); }
             catch (Exception ex) { AssetFailure(ex); }
         };
@@ -190,6 +202,7 @@ public partial class MainWindow
             {
                 if (e.ClickCount != 2 || IsExecuting || FindAncestor<Button>(e.OriginalSource as DependencyObject) != null) return;
                 e.Handled = true;
+                using var scope = InBank(SourceBank(tile) ?? Bank(Drawer.Assets));
                 try { open(); }
                 catch (Exception ex) { AssetFailure(ex); }
             };
@@ -206,7 +219,16 @@ public partial class MainWindow
 
     private void ShelfQuery_Changed(object sender, TextChangedEventArgs e)
     {
-        if (LibraryShelf?.Visibility == Visibility.Visible) FilterShelf();
+        RefreshShelfFrom(sender);
+    }
+
+    private void ShelfFilter_Changed(object sender, SelectionChangedEventArgs e) => RefreshShelfFrom(sender);
+
+    private void RefreshShelfFrom(object sender)
+    {
+        if (SourceBank(sender) is not { } owner) return;
+        using var scope = InBank(owner);
+        if (LibraryShelf.Visibility == Visibility.Visible) FilterShelf();
     }
 
     private void FilterShelf()
@@ -232,17 +254,21 @@ public partial class MainWindow
         else
         {
             foreach (var lesson in Lessons.All.Where(l => (_shelfGroup < 0 || l.Group == _shelfGroup) &&
-                (l.Title + l.Goal + Lessons.Groups[l.Group] + l.Steps).Contains(term, StringComparison.OrdinalIgnoreCase)).OrderBy(l => l.Group))
+                (ShelfStage.SelectedIndex <= 0 || (ShelfStage.SelectedIndex == 1 ? l.Unit > 0 : l.Stage == ShelfStage.SelectedItem as string)) &&
+                (ShelfDifficulty.SelectedIndex <= 0 || l.Difficulty == ShelfDifficulty.SelectedItem as string) &&
+                l.Matches(term)).OrderBy(l => l.Unit > 0 ? -1 : l.Group))
             {
                 void Open() => OpenLesson(lesson, false);
-                AddShelfCard(lesson.Title, $"{Lessons.Groups[lesson.Group]}   ·   {lesson.Difficulty}", lesson.Goal, "Lessons",
+                string topic = lesson.Unit > 0 ? lesson.Stage : Lessons.Groups[lesson.Group];
+                string hint = lesson.Unit > 0 ? $"{lesson.Title}\n{lesson.Topics}\n{lesson.Goal}" : lesson.Goal;
+                AddShelfCard(lesson.Caption, $"{topic}   ·   {lesson.Difficulty}" + (lesson.HasLiveCopy ? "   ·   模拟" : ""), hint, "Lessons",
                     Open, ShelfAction("练习", Open, true), ShelfAction("讲解", () => HelpWindow().ReadLesson(lesson)),
                     ShelfAction("复制", () => OpenLesson(lesson, true)));
             }
             ShelfHeading.Text = $"演示案例   ·   {ShelfCards.Children.Count} 项   /   内置只读";
         }
         if (ShelfCards.Children.Count == 0)
-            ShelfCards.Children.Add(ShelfText(term.Length > 0 ? "没有匹配项。" : "回收站为空。", "EditorMutedTextBrush"));
+            ShelfCards.Children.Add(ShelfText(!_showTrash || term.Length > 0 ? "没有匹配项。" : "回收站为空。", "EditorMutedTextBrush"));
         ShelfScroll.ScrollToTop();
         var bank = Bank(Drawer.Assets);
         Dispatcher.InvokeAsync(() =>

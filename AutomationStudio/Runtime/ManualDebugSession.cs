@@ -1,4 +1,5 @@
 using AutomationStudioWpf.Graph;
+using AutomationStudioWpf.GraphCore;
 
 namespace AutomationStudioWpf.Runtime;
 
@@ -90,21 +91,19 @@ internal sealed class ManualDebugSession(DebugLaunch launch)
             if (!reachable.Add(id)) continue;
             foreach (var target in outgoing[id]) work.Enqueue(target);
         }
+        var reads = new DataInputReads(plan);
         foreach (var id in reachable)
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var inputs = new Queue<GraphRuntimeConnection>(plan.Index.GetNonExecutionInputs(id));
-            while (inputs.TryDequeue(out var input))
+            if (plan.Index.GetNode(id) is not { Disabled: false } node) continue;
+            foreach (var input in plan.Index.GetNonExecutionInputs(id))
             {
-                if (!seen.Add(input.SourceNodeId)) continue;
-                var source = plan.Index.GetNode(input.SourceNodeId);
-                if (source is not null && (source.NodeKind == NodeKind.Reroute || NodeTraits.IsPure(source.NodeKind)))
+                foreach (var wire in reads.Sources(input, includeConditional: true))
                 {
-                    foreach (var prior in plan.Index.GetNonExecutionInputs(source.Id)) inputs.Enqueue(prior);
-                    continue;
+                    if (DataInputReads.LoopTest(node, input.TargetPinName, wire)) continue;
+                    var source = plan.Index.GetNode(wire.SourceNodeId);
+                    if (id == first.Id || source is null || source.Disabled || !reachable.Contains(source.Id))
+                        return $"缺少上游「{source?.Title ?? wire.SourceNodeId}」的输出，请从更早的节点运行。";
                 }
-                if (id == first.Id || source is null || source.Disabled || !reachable.Contains(source.Id))
-                    return $"缺少上游「{source?.Title ?? input.SourceNodeId}」的输出，请从更早的节点运行。";
             }
         }
         return null;

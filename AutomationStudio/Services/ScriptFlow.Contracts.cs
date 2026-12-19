@@ -18,10 +18,10 @@ internal static partial class ScriptFlow
     {
         if (Prepared.TryGetValue(assets, out var verified) && ReferenceEquals(verified, main)) return null;
         if (main.Index.FirstNode(NodeKind.Start) is not { } start) return null;
-        if (!main.Index.HasJoins && assets.Functions.Count == 0 && assets.CustomEvents.Count == 0 &&
-            main.Nodes.Count < FlowSemantics.MaxChainSteps && main.Index.FirstNode(NodeKind.CustomEventCall) == null) return null;
-        var plans = assets.Functions.Values.Concat(assets.CustomEvents.Values.Select(e => e.Plan))
-            .Prepend(main).Distinct<GraphExecutionPlan>(ReferenceEqualityComparer.Instance).ToArray();
+        GraphExecutionPlan[] plans = assets.Functions.Count == 0 && assets.CustomEvents.Count == 0
+            ? [main]
+            : assets.Functions.Values.Concat(assets.CustomEvents.Values.Select(e => e.Plan))
+                .Prepend(main).Distinct<GraphExecutionPlan>(ReferenceEqualityComparer.Instance).ToArray();
         return NeedsStructuralWalk(main, plans, assets) ? CheckChains(main, assets, start.Id) : null;
     }
 
@@ -94,15 +94,40 @@ internal static partial class ScriptFlow
 
     private readonly record struct Site(GraphExecutionIndex Graph, string Node);
 
+    // An acyclic tree can still overflow a frame stack. These counts only
+    // trigger a path walk: a long series of completed blocks is not nesting.
+    // Calls start new block stacks; calls and returning jumps span graphs.
+    private static bool MayExceedLimits(IEnumerable<GraphExecutionPlan> plans)
+    {
+        int calls = 0, jumps = 0;
+        foreach (var plan in plans)
+        {
+            if (plan.Nodes.Count >= FlowSemantics.MaxChainSteps) return true;
+            int loops = 0, sequences = 0, forks = 0;
+            foreach (var node in plan.Nodes)
+            {
+                if (node.Disabled) continue;
+                if (IterationCatalog.IsLoop(node.NodeKind) && ++loops > FlowFrames.MaxDepth) return true;
+                if (node.NodeKind == NodeKind.Sequence && ++sequences > FlowFrames.MaxDepth) return true;
+                if (node.NodeKind == NodeKind.MultiThread && ++forks > FlowFrames.MaxParallelDepth) return true;
+                if (node.NodeKind == NodeKind.ToDo && node.ReturnAfterTarget && ++jumps > ReturnJump.MaxDepth) return true;
+                if (node.NodeKind is NodeKind.FunctionCall or NodeKind.CustomEventCall && ++calls > FlowCall.MaxDepth) return true;
+            }
+        }
+        return false;
+    }
+
     // A diamond is not a cycle. Walk from the real entry, not every
     // disconnected scratch node. Edges to a control port end that chain;
     // they never traverse the gate's normal output.
     private static bool NeedsStructuralWalk(GraphExecutionPlan main, IEnumerable<GraphExecutionPlan> plans,
         RuntimeAssetLibrary assets)
     {
-        if (assets.Functions.Count + assets.CustomEvents.Count > FlowCall.MaxDepth ||
-            plans.Any(p => p.Nodes.Count >= FlowSemantics.MaxChainSteps)) return true;
-        if (assets.Functions.Count == 0 && assets.CustomEvents.Count == 0 && !main.Index.HasJoins)
+        if (MayExceedLimits(plans)) return true;
+        // FlowCall.Resolve also resolves events in the caller itself when
+        // Execute(plan) supplies no library. Calls aren't ordinary wire joins.
+        if (assets.Functions.Count == 0 && assets.CustomEvents.Count == 0 && !main.Index.HasJoins &&
+            main.Index.FirstNode(NodeKind.CustomEventCall) == null)
             return false;
         var outgoing = new Dictionary<Site, List<Site>>();
         void Add(Site from, Site to)

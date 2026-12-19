@@ -442,7 +442,6 @@
         </Style>
         <Geometry x:Key="Glyph.Recycle">M2 5 H18 M7 5 V2 H13 V5 M4 5 L5 18 H15 L16 5 M8 8 V15 M12 8 V15</Geometry>
         <Geometry x:Key="Glyph.Help">M19 10 A9 9 0 1 1 1 10 A9 9 0 1 1 19 10 M7 7 Q7 4.8 10 4.8 C13.5 4.8 14 8 11 9.6 Q10 10.2 10 11.6 M10 14.5V15</Geometry>
-        <Geometry x:Key="Glyph.Lessons">M1 4L10 1L19 4L10 8Z M4 6V13Q10 18 16 13V6 M19 4V14</Geometry>
         <Style x:Key="ScriptEnableBadgeStyle" TargetType="CheckBox" BasedOn="{StaticResource ResponseSwitch}">
             <Setter Property="Visibility" Value="Collapsed"/>
             <Setter Property="Width" Value="101"/>
@@ -1043,7 +1042,9 @@
                 <Button DockPanel.Dock="Right" Content="另存到我的资产" Style="{StaticResource PrimaryAction}" Click="KeepPractice_Click"/>
                 <Button DockPanel.Dock="Right" Content="还原案例" Style="{StaticResource PlainAction}" Click="ResetPractice_Click"/>
                 <Button DockPanel.Dock="Right" Content="查看讲解" Style="{StaticResource PlainAction}" Click="CurrentLesson_Click"/>
-                <TextBlock Text="临时练习   ·   修改不进入用户资产，不响应全局快捷键。试跑仍会执行图中的真实动作。" FontSize="12"
+                <Button x:Name="NextLesson" DockPanel.Dock="Right" Content="下一课 ›" Style="{StaticResource PlainAction}" Click="CourseStep_Click"/>
+                <Button x:Name="PreviousLesson" DockPanel.Dock="Right" Content="‹ 上一课" Style="{StaticResource PlainAction}" Click="CourseStep_Click"/>
+                <TextBlock x:Name="PracticeInfo" FontSize="12"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
             </DockPanel>
         </Border>
@@ -1718,7 +1719,13 @@
                                 <ColumnDefinition/>
                             </Grid.ColumnDefinitions>
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,9,0">
-                                <StackPanel x:Name="ShelfCategories"/>
+                                <StackPanel>
+                                    <ComboBox x:Name="ShelfStage" Margin="0,0,2,4" Height="29" FontSize="12"
+                                              AutomationProperties.Name="按课程阶段筛选" SelectionChanged="ShelfFilter_Changed"/>
+                                    <ComboBox x:Name="ShelfDifficulty" Margin="0,0,2,8" Height="29" FontSize="12"
+                                              AutomationProperties.Name="按难度筛选" SelectionChanged="ShelfFilter_Changed"/>
+                                    <StackPanel x:Name="ShelfCategories"/>
+                                </StackPanel>
                             </ScrollViewer>
                             <DockPanel Grid.Column="1">
                                 <Grid DockPanel.Dock="Top" Margin="0,0,4,6">

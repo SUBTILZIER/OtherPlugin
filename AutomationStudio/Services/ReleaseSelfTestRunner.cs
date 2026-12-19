@@ -85,7 +85,7 @@ internal static class ReleaseSelfTestRunner
                     if (!build.Success || build.ReadModel?.ConfiguredPlan(script.Id).Success != true)
                         throw new InvalidDataException("演示案例无法通过依赖检查：" + lesson.Title);
                 }
-                if (keys.Count != 43 || Help.Handbook.Chapters.Length != 24)
+                if (keys.Count != 75 || Help.Course.Units.Length != 32 || Help.Handbook.Chapters.Length != 24)
                     throw new InvalidDataException("手册或演示案例不完整。");
                 return Task.CompletedTask;
             });
@@ -99,7 +99,7 @@ internal static class ReleaseSelfTestRunner
                     Interaction.NodePaletteController.MatchesFilter(d,">"));
                 if (Interaction.NodePaletteController.SearchResults(defs,">",ms).FirstOrDefault()?.NodeKind != NodeKind.IntegerGreater)
                     throw new InvalidDataException("毫秒引脚搜索 > 未命中整数大于。");
-                foreach (int id in new[] { 26, 28, 42 })
+                foreach (int id in new[] { 26, 28, 42, Help.Course.FirstId + 10 })
                 {
                     var fixture = Help.DemoLibrary.Preview(Help.Lessons.All.Single(l => l.Number == id));
                     var canvas = new GraphEditorService();
@@ -111,6 +111,7 @@ internal static class ReleaseSelfTestRunner
                         26 => ["794", "结束循环"],
                         28 => ["整数 497 · 浮点 497.0 · 两位 497.00"],
                         42 => ["3", "5", "3", "5", "满足条件，退出"],
+                        Help.Course.FirstId + 10 => ["5050"],
                         _ => throw new InvalidOperationException()
                     };
                     if (!result.Success || !capture.Entries.Select(e => e.Message).SequenceEqual(expected))
@@ -387,6 +388,31 @@ internal static class ReleaseSelfTestRunner
         if (!found || x != matchX || y != matchY)
             throw new InvalidOperationException($"找图结果错误：found={found}, x={x}, y={y}");
 
+        // Also validate the UI's actual packaged images and wiring, not just
+        // synthetic pixels. Never allow an action from a live-copy variant.
+        foreach (int unit in new[] { 24, 27, 30 })
+        {
+            var script = Help.DemoLibrary.Practice(Help.Course.Units.Single(l => l.Unit == unit));
+            var plan = new GraphExecutionPreflightService().Prepare(GraphCore.GraphWorkspaceReadModel.Create([script]), script.Id);
+            if (!plan.Success || plan.MainPlan!.Nodes.Any(n => n.NodeKind switch
+                {
+                    NodeKind.FindImage => n.ImageSearchSourceMode != ImageSearchSourceMode.ManualImage,
+                    NodeKind.Start or NodeKind.If or NodeKind.PrintLog or NodeKind.ForEachLoop or NodeKind.ForLoop
+                        or NodeKind.Delay or NodeKind.LoopBreak => false,
+                    _ => !NodeTraits.IsPure(n.NodeKind)
+                }))
+                throw new InvalidDataException($"第 {unit} 课不再是离线找图练习。");
+            using var capture = Logging.Logger.BeginCapture();
+            var run = new GraphRuntimeExecutor().Execute(plan.MainPlan!, testRoot, plan.AssetLibrary!, ct, new(new()));
+            string[] expected = unit switch
+            {
+                24 => ["模拟点击 (76, 87)"],
+                27 => ["模拟点击 (76, 87)", "模拟点击 (245, 165)", "模拟点击 (425, 242)", "处理 3 个"],
+                _ => ["主目标 (76, 87)"]
+            };
+            if (!run.Success || !capture.Entries.Select(e => e.Message).SequenceEqual(expected))
+                throw new InvalidDataException($"第 {unit} 课离线识别与预期不符：{run.Message}");
+        }
         return Task.CompletedTask;
     }
 

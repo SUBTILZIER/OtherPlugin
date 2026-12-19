@@ -68,7 +68,7 @@ internal static partial class ValueToolEvaluator
                     bool random = node.NodeKind == NodeKind.ArrayRandom;
                     int index = random ? context.Samples.Index(node.Id, data, data.Count) : Int("index");
                     if (random) Set("index", index);
-                    bool valid = data.IsValid(index) || node.NodeKind == NodeKind.ArrayInsert && index == data.Count;
+                    bool valid = ArrayToolCatalog.ValidIndex(node.NodeKind, index, data.Count);
                     Set("valid", valid);
                     if (node.NodeKind is NodeKind.ArrayRandom or NodeKind.ArrayGet)
                         return valid ? data[index] : null;

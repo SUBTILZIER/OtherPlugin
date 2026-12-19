@@ -26,6 +26,9 @@ internal static partial class ScriptFlow
     internal static string? KnownPath(GraphExecutionPlan plan, GraphRuntimeNode node) =>
         SelectedPath(plan, node, null);
 
+    internal static bool? WiredFlag(GraphExecutionPlan plan, GraphRuntimeNode node, string pin) =>
+        plan.Index.HasInputConnection(node.Id, pin) ? ConstantFlag(plan, node, pin) : null;
+
     internal static long? KnownLoopCount(GraphExecutionPlan plan, GraphRuntimeNode node) =>
         PathAnalysis.LoopCount(plan, node, out _, out _);
 

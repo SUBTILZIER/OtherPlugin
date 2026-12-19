@@ -24,6 +24,7 @@ public partial class HelpCenter : Window
     private readonly AutomationStudioWpf.Nodes.NodeRegistry _nodes = AutomationStudioWpf.Nodes.NodeRegistry.CreateDefault();
     private readonly Stack<Action> _back = new();
     private readonly Dictionary<int, GraphFileModel> _graphs = [];
+    private readonly Dictionary<int, HashSet<string>> _liveNodes = [];
     private readonly List<(Button Item, string Section)> _nav = [];
     private Action? _current;
     private bool _navigating, _searching;
@@ -43,6 +44,7 @@ public partial class HelpCenter : Window
         AddNav("帮助首页", "Workflow", Home);
         NavLabel("学习");
         AddNav("新手手册", "List", Manual);
+        AddNav("递进课程", "Lessons", CourseIndex);
         AddNav("演示案例", "Folder", Examples);
         AddNav("节点百科", "Component", Nodes);
         NavLabel("参考");
@@ -293,6 +295,11 @@ public partial class HelpCenter : Window
     private void Work(Action action)
     {
         action();
+        ReturnToEditor();
+    }
+
+    private void ReturnToEditor()
+    {
         if (_wideBounds is null) WindowState = WindowState.Minimized;
         _host.Activate();
     }
@@ -340,13 +347,13 @@ public partial class HelpCenter : Window
         Tile("Folder", "NodeEntryBrush", "演示案例", $"{Lessons.All.Length} 个案例 · 查看接线与预期结果", Examples);
         Tile("Component", "NodeLogicBrush", "节点百科", $"{NodePresentationCatalog.All.Count} 种节点 · 输入、输出和用法", Nodes);
         Put(tiles);
-        Section("先试试这三个案例");
-        foreach (int i in new[] { 7, 1, 17 }) LessonLink(Example(i));
+        CourseEntry();
     });
 
     private void Manual() => Navigate("新手手册", "", () =>
     {
         Heading("新手手册", "按顺序练习，或直接跳到遇到问题的章节。");
+        Put(Row("边做边学 · 递进课程", "从第一条日志开始，逐步搭出完整脚本。", CourseIndex, $"{Course.Units.Length} 课"));
         foreach (var c in Handbook.Chapters)
             Put(Row($"{c.Number:00}    {c.Title}", c.Goal, () => ReadChapter(c), Done(c.Key) ? "已学完" : ""));
     });
@@ -382,11 +389,35 @@ public partial class HelpCenter : Window
     });
 
     private void LessonLink(Lesson l) =>
-        Put(Row(l.Title, l.Goal, () => ReadLesson(l), Done(l.Key) ? "已练习" : l.Difficulty, "ArrowUpRight"));
+        Put(Row(l.Caption, l.Goal, () => ReadLesson(l), Done(l.Key) ? "已练习" : l.Difficulty, "ArrowUpRight"));
+
+    private void CourseEntry()
+    {
+        int count = Course.Units.Count(l => Done(l.Key));
+        Section($"递进课程    ·    已练习 {count} / {Course.Units.Length}");
+        var next = Course.Units.FirstOrDefault(l => !Done(l.Key));
+        if (next != null)
+            Put(Row(next.Caption, next.Goal, () => ReadLesson(next), count == 0 ? "从这里开始" : "继续练习", "Run"));
+        Put(Row("查看四阶段课程", "基础编程 → 逻辑训练 → 日常脚本 → 综合实战", CourseIndex));
+    }
+
+    internal void CourseIndex() => Navigate("递进课程", "", () =>
+    {
+        int count = Course.Units.Count(l => Done(l.Key));
+        Heading("递进课程", $"已练习 {count} / {Course.Units.Length}    ·    先读注释，预测结果，再试跑验证。每课可以单独打开。");
+        Put(Box(Text("日常脚本默认使用样本和日志演示。实操副本需要单独创建，不会自动运行。", 13, Accent),
+            "EditorSectionHeaderAccentBrush", 12));
+        foreach (var group in Course.Units.GroupBy(l => l.Stage))
+        {
+            Section($"{group.Key}    ·    {group.Count(l => Done(l.Key))} / {group.Count()}");
+            foreach (var lesson in group) LessonLink(lesson);
+        }
+    });
 
     internal void Examples() => Navigate("演示案例", "", () =>
     {
         Heading("演示案例", $"{Lessons.All.Length} 个案例，内置原版只读。练习可编辑；要留存改动，请另存到我的资产。");
+        Put(Row("按课程顺序学习", "从第一课入门，也可以直接选日常脚本。", CourseIndex, $"{Course.Units.Length} 课"));
         Put(Actions(("浏览内置案例库", () => Work(_host.BrowseLessons)), ("显示内置入口", () => Notify(_host.RestoreLessons()))));
         var grid = new UniformGrid { Columns = 2, Margin = new Thickness(-5, 8, -5, 0) };
         for (int i = 0; i < Lessons.Groups.Length; i++)
@@ -428,7 +459,8 @@ public partial class HelpCenter : Window
     {
         var model = GraphOf(lesson);
         var panel = new StackPanel();
-        panel.Children.Add(Text("主事件图   ·   点击节点定位到画布", 12, Muted));
+        var bar = new DockPanel();
+        panel.Children.Add(bar);
         // Keep the original spatial order. Compress empty gaps, not the node labels.
         var canvas = new Canvas { Margin = new Thickness(0, 12, 0, 4) };
         var boxes = new Dictionary<string, Rect>();
@@ -438,12 +470,37 @@ public partial class HelpCenter : Window
         foreach (var n in model.Nodes.OrderBy(n => n.X).ThenBy(n => n.Y))
         {
             bool route = models[n.Id] is RerouteNodeViewModel;
-            var rect = new Rect(6 + (n.X - minX) * .58, 6 + (n.Y - minY) * .48, route ? 10 : 120, route ? 10 : 38);
-            while (boxes.Values.Any(b => Rect.Inflate(b, 4, 6).IntersectsWith(rect))) rect.Y += 54;
+            var rect = new Rect(24 + (n.X - minX) * .58, 24 + (n.Y - minY) * .48, route ? 10 : 120, route ? 10 : 38);
+            while (boxes.Values.Any(b => Rect.Inflate(b, 16, 14).IntersectsWith(rect))) rect.Y += 60;
             boxes[n.Id] = rect;
         }
-        canvas.Width = boxes.Values.Max(b => b.Right) + 6;
-        canvas.Height = boxes.Values.Max(b => b.Bottom) + 6;
+        canvas.Width = boxes.Values.Max(b => b.Right) + 24;
+        canvas.Height = boxes.Values.Max(b => b.Bottom) + 24;
+        var notes = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        // Project actual membership onto compact boxes. Keep labels outside the
+        // scaled view so the instructions are readable even on the narrow panel.
+        var frames = model.Frames ?? [];
+        foreach (var frame in frames.OrderByDescending(f => frames.Count(f.Includes)))
+        {
+            var bounds = Rect.Empty;
+            foreach (var n in models.Values)
+                if (n is not null && frame.Includes(n)) bounds.Union(boxes[n.Id]);
+            if (!bounds.IsEmpty)
+            {
+                double padding = 6 + Math.Min(3, frames.Count(frame.Includes)) * 5;
+                bounds.Inflate(padding, padding);
+                var outline = new Border { Width = bounds.Width, Height = bounds.Height, CornerRadius = new CornerRadius(7),
+                    BorderThickness = new Thickness(1.5), Opacity = .85, IsHitTestVisible = false };
+                outline.SetResourceReference(BorderBrushProperty, GraphFrames.Brushes[frame.Tone]);
+                Canvas.SetLeft(outline, bounds.Left);
+                Canvas.SetTop(outline, bounds.Top);
+                canvas.Children.Add(outline);
+            }
+            var label = new Border { BorderThickness = new Thickness(3,0,0,0), Margin = new Thickness(0,6,12,0),
+                Padding = new Thickness(7,0,0,0), Child = Text(frame.Text, 12.5, Body) };
+            label.SetResourceReference(BorderBrushProperty, GraphFrames.Brushes[frame.Tone]);
+            notes.Children.Add(label);
+        }
         foreach (var wire in model.Connections)
         {
             if (!boxes.TryGetValue(wire.SourceNodeId, out var s) || !boxes.TryGetValue(wire.TargetNodeId, out var t)) continue;
@@ -509,23 +566,66 @@ public partial class HelpCenter : Window
         }
         // Keep the last branch visible as well: measuring a Viewbox inside an
         // auto-scrollable horizontal axis gave it infinite width.
-        panel.Children.Add(new Viewbox
+        var overview = new Viewbox
         {
             Child = canvas, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
             MaxHeight = 225, HorizontalAlignment = HorizontalAlignment.Left
-        });
+        };
+        var diagram = new ScrollViewer { Content = overview, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var toggle = new Button { Content = "放大接线图", Style = (Style)FindResource("PlainAction") };
+        toggle.Click += (_, _) =>
+        {
+            bool full = diagram.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled;
+            diagram.HorizontalScrollBarVisibility = diagram.VerticalScrollBarVisibility =
+                full ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            diagram.MaxHeight = full ? 380 : double.PositiveInfinity;
+            overview.MaxHeight = full ? double.PositiveInfinity : 225;
+            overview.Stretch = full ? Stretch.None : Stretch.Uniform;
+            toggle.Content = full ? "适应宽度" : "放大接线图";
+        };
+        DockPanel.SetDock(toggle, Dock.Right);
+        bar.Children.Add(toggle);
+        bar.Children.Add(Text("主事件图   ·   点击节点定位到画布", 12, Muted));
+        panel.Children.Add(diagram);
+        panel.Children.Add(notes);
+        foreach (var note in model.Nodes.Select(n => n.Annotation?.Text).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct())
+            panel.Children.Add(Text("提示 · " + note, 12.5, Muted));
         Put(Box(panel, "EditorCanvasGridBackgroundBrush"));
     }
 
-    internal void ReadLesson(Lesson l) => Navigate("演示案例", Lessons.Groups[l.Group] + "   /   " + l.Difficulty, () =>
+    internal void ReadLesson(Lesson l) => Navigate(l.Unit > 0 ? "递进课程" : "演示案例",
+        (l.Unit > 0 ? l.Stage : Lessons.Groups[l.Group]) + "   /   " + l.Difficulty, () =>
     {
-        Heading(l.Title, l.Goal);
-        Put(Actions(("打开临时练习", () => Open(l)), ("复制到我的脚本", () => Open(l, true)), ("同类案例", () => Group(l.Group))));
+        Heading(l.Caption, l.Goal);
+        if (l.Unit > 0)
+        {
+            Put(Text(l.Topics, 13, Accent, true));
+            if (l.HasLiveCopy) Put(Text("默认模拟 · 原版不执行桌面操作。需要真实动作时，请在下方另建实操副本。", 12, Muted));
+        }
+        Put(Actions((l.HasLiveCopy ? "打开模拟练习" : "打开临时练习", () => Open(l)), ("复制到我的脚本", () => Open(l, true)),
+            ("同类案例", () => Group(l.Group))));
         Diagram(l);
         Section("跟着做");
         Steps(l.Steps.Split('|'));
         Put(Box(Text("预期结果\n" + l.Expected, 14, "StudioPositiveBrush", true), "StudioPositiveFillBrush", 14));
         Put(Text("排查提示　" + l.Tip, 13, Muted));
+        if (l.Unit > 0)
+        {
+            Section("自己改一改");
+            Put(Box(Text(l.Challenge, 14, Ink), "EditorSectionHeaderAccentBrush", 12));
+            if (l.HasLiveCopy)
+            {
+                Put(Row("创建实操副本…", l.LiveNotice + " 副本从原版创建，不覆盖当前练习。", () =>
+                {
+                    if (_host.CreateLiveCopy(l, this)) ReturnToEditor();
+                }, "需确认"));
+            }
+            var nav = Actions((Done(l.Key) ? "标为未练习" : "标记已练习", () => Complete(l.Key)), ("课程目录", CourseIndex));
+            if (l.Unit > 1) nav.Children.Add(Btn("上一课", () => ReadLesson(Course.Units[l.Unit - 2])));
+            if (l.Unit < Course.Units.Length) nav.Children.Add(Btn("下一课  →", () => ReadLesson(Course.Units[l.Unit])));
+            Put(nav);
+        }
         Section("节点与接线");
         var model = GraphOf(l);
         var editor = new GraphEditorService();
@@ -546,7 +646,7 @@ public partial class HelpCenter : Window
             Put(Row(NodeName(n), NodeGuide.Explain(kind) +
                 (sources.Length == 0 ? "" : "\n" + string.Join("\n", sources)), () => ReadNode(kind, node), "节点说明"));
         }
-        Put(Actions((Done(l.Key) ? "标为未练习" : "标记已练习", () => Complete(l.Key)), ("返回案例库", Examples)));
+        if (l.Unit == 0) Put(Actions((Done(l.Key) ? "标为未练习" : "标记已练习", () => Complete(l.Key)), ("返回案例库", Examples)));
     });
 
     private void Nodes() => Navigate("节点百科", "", () =>
@@ -612,11 +712,20 @@ public partial class HelpCenter : Window
                 Section("用法示例");
                 Put(Box(Text(NodeGuide.Sample(kind), 14), "EditorPanelBackgroundBrush"));
             }
-            var related = Lessons.All.Where(l => GraphOf(l).Nodes.Any(n => n.NodeTypeKey == spec.TypeKey)).ToArray();
+            var related = Lessons.All.Where(l => GraphOf(l).Nodes.Any(n => n.NodeTypeKey == spec.TypeKey) ||
+                l.HasLiveCopy && LiveNodes(l).Contains(spec.TypeKey)).ToArray();
             if (related.Length > 0) Section("关联案例");
             foreach (var l in related) LessonLink(l);
             Put(Row("浏览全部节点", "", Nodes));
         });
+    }
+
+    private HashSet<string> LiveNodes(Lesson lesson)
+    {
+        if (_liveNodes.TryGetValue(lesson.Number, out var kinds)) return kinds;
+        var sample = CourseExamples.Build(lesson.Number, live: true, preview: true);
+        return _liveNodes[lesson.Number] = sample.EventGraphs.Concat(sample.Functions)
+            .SelectMany(g => g.Graph.Nodes).Select(n => n.NodeTypeKey).ToHashSet();
     }
 
     private void Shortcuts() => Navigate("快捷键", "", () =>
@@ -705,9 +814,9 @@ public partial class HelpCenter : Window
                 Put(Row(c.Title, c.Goal, () => ReadChapter(c), "手册"));
                 count++;
             }
-            foreach (var l in Lessons.All.Where(l => Match(l.Title + l.Goal + l.Expected + l.Steps + l.Tip + Lessons.Groups[l.Group])))
+            foreach (var l in Lessons.All.Where(l => l.Matches(term)))
             {
-                Put(Row(l.Title, l.Goal, () => ReadLesson(l), "案例"));
+                Put(Row(l.Caption, l.Goal, () => ReadLesson(l), "案例"));
                 count++;
             }
             foreach (var n in NodePresentationCatalog.All.Where(n =>

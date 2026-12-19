@@ -65,6 +65,11 @@ internal static partial class Program
                 return 0;
             }
             Capture(window, "FirstLaunch");
+            if (args.Contains("--courses"))
+            {
+                CheckCourses(window);
+                return 0;
+            }
             if (args.Contains("--loops"))
             {
                 CheckLoopSampling(window);

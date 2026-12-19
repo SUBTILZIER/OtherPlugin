@@ -7,7 +7,7 @@ namespace AutomationStudioWpf.Help;
 
 /// <summary>Real editable graphs; never generate these in a personal workspace
 /// on startup. All examples use local data and log output only.</summary>
-internal sealed class BlueprintExercises
+internal sealed partial class BlueprintExercises
 {
     private readonly GraphEditorService _graph = new();
     private readonly NodeFactory _factory = new();

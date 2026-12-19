@@ -379,6 +379,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         EditorActionToolbarGroup.Visibility = hasEditor || IsExecuting ? Visibility.Visible : Visibility.Collapsed;
         RunOptionsButton.Visibility = RunGraphButton.Visibility = script && !IsExecuting ? Visibility.Visible : Visibility.Collapsed;
         PracticeStrip.Visibility = !AssetsMaximized && !_focusMode && _activeContentAsset?.IsPractice == true ? Visibility.Visible : Visibility.Collapsed;
+        if (PracticeStrip.Visibility == Visibility.Visible) RefreshCourseStrip();
         PracticeStrip.IsEnabled = !IsExecuting;
         RunGraphButton.IsEnabled = script && !IsExecuting;
         RunGraphButton.ToolTip = $"试跑当前编辑版本一次（真实执行），不使用循环设置。Esc 停止。    {ShortcutText(Interaction.EditorShortcutAction.TrialRun)}";

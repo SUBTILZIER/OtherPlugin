@@ -136,10 +136,13 @@ public partial class MainWindow
         surface.NodeBasicsPanel.Visibility = Visibility.Collapsed;
         if (asset.IsPractice)
         {
+            var lesson = Help.Lessons.All.FirstOrDefault(l => l.Key == asset.PracticeKey);
             surface.ScriptPropertiesSummaryHost.Content = new System.Windows.Controls.TextBlock
             {
                 Text = "临时练习\n\n可编辑并试跑，默认不保存、不监听热键。\n使用顶部「另存到我的资产」可保留当前改动。\n\n" +
-                    Help.Lessons.All.FirstOrDefault(l => l.Key == asset.PracticeKey)?.Goal,
+                    (lesson is { Unit: > 0 } ? $"{lesson.Caption}\n{lesson.Goal}\n\n" +
+                        string.Join("\n", lesson.Steps.Split('|').Select((s,i) => $"{i + 1}. {s}")) +
+                        $"\n\n预期结果\n{lesson.Expected}\n\n自己改一改\n{lesson.Challenge}" : lesson?.Goal),
                 TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 24, Margin = new Thickness(12)
             };
         }

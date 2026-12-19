@@ -8,6 +8,10 @@
 
 ## 大纲 / 索引
 
+- 1.9.0：课程的显示序号是 Lesson.Unit，持久化键仍为 Lesson.Key。0～23 沿用内嵌包，24～42 沿用原生成图；LegacyLessonNotes 只装饰预览和新建副本，不动 LessonUpgrade 用来识别 1.6.0 的 Reference。43～74 在 Course.Units 注册，用 BlueprintExercises 生成独立练习，禁止在启动时写进个人库。帮助预览不解包到用户目录，模拟图不含真实桌面操作；实操必须另建、确认、默认关闭热键。CourseTests、CourseLiveTests、EditorSmoke --courses 以及离线包自测分别检查实际输出、模拟设备、双栏交互和内置图片。
+- 多线程在各自的变量快照上工作，汇合时发布的是成功分支的节点输出，不会写回变量。第 31 课接 SET 的值出口而不是重新 GET，正常、异常两个方向都要测。帮助页跨窗口操作要先 CommitEditorInputs 再创建副本；面板事件用 SourceBank 确定来源，恢复演示入口用 EachBank。
+- GraphCore.DataInputReads 为实际输入使用情况的共用判断：必读、动态决定、未使用。检查、运行与单步必须区分格式化保留线、选择节点未选支、数组索引、固定种子、等待与图像参数。FlowFrames 的深度常量和 ScriptFlow.NeedsStructuralWalk 共用；超过节点数时先走路径分析，不能按节点总数拒绝。裸计划也要检查同图事件递归。全览缩放低于 70% 时隐藏引脚字面量是正常显示策略，测试编辑前先恢复详细视图。
+
 - 1.8.9：ScriptFlow 在每个执行帧对「节点、入口、完整状态」构建有向图，按 DFS 完成顺序反向划分强连通分量。没有出口的分量在动作前报错，动态出口只检查分量内部边的输入与持有；普通菱形合流、只在退出时输入和有界 DoN 不当作无限输入。FlowFrames、ReturnJump 与 FlowCall 统一结构帧限制，ToDo 的已知名称/编号分别约束候选。必须检查的控制流若超出预算，不能默许执行。入口校验按计划与库对象的身份复用，运行中对实际重复输入再次核对证明。
 - 只对可达执行路径建立输入摘要。ScriptFlow.Projection 不裁掉并行可写区域、命令口、跳转或观察点；随机多路门控只在目标节点和目标入口同时相同的情况下合并等效转移。NumericInputAnalysis.FixedInput 只使用验证通过的确定数值，不执行随机查询。回归涵盖 ControlFlowParityTests.WireCycles、FrameScope 和跨帧退出。
 - 随机流按分支逻辑检查点推进，样本与游标使用同一仲裁；失败撤回未提交样本，已消耗进度单独处理。用 ParallelSampleScopeTests 对照端口交换、分化后合流和嵌套失败。ScriptRunManager.StopTarget 按本次启动票据区分终止手势；输入焦点切换只取消文本启动。检查 --hotkey-lifetime 及窄屏 250% 变量拖动，保留占用位置反例。

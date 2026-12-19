@@ -18,10 +18,14 @@ internal static partial class Program
         bool LogShows(string text) => Visuals<RichTextBox>(w).Any(log => log.IsVisible &&
             new System.Windows.Documents.TextRange(log.Document.ContentStart, log.Document.ContentEnd).Text.Contains(text));
         w.WindowState = WindowState.Normal;
-        w.Width = 1840;
-        w.Height = 1030;
-        foreach (var theme in new[] { AppThemeMode.Light, AppThemeMode.Dark })
+        // Exercise a runner-sized window even on a large development desktop.
+        foreach (var (theme, width, height) in new[]
         {
+            (AppThemeMode.Light, 1840, 1030), (AppThemeMode.Dark, 1000, 696)
+        })
+        {
+            w.Width = width;
+            w.Height = height;
             AppThemeService.Apply(new AppSettings { ThemeMode = theme });
             w.OpenLesson(Lessons.All.Single(l => l.Number == 26), false);
             Idle(w);
@@ -34,12 +38,25 @@ internal static partial class Program
             context.SelectNode(logic);
             context.FitGraphToView();
             Idle(w);
+            // Fit can deliberately hide pin values on small displays. Verify
+            // the data independently, then edit in the detailed view.
+            var aPin = logic.FindPin("a")!;
+            var bPin = logic.FindPin("b")!;
+            Require(aPin.HasConnection && !aPin.ShowsLiteral && !bPin.HasConnection && bPin.ShowsLiteral && bPin.LiteralText == "500",
+                "Input defaults do not track connections");
             var card = Visuals<Border>(surface.GraphViewport).Single(b => b.Name == "NodeCard" && b.DataContext == logic);
+            var chip = Visuals<Border>(card).Single(b => b.Name == "DefaultValueChip" && b.DataContext == bPin);
+            if (surface.CompactGraph)
+            {
+                Require(!chip.IsVisible, "Compact graph should hide inline literals");
+                context.CanvasPanZoomController.ResetZoom();
+                surface.RevealNode(logic);
+                Idle(w);
+            }
             var glyph = Visuals<TextBlock>(card).Single(t => t.Name == "ExpressionGlyph");
             Require(glyph.IsVisible && glyph.Text == ">" && Math.Abs(card.ActualHeight - logic.Height) < 1, "Wrong operator card");
-            var chip = Visuals<Border>(card).Single(b => b.Name == "DefaultValueChip" && b.DataContext == logic.FindPin("b"));
-            Require(chip.IsVisible && !logic.FindPin("a")!.ShowsLiteral && logic.FindPin("b")!.LiteralText == "500",
-                "Input defaults do not track connections");
+            Require(!surface.CompactGraph && chip.IsVisible && bPin.LiteralText == "500",
+                $"Missing threshold editor at {w.ActualWidth}x{w.ActualHeight}, zoom={context.CanvasPanZoomController.ZoomLevel:P0}");
             Capture(w, "Threshold" + theme);
             surface.ShowQuickEdit(logic, chip, "500", "b");
             surface.QuickValueBox.Text = "500.5";

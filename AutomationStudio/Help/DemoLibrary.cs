@@ -12,8 +12,12 @@ internal static class DemoLibrary
 
     internal static GraphFileModel Preview(Lesson lesson)
     {
-        if (lesson.Number >= 24) return BuildExercise(lesson.Number).EventGraphs[0].Graph;
-        return Read(lesson).Manifest.Assets[0].EventGraphs[0].Graph;
+        if (lesson.Unit > 0) return CourseExamples.Build(lesson.Number, preview: true).EventGraphs[0].Graph;
+        var graph = lesson.Number < 24
+            ? Read(lesson).Manifest.Assets[0].EventGraphs[0].Graph
+            : BuildExercise(lesson.Number).EventGraphs[0].Graph;
+        LegacyLessonNotes.Apply(lesson.Number, graph);
+        return graph;
     }
 
     private static ImportedProject Read(Lesson lesson)
@@ -54,6 +58,8 @@ internal static class DemoLibrary
         }
         else source = BuildExercise(lesson.Number);
 
+        foreach (var item in source.EventGraphs.Concat(source.Functions))
+            LegacyLessonNotes.Apply(lesson.Number, item.Graph);
         source.Name = lesson.Title;
         source.RunSettings = new ScriptRunSettings();
         source.IsScriptEnabled = false;
@@ -62,6 +68,7 @@ internal static class DemoLibrary
 
     private static ContentAssetViewModel BuildExercise(int number, bool legacy = false)
     {
+        if (number >= Course.FirstId) return CourseExamples.Build(number);
         var asset = new ContentAssetViewModel { Kind = ContentAssetKind.Script };
         var main = GraphStructureNormalizer.CreateMainEventGraph("主事件图");
         asset.EventGraphs.Add(main);

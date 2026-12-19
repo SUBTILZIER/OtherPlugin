@@ -129,23 +129,19 @@ public sealed class GraphValidator
         ValidateConnectionMultiplicity(plan, issues);
         ValidateMultiThreadNodes(plan, issues);
         ValidateVariables(plan, issues);
+        var reads = new DataInputReads(plan);
         foreach (var edge in plan.Connections.Where(e => e.SourcePinKind == PinKind.Array && ArrayKinds.IsTyped(e.TargetPinKind)))
         {
-            var origin = edge;
-            for (int i=0; i<256 && plan.Index.GetNode(origin.SourceNodeId)?.NodeKind == NodeKind.Reroute; i++)
-            {
-                if (plan.Index.GetInputConnection(origin.SourceNodeId,"in") is not { } upstream) break;
-                origin = upstream;
-            }
-            var kind = ArrayKinds.Contract(plan.Index.GetNode(origin.SourceNodeId)?.NodeKind, origin.SourcePinName,origin.SourcePinKind);
+            var origin = reads.Origin(edge);
+            var kind = ArrayKinds.Contract(plan.Index.GetNode(origin.SourceNodeId)?.NodeKind, origin.SourcePinName, origin.SourcePinKind);
             if (ArrayKinds.IsTyped(kind) && kind != edge.TargetPinKind)
                 issues.Add(Error($"数组类型不匹配：{VariableBinding.TypeLabel(kind)} → {VariableBinding.TypeLabel(edge.TargetPinKind)}。") with { NodeId = edge.TargetNodeId });
         }
-        var analysis = new NumericInputAnalysis(plan);
+        var analysis = reads.Numbers;
         ValidateToDoTargets(plan, issues);
-        IterationValidation.Check(plan, analysis, issues);
+        IterationValidation.Check(plan, reads, issues);
         CheckParallelReentry(plan, issues);
-        ConditionRoutes.Check(plan, issues);
+        ConditionRoutes.Check(plan, reads, issues);
         foreach (var node in plan.Nodes)
         {
             if (!node.Disabled && node.NodeKind is NodeKind.MouseClick or NodeKind.MouseMove &&

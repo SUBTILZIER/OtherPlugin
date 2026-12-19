@@ -7,7 +7,7 @@ namespace AutomationStudioWpf.GraphCore;
 /// Never evaluate a random draw or run an upstream operation to validate it.</summary>
 internal static class IterationValidation
 {
-    internal static void Check(GraphExecutionPlan plan, NumericInputAnalysis analysis, ICollection<GraphValidationIssue> issues)
+    internal static void Check(GraphExecutionPlan plan, DataInputReads reads, ICollection<GraphValidationIssue> issues)
     {
         foreach (var node in plan.Nodes.Where(n => !n.Disabled && IterationCatalog.IsControl(n.NodeKind)))
         {
@@ -15,7 +15,7 @@ internal static class IterationValidation
             {
                 if (node.NodeKind == NodeKind.ForRange)
                 {
-                    double? Get(string key) => analysis.Literal(node, key);
+                    double? Get(string key) => reads.Numbers.Literal(node, key);
                     if (Get("step") == 0) throw new FormatException("步长不能为 0。正数递增，负数递减。");
                     if (Get("first_index") is { } a && Get("last_index") is { } b && Get("step") is { } d &&
                         IterationCatalog.Count((int)a, (int)b, (int)d) > IterationCatalog.Maximum)
@@ -31,7 +31,7 @@ internal static class IterationValidation
             plan.Index.GetNode(c.SourceNodeId) is { } producer && IterationCatalog.IsLoop(producer.NodeKind)).ToArray();
         if (markers.Length == 0 && exits.Length == 0) return;
         var execution = ExecutionRoutes(plan).ToLookup(c => c.SourceNodeId, StringComparer.Ordinal);
-        if (exits.Length > 0) CheckExitReads(plan, execution, exits, Add);
+        if (exits.Length > 0) CheckExitReads(plan, reads, execution, exits, Add);
         if (markers.Length == 0) return;
 
         // Visit both states at a join. A valid incoming body does not make
@@ -98,7 +98,7 @@ internal static class IterationValidation
                 yield return new(jump.Id, "exec_jump", PinKind.Execution, target.Id, "exec_in", PinKind.Execution);
     }
 
-    private static void CheckExitReads(GraphExecutionPlan plan, ILookup<string, GraphRuntimeConnection> execution,
+    private static void CheckExitReads(GraphExecutionPlan plan, DataInputReads reads, ILookup<string, GraphRuntimeConnection> execution,
         GraphRuntimeConnection[] exits, Action<GraphRuntimeNode, string> add)
     {
         var data = plan.Connections.Where(c => c.SourcePinKind != PinKind.Execution)
@@ -200,7 +200,7 @@ internal static class IterationValidation
             while (consumers.TryDequeue(out var edge))
             {
                 if (plan.Index.GetNode(edge.TargetNodeId) is not { Disabled: false } target) continue;
-                if (!AlwaysRead(plan, target, edge.TargetPinName)) continue;
+                if (reads.Reads(target, edge.TargetPinName) != true) continue;
                 if (!seen.Add(target.Id)) continue;
                 if (NodeTraits.IsPure(target.NodeKind) || target.NodeKind == NodeKind.Reroute)
                 {
@@ -218,35 +218,5 @@ internal static class IterationValidation
         const string prefix = "exec_path_";
         return pin.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(pin.AsSpan(prefix.Length), out int i)
             ? i : null;
-    }
-
-    // Follow only the arm selected by a known constant. Dynamic choices
-    // remain lazy at runtime; validating them must never consume a draw.
-    internal static bool AlwaysRead(GraphExecutionPlan plan, GraphRuntimeNode node, string pin)
-    {
-        if (pin == "condition" || node.NodeKind is not (NodeKind.SelectInteger or NodeKind.SelectFloat or
-            NodeKind.SelectBoolean or NodeKind.SelectText or NodeKind.SelectArray or NodeKind.SelectPoint or
-            NodeKind.SelectColor or NodeKind.SelectRect or NodeKind.SelectImage or NodeKind.SelectWindowValue or
-            NodeKind.SelectDate)) return true;
-        bool selected;
-        if (plan.Index.GetInputConnection(node.Id, "condition") is { } wire)
-        {
-            for (int i = 0; i < 128 && plan.Index.GetNode(wire.SourceNodeId)?.NodeKind == NodeKind.Reroute; i++)
-            {
-                if (plan.Index.GetInputConnection(wire.SourceNodeId, "in") is not { } previous) return false;
-                wire = previous;
-            }
-            if (plan.Index.GetNode(wire.SourceNodeId) is not { NodeKind: NodeKind.BooleanLiteral } literal ||
-                plan.Index.HasInputConnection(literal.Id, "input")) return false;
-            selected = Flag(literal.ValueInputs?.GetValueOrDefault("input") ?? "False");
-        }
-        else selected = node.NodeKind is NodeKind.SelectInteger or NodeKind.SelectFloat
-            ? (node.NumericInputs?.GetValueOrDefault("condition", 1) ?? 1) == 1
-            : Flag(node.ValueInputs?.GetValueOrDefault("condition") ?? "True");
-        return pin == (node.NodeKind == NodeKind.SelectArray
-            ? selected ? "items" : "other"
-            : selected ? "a" : "b");
-
-        static bool Flag(string text) => text.Trim() == "1" || bool.TryParse(text, out bool value) && value;
     }
 }

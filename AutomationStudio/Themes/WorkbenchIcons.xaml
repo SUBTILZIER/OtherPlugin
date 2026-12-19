@@ -2,6 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- Original 20-unit stroke glyphs. No dependency on an installed icon font. -->
     <Geometry x:Key="Glyph.List">M2,4 H3 M2,10 H3 M2,16 H3 M7,4 H18 M7,10 H18 M7,16 H18</Geometry>
+    <Geometry x:Key="Glyph.Lessons">M1 4L10 1L19 4L10 8Z M4 6V13Q10 18 16 13V6 M19 4V14</Geometry>
     <Geometry x:Key="Glyph.Tiles">M2,2 H8 V8 H2 Z M12,2 H18 V8 H12 Z M2,12 H8 V18 H2 Z M12,12 H18 V18 H12 Z</Geometry>
     <Geometry x:Key="Glyph.Workflow">M1,7 H7 V13 H1 Z M13,1 H19 V7 H13 Z M13,13 H19 V19 H13 Z M7,10 C12,10 8,4 13,4 M7,10 C12,10 8,16 13,16</Geometry>
     <Geometry x:Key="Glyph.Settings">M3,5 H7 M11,5 H17 M3,15 H10 M14,15 H17 M11,5 A2.5,2.5 0 1 1 6,5 A2.5,2.5 0 1 1 11,5 M14,15 A2.5,2.5 0 1 1 9,15 A2.5,2.5 0 1 1 14,15</Geometry>

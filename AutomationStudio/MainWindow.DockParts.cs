@@ -67,6 +67,8 @@ public partial class MainWindow
     internal Wpf.TextBlock ShelfHeading => Bank(Drawer.Assets).Part<Wpf.TextBlock>();
     internal Wpf.ColumnDefinition ShelfCategoryColumn => Bank(Drawer.Assets).Part<Wpf.ColumnDefinition>();
     internal Wpf.StackPanel ShelfCategories => Bank(Drawer.Assets).Part<Wpf.StackPanel>();
+    internal Wpf.ComboBox ShelfStage => Bank(Drawer.Assets).Part<Wpf.ComboBox>();
+    internal Wpf.ComboBox ShelfDifficulty => Bank(Drawer.Assets).Part<Wpf.ComboBox>();
     internal Wpf.TextBox ShelfQuery => Bank(Drawer.Assets).Part<Wpf.TextBox>();
     internal Wpf.TextBlock ShelfHint => Bank(Drawer.Assets).Part<Wpf.TextBlock>();
     internal Wpf.ScrollViewer ShelfScroll => Bank(Drawer.Assets).Part<Wpf.ScrollViewer>();

@@ -79,16 +79,32 @@ public partial class MainWindow
         else HelpWindow().Home();
     }
 
-    internal void OpenLesson(Lesson lesson, bool copy, string? nodeId = null)
+    internal void OpenLesson(Lesson lesson, bool copy, string? nodeId = null) =>
+        OpenLessonCore(lesson, copy, nodeId, false);
+
+    internal bool CreateLiveCopy(Lesson lesson, Window owner)
+    {
+        if (!lesson.HasLiveCopy || IsExecuting || _isClosing || _projectBusy || _recoveryPending) return false;
+        if (!CommitEditorInputs()) throw new InvalidOperationException("当前输入有误，请先修正或按 Esc 放弃本次输入。");
+        if (ThemedDialog.ShowCustom(owner,
+                $"「{lesson.Title}」会另建一份实操脚本，保留原练习。\n\n{lesson.LiveNotice}\n\n创建时不会运行，默认关闭热键响应。请先核对参数，再手动试跑。",
+                "创建实操副本", MessageBoxImage.Warning, new ThemedDialogButton("取消", MessageBoxResult.Cancel),
+                new ThemedDialogButton("创建副本", MessageBoxResult.Yes, true)) != MessageBoxResult.Yes) return false;
+        OpenLessonCore(lesson, true, null, true);
+        return true;
+    }
+
+    private void OpenLessonCore(Lesson lesson, bool copy, string? nodeId, bool live)
     {
         if (IsExecuting || _isClosing || _projectBusy || _recoveryPending)
             throw new InvalidOperationException("工作台忙，请稍后再打开案例。");
-        var asset = copy ? DemoLibrary.Fresh(lesson) :
+        if (!CommitEditorInputs()) throw new InvalidOperationException("当前输入有误，请先修正或按 Esc 放弃本次输入。");
+        var asset = live ? CourseExamples.Build(lesson.Number, live: true) : copy ? DemoLibrary.Fresh(lesson) :
             _editorSessions.Select(s => s.ContentAsset).FirstOrDefault(a => a.PracticeKey == lesson.Key) ??
             DemoLibrary.Practice(lesson);
         if (copy)
         {
-            asset.Name = MakeUniqueContentName(lesson.Title + " · 练习", null);
+            asset.Name = MakeUniqueContentName(lesson.Title + (live ? " · 实操" : " · 练习"), null);
             asset.ParentFolderId = null;
             asset.IsDirty = true;
             ContentBrowserItems.Add(asset);
@@ -109,10 +125,32 @@ public partial class MainWindow
                 context.Surface.RevealNode(node);
             }
         }
-        SetStatus("已打开 " + asset.Name + (copy ? " · 副本默认不响应热键，请保存全部。" : " · 临时练习，按 F5 手动试跑。"));
+        SetStatus("已打开 " + asset.Name + (live ? " · 实操会执行真实动作，请先核对参数。" :
+            copy ? " · 副本默认不响应热键，请按 Ctrl+S 保存。" : " · 临时练习，按 F5 手动试跑。"));
     }
 
     private Lesson? ActiveLesson => Lessons.All.FirstOrDefault(l => l.Key == _activeContentAsset?.PracticeKey);
+    private void CourseStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveLesson is not { Unit: > 0 } lesson) return;
+        int index = lesson.Unit - (sender == PreviousLesson ? 2 : 0);
+        if ((uint)index >= (uint)Course.Units.Length) return;
+        try { OpenLesson(Course.Units[index], false); }
+        catch (Exception ex) { SetStatus(ex.Message); }
+    }
+
+    private void RefreshCourseStrip()
+    {
+        var lesson = ActiveLesson;
+        int unit = lesson?.Unit ?? 0;
+        PreviousLesson.Visibility = NextLesson.Visibility = unit > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PreviousLesson.IsEnabled = unit > 1;
+        NextLesson.IsEnabled = unit < Course.Units.Length;
+        PracticeInfo.Text = unit > 0
+            ? $"第 {unit:00} / {Course.Units.Length} 课   ·   {lesson!.Stage}   ·   {(lesson.HasLiveCopy ? "模拟练习，实操见讲解" : "临时练习，另存后保留")}"
+            : "临时练习   ·   修改不进入用户资产，不响应全局快捷键。试跑仍会执行图中的真实动作。";
+        PracticeInfo.ToolTip = "练习不会自动保存。自行加入的按键、点击等动作在试跑时会真实执行。";
+    }
     private void CurrentLesson_Click(object sender, RoutedEventArgs e)
     {
         if (ActiveLesson is { } lesson) HelpWindow().ReadLesson(lesson);
@@ -121,6 +159,7 @@ public partial class MainWindow
     private void KeepPractice_Click(object sender, RoutedEventArgs e)
     {
         if (IsExecuting || _activeEditorSession is not { ContentAsset.IsPractice: true } session) return;
+        if (!CommitEditorInputs()) return;
         CommitSessionToAsset(session, applyInspector: true);
         PromotePractice(session);
         RefreshContentBrowserViews();
@@ -200,6 +239,7 @@ public partial class MainWindow
         if (IsExecuting || _isClosing || _activeEditorSession?.SurfaceContext is not { } context ||
             context.Surface.IsExecutionFrozen || context.ActiveAssetController?.ActiveItem is null)
             throw new InvalidOperationException("请先打开一个可编辑的图表。");
+        if (!CommitEditorInputs()) throw new InvalidOperationException("请先修正画布上的输入或按 Esc 放弃本次输入。");
         var viewport = context.Surface.GraphViewport;
         context.NodePaletteController.AddFromHelp(kind, new System.Windows.Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2));
     }

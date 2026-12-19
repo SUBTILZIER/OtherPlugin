@@ -6,6 +6,9 @@ namespace AutomationStudioWpf.GraphCore;
 internal static class ArrayToolCatalog
 {
     internal const int MaximumPins = 64;
+    internal static bool ValidIndex(NodeKind kind, int index, int count) =>
+        (uint)index < (uint)count || kind == NodeKind.ArrayInsert && index == count;
+
     private const string Category = "数据/数组";
     private static readonly Dictionary<PinKind, Dictionary<NodeKind, ValueTool>> Specs =
         ArrayKinds.Typed.ToDictionary(k => k, k => Build(k).ToDictionary(s => s.Kind));

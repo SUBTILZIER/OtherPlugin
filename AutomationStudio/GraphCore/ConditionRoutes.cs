@@ -74,7 +74,7 @@ internal sealed class ConditionRoutes
         _dynamic = plan.Nodes.Any(n => _reachable.Contains(n.Id) && DynamicJump(n));
     }
 
-    internal static void Check(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
+    internal static void Check(GraphExecutionPlan plan, DataInputReads reads, List<GraphValidationIssue> issues)
     {
         ConditionRoutes? routes = null;
         foreach (var node in plan.Nodes)
@@ -83,16 +83,15 @@ internal sealed class ConditionRoutes
             foreach (var input in plan.Index.GetNonExecutionInputs(node.Id))
             {
                 string pin = input.TargetPinName;
-                if (RequiredPin(node, input) is not { } label) continue;
-                foreach (var (producer, output) in RequiredProducers(plan, input))
+                if (RequiredPin(node, input, reads) is not { } label) continue;
+                foreach (var source in reads.Sources(input))
                 {
-                    // Only the pre-test can use this pass's index/item. The
-                    // loop budget and collection are evaluated before entry.
-                    if (producer.Id == node.Id && IterationCatalog.IsLoop(node.NodeKind) &&
-                        pin == FlowSemantics.Condition(node.NodeKind)) continue;
+                    if (source.SourcePinName == IterationCatalog.ConditionExit ||
+                        plan.Index.GetNode(source.SourceNodeId) is not { } producer ||
+                        DataInputReads.LoopTest(node, pin, source)) continue;
                     routes ??= new(plan);
                     if (routes._emptyLoops.Contains(node.Id) && pin == FlowSemantics.Condition(node.NodeKind)) continue;
-                    if (routes.CheckProducer(node, producer, output, label) is { } issue)
+                    if (routes.CheckProducer(node, producer, source.SourcePinName, label) is { } issue)
                         issues.Add(issue);
                 }
             }
@@ -102,54 +101,32 @@ internal sealed class ConditionRoutes
     // Include only inputs whose missing upstream value would terminate the
     // chain. A missing image/coordinate, for instance, may legitimately skip
     // an action. DoN's reset command doesn't read its limit either.
-    private static string? RequiredPin(GraphRuntimeNode node, GraphRuntimeConnection wire)
+    private static string? RequiredPin(GraphRuntimeNode node, GraphRuntimeConnection wire, DataInputReads reads)
     {
         var kind = node.NodeKind;
         string pin = wire.TargetPinName;
         if (IterationCatalog.IsLoop(kind) && pin == FlowSemantics.Condition(kind)) return "条件";
+        if (NumericInputAnalysis.ControlFor(node, pin) is { } control) return control.Label;
         return kind switch
         {
             NodeKind.If or NodeKind.WaitUntil when pin == "condition" => "条件",
-            NodeKind.WaitUntil when pin == WaitInputs.Timeout => "超时时间",
-            NodeKind.WaitUntil when pin == WaitInputs.Interval => "检查间隔",
+            NodeKind.FindImage or NodeKind.WaitImage or NodeKind.WaitImageDisappear
+                when pin == WaitInputs.Region => "识别区域",
             NodeKind.SwitchInteger or NodeKind.SwitchString when pin == "selection" => "选择值",
-            NodeKind.Delay when pin == "delay_ms" => "时长",
-            NodeKind.DoN when pin == "limit" => "放行次数",
-            NodeKind.ForLoop when pin == "loop_count" => "循环次数",
-            NodeKind.WhileLoop when node.WhileLoopMode != WhileLoopMode.Infinite && pin == "max_iterations" => "最大次数",
             NodeKind.ForRange => IterationCatalog.RangeInputs.FirstOrDefault(p => p.Name == pin)?.Label,
             NodeKind.ForEachLoop when pin == "items" => "数组",
             NodeKind.ToDo when pin == "target_title" => "目标名称",
             NodeKind.ToDo when pin == "target_number" => "目标编号",
             NodeKind.FunctionCall or NodeKind.CustomEventCall or NodeKind.FunctionReturn
                 when wire.TargetPinKind == PinKind.Boolean => "布尔参数",
+            // A missing action value is optional here. A connected expression,
+            // however, must read its operands before the caller can handle it.
+            NodeKind.PrintLog when reads.Computed(wire) => "消息运算",
+            NodeKind.SetVariable when reads.Computed(wire) => "新值运算",
+            NodeKind.FunctionCall or NodeKind.CustomEventCall or NodeKind.FunctionReturn
+                when reads.Computed(wire) => "参数运算",
             _ => null
         };
-    }
-
-    private static IEnumerable<(GraphRuntimeNode, string)> RequiredProducers(GraphExecutionPlan plan,
-        GraphRuntimeConnection input)
-    {
-        var pending = new Stack<GraphRuntimeConnection>();
-        var seen = new HashSet<(string Id, string Pin)>();
-        pending.Push(input);
-        while (pending.TryPop(out var wire))
-        {
-            if (wire.SourcePinName == IterationCatalog.ConditionExit || !seen.Add((wire.SourceNodeId, wire.SourcePinName)) ||
-                plan.Index.GetNode(wire.SourceNodeId) is not { } source) continue;
-            if (source.NodeKind != NodeKind.Reroute && !NodeTraits.IsPure(source.NodeKind))
-            {
-                yield return (source, wire.SourcePinName);
-                continue;
-            }
-            foreach (var upstream in plan.Index.GetNonExecutionInputs(source.Id))
-            {
-                string pin = upstream.TargetPinName;
-                if (source.NodeKind == NodeKind.ArrayShuffle && pin == "seed" ||
-                    source.NodeKind is NodeKind.ArraySet or NodeKind.ArrayInsert && pin == "item") continue;
-                if (IterationValidation.AlwaysRead(plan, source, pin)) pending.Push(upstream);
-            }
-        }
     }
 
     private static bool Entry(GraphRuntimeNode n) => n.NodeKind is

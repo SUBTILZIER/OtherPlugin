@@ -172,7 +172,9 @@ internal static partial class ScriptFlow
         private HashSet<State> Run(Frame frame, Visit first)
         {
             if (frame.Depth - _calls.Count > 96 || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-                throw new UnsafePath("流程嵌套过深，未能证明输入有界");
+                throw new UnsafePath(CheckingStructure
+                    ? "流程嵌套过深，请减少嵌套层级或拆分图表"
+                    : "流程嵌套过深，未能证明输入有界");
             var plan = frame.Plan;
             // A repeated visit in *this* path is a back edge. A completed
             // visit reached by another arm is just a join, not a failed worker.
