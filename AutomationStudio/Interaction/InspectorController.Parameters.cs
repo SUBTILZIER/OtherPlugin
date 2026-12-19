@@ -312,6 +312,7 @@ public sealed partial class InspectorController
         var type = parameter.ToPinKind();
         box.ToolTip = type switch
         {
+            PinKind.Vector2D => GraphCore.PixelCoordinates.Error,
             PinKind.Rect => "X,Y,宽,高（宽高须为正数），例如 0,0,100,100",
             PinKind.Color => "六位十六进制颜色，例如 #4FA3FF",
             PinKind.DateTime => "建议使用 ISO 日期时间，例如 2026-01-02T12:30:00Z",
@@ -357,6 +358,7 @@ public sealed partial class InspectorController
         var editor = new Controls.NumericUpDown
         {
             IntegerOnly = integer, Minimum = integer ? int.MinValue : double.MinValue,
+            Format = integer ? "G" : "Float",
             Maximum = integer ? int.MaxValue : double.MaxValue, Step = integer ? 1 : .1,
             Margin = new Thickness(0, 0, 4, 4),
             ToolTip = $"默认{GraphParameterDefinition.Label(parameter.Type)}",
@@ -365,7 +367,7 @@ public sealed partial class InspectorController
             editor.Value = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
         else editor.Input.Text = parameter.DefaultValue;
         editor.ValueCommitted += number => EditValue(() =>
-            parameter.DefaultValue = number.ToString("G", System.Globalization.CultureInfo.InvariantCulture));
+            parameter.DefaultValue = NumberText.Literal(number, GraphParameterDefinition.PinFor(parameter.Type)));
         return editor;
     }
 
@@ -418,6 +420,10 @@ public sealed partial class InspectorController
 
     private UIElement CreateVectorValueEditor(GraphParameterDefinition parameter, int componentCount)
     {
+        // Preserve malformed imported text instead of hiding an extra field or
+        // displaying a missing component as a valid zero.
+        if (componentCount == 2 && !GraphCore.PixelCoordinates.TryParse(parameter.DefaultValue, out _))
+            return CreateTypedLiteral(parameter);
         var values = SplitVectorDefault(parameter.DefaultValue, componentCount);
         var panel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 4, 4) };
         for (int i = 0; i < componentCount; i++)
@@ -441,6 +447,13 @@ public sealed partial class InspectorController
             {
                 if (_isLoading) return;
                 values[index] = box.Text.Trim();
+                if (componentCount == 2)
+                {
+                    bool valid = GraphCore.PixelCoordinates.Read(values[index], out _);
+                    if (valid) box.ClearValue(WpfTextBox.BorderBrushProperty);
+                    else box.SetResourceReference(WpfTextBox.BorderBrushProperty, "NodeNoticeBrush");
+                    box.ToolTip = valid ? (index == 0 ? "X" : "Y") : GraphCore.PixelCoordinates.Error;
+                }
                 EditValue(() => parameter.DefaultValue = string.Join(",", values));
             };
             panel.Children.Add(box);

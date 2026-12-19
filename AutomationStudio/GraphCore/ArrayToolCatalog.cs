@@ -78,5 +78,31 @@ internal static class ArrayToolCatalog
             new ValueInput("count", "数量", PinKind.Integer, "1", Number: new("count", "数量", PinKind.Integer, 1, LowerBound: 0)));
         yield return new(NodeKind.ArrayClear, "array_clear", "清空数组", Category, "CLEAR",
             "返回同类型空数组。连接「设置变量」才能清空变量。", "清除 数组清空 clear empty array", [arrayOut], array);
+        var other = array with { Name = "other", Label = "数组 B" };
+        yield return new(NodeKind.SelectArray, "select_array", "选择数组", "逻辑/选择", "?:",
+            "条件为真取 A，否则取 B。只读取选中的数组。两侧元素类型相同。", "选择数组 select array 条件 二选一",
+            [arrayOut], new("condition", "条件", PinKind.Boolean, "True"), array with { Label = "真 · A" }, other with { Label = "假 · B" });
+        yield return new(NodeKind.ArrayAddUnique, "array_add_unique", "不重复添加", Category, "ADD UNIQUE",
+            "已有相同元素时返回原数组和原索引，否则追加到新数组并返回新索引。", "添加唯一元素 去重 add unique array",
+            [arrayOut,position,Out("added","新增",PinKind.Boolean)], array, item);
+        yield return new(NodeKind.ArrayRemoveItem, "array_remove_item", "按值移除", Category, "REMOVE",
+            "移除全部相等元素，返回新数组和移除数量。不修改输入。", "按值删除 移除元素 remove item array",
+            [arrayOut,Out("removed","移除数",PinKind.Integer)], array, item);
+        yield return new(NodeKind.ArraySwap, "array_swap", "交换数组元素", Category, "SWAP",
+            "交换两个索引处的元素，越界返回原数组和 False。", "交换位置 swap array",
+            [arrayOut,valid], array, index with { Label = "索引 A" },
+            new("second", "索引 B", PinKind.Integer, "1", Number:new("second","索引 B",PinKind.Integer,1)));
+        yield return new(NodeKind.ArrayShuffle, "array_shuffle", "打乱数组", Category, "SHUFFLE",
+            "随机重排副本。勾选固定种子后，每次运行产生相同序列。", "洗牌 shuffle array 随机排列",
+            [arrayOut], array, new("seeded","固定种子",PinKind.Boolean,"False"),
+            new("seed","种子",PinKind.Integer,"42",Number:new("seed","种子",PinKind.Integer,42)));
+        yield return new(NodeKind.ArraySort, "array_sort", "数组排序", Category, "SORT",
+            "数值按大小、文本按字符序、坐标与矩形按 X/Y 再按宽高、颜色按 RGB、日期按时间排序。返回新数组。", "升序 降序 sort array",
+            [arrayOut], array, new("descending","降序",PinKind.Boolean,"False"));
+        yield return new(NodeKind.ArrayUnique, "array_unique", "数组去重", Category, "UNIQUE",
+            "保留每个元素首次出现的位置和原有顺序，返回新数组。文本区分大小写。", "distinct unique array", [arrayOut], array);
+        yield return new(NodeKind.ArrayEqual, "array_equal", "数组相等", Category, "==",
+            "类型、长度、内容和顺序都一致时为真，文本区分大小写。", "数组等于 == identical array equal",
+            [Out("value","结果",PinKind.Boolean)], array with { Label = "数组 A" }, other);
     }
 }

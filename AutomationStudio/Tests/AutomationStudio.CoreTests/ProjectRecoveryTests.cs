@@ -97,6 +97,29 @@ public sealed class ProjectRecoveryTests
     }
 
     [TestMethod]
+    public void BlueprintExercisesKeepDynamicPinsVariablesAndTypesAfterProjectImport()
+    {
+        foreach (var lesson in AutomationStudioWpf.Help.Lessons.All.Where(l => l.Number >= 26))
+        {
+            var script = AutomationStudioWpf.Help.DemoLibrary.Fresh(lesson);
+            var file = PathOf(lesson.Key+".aspack");
+            ProjectArchive.Write(file,ProjectArchive.Create([script],script),_test.FullName);
+            var imported = ProjectArchive.Materialize(ProjectArchive.Read(file),[script],null).RootClones.Single();
+            Assert.AreNotEqual(script.Id,imported.Id);
+            Assert.IsFalse(imported.IsScriptEnabled);
+            var before = script.EventGraphs.Single().Graph;
+            var after = imported.EventGraphs.Single().Graph;
+            CollectionAssert.AreEquivalent(before.Nodes.Select(n=>n.NodeTypeKey).ToArray(),after.Nodes.Select(n=>n.NodeTypeKey).ToArray());
+            Assert.AreEqual(before.Connections.Count,after.Connections.Count);
+            Assert.AreEqual(before.Variables?.Count ?? 0,after.Variables?.Count ?? 0);
+            var prepared = new GraphExecutionPreflightService().Prepare(
+                AutomationStudioWpf.GraphCore.GraphWorkspaceReadModel.Create([imported]),imported.Id);
+            Assert.IsTrue(prepared.Success,lesson.Title);
+            Assert.AreEqual(before.Connections.Count,prepared.MainPlan!.Connections.Count);
+        }
+    }
+
+    [TestMethod]
     public void ProjectArchiveRetainsCustomFrameColorAndTransparentFill()
     {
         var script = new ContentAssetViewModel { Kind = ContentAssetKind.Script, Name = "带注释框" };

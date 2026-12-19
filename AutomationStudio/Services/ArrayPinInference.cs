@@ -66,7 +66,7 @@ internal static class ArrayPinInference
         if (ArrayKinds.IsArray(pin.Kind)) return ArrayKinds.Hint(pin);
         bool hasElement = pin.IsOutput
             ? kind is NodeKind.MakeArray or NodeKind.ArrayAdd or NodeKind.ArraySet or NodeKind.ArrayInsert
-                or NodeKind.ArrayFind or NodeKind.ArrayContains
+                or NodeKind.ArrayFind or NodeKind.ArrayContains or NodeKind.ArrayAddUnique or NodeKind.ArrayRemoveItem
             : kind is NodeKind.ArrayGet or NodeKind.ArrayRandom or NodeKind.ForEachLoop;
         return hasElement ? ArrayKinds.FromElement(pin.Kind) : PinKind.Array;
     }

@@ -45,11 +45,12 @@ public partial class MainWindow
     private void InitializeControllers()
     {
         RebuildEditorControllers();
-        _scriptHotkeyService = new ScriptHotkeyService(this, HandleScriptHotkey, EditorOwnsKey);
+        _scriptHotkeyService = new ScriptHotkeyService(this, HandleScriptHotkey, EditorOwnsKey,
+            () => _activeEditorSession?.DetachedWindow?.IsActive == true);
         _mousePickController = new MousePickController(this, SetStatus, _scriptHotkeyService.SuspendTriggers);
         PreviewKeyUp += (_, e) =>
         {
-            if (e.Key == System.Windows.Input.Key.Space && _mousePickController.IsLive)
+            if (_mousePickController.IsLive && Interaction.CommandInput.ForCapture(e) == System.Windows.Input.Key.Space)
             {
                 e.Handled = true;
                 _mousePickController.FreezeAgain();

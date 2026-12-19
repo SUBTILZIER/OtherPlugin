@@ -52,14 +52,16 @@ internal static class GraphResources
                              parameter.DefaultValue, path => parameter.DefaultValue = path))
                     yield return image;
 
-            if (n.ArrayKind != PinKind.ImageArray || n.ValueInputs is not { } fields || kind is null) continue;
+            if (n.ValueInputs is not { } fields || kind is null ||
+                n.ArrayKind != PinKind.ImageArray && kind != NodeKind.SelectImage) continue;
             var tool = ValueToolCatalog.Find(kind.Value, n.ArrayKind, fields.Count);
             foreach (var key in fields.Keys.ToArray())
             {
                 PinKind? type = kind == NodeKind.ForEachLoop && key == "items" ? PinKind.ImageArray :
                     tool?.Arguments.FirstOrDefault(p => p.Name == key)?.Kind;
                 if (type is not (PinKind.Image or PinKind.ImageArray)) continue;
-                foreach (var image in ImageValues(n, "数组 " + key, type.Value, fields[key], path => fields[key] = path))
+                string prefix = kind == NodeKind.SelectImage ? "选择图片 " : "数组 ";
+                foreach (var image in ImageValues(n, prefix + key, type.Value, fields[key], path => fields[key] = path))
                     yield return image;
             }
         }

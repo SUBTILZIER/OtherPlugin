@@ -14,7 +14,6 @@ internal partial class ScriptHotkeyCaptureWindow : Window
 {
     private readonly bool _keyboardOnly;
     private readonly HotkeySequence? _trial;
-    private HotkeyAddress? _lastKey;
     private readonly DispatcherTimer _expiry = new() { Interval = TimeSpan.FromMilliseconds(80) };
     public ScriptHotkeySettings? Result { get; private set; }
 
@@ -22,6 +21,9 @@ internal partial class ScriptHotkeyCaptureWindow : Window
     {
         Owner = owner;
         InitializeComponent();
+        CommandInput.Attach(this);
+        InputMethod.SetIsInputMethodEnabled(Pad, false);
+        Loaded += (_, _) => Pad.Focus();
         _keyboardOnly = keyboardOnly;
         Title = keyboardOnly ? "录入按键" : test == null ? "设置全局热键" : "试按快捷键";
         Description.Text = keyboardOnly ? "按下一个键填入节点。多键输入请使用「组合键」。" :
@@ -33,7 +35,7 @@ internal partial class ScriptHotkeyCaptureWindow : Window
         if (test == null) return;
 
         static string Describe(string name, ScriptHotkeySettings value) =>
-            $"{name}    {value.Key}" + (value.PressCount > 1 ? $"   ·   {value.PressCount} 次 / {value.TriggerWindowMs} ms" : "");
+            $"{name}    {value.DisplayKey()}" + (value.PressCount > 1 ? $"   ·   {value.PressCount} 次 / {value.TriggerWindowMs} ms" : "");
         var labels = new List<string>();
         if (test.StartHotkey.IsConfigured) labels.Add(Describe("启动", test.StartHotkey));
         if (test.StopHotkey.IsConfigured) labels.Add(Describe("终止", test.StopHotkey));
@@ -76,7 +78,8 @@ internal partial class ScriptHotkeyCaptureWindow : Window
     {
         e.Handled = true;
         if (e.IsRepeat || Result != null) return;
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var key = CommandInput.ForCapture(e);
+        if (key == Key.None) return;
         if (key == Key.Escape) { DialogResult = false; return; }
         Receive(ScriptHotkeyInputKind.Keyboard, key.ToString());
     }
@@ -100,15 +103,9 @@ internal partial class ScriptHotkeyCaptureWindow : Window
         var address = new HotkeyAddress(kind, key);
         if (_trial != null)
         {
-            if (_lastKey != address)
-            {
-                _trial.Cancel();
-                _lastKey = address;
-            }
             if (!_trial.HasKey(address))
             {
-                _trial.Cancel();
-                Feedback("未匹配", "请按上方列出的启动键或终止键。", "CompileDirtyBorderBrush");
+                Feedback("未匹配", _trial.HasPending ? "该键不打断已开始的连按。" : "请按上方列出的启动键或终止键。", "CompileDirtyBorderBrush");
                 return;
             }
             _trial.Press(address, Environment.TickCount64);

@@ -14,10 +14,24 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
-    private bool EditorOwnsKey(Key key)
+    private string? LocalKeyLabel(Key key)
+    {
+        if (key is >= Key.F1 and <= Key.F24) return null;
+        var action = _editorCommandRouter.Resolve(key, ModifierKeys.None, false) ??
+            _editorCommandRouter.Resolve(key, ModifierKeys.None, true);
+        if (action != null) return ShortcutBindingService.Definitions.First(d => d.Action == action).DisplayName;
+        return key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Back or Key.Enter or Key.Space ? "导航" : null;
+    }
+
+    internal bool EditorOwnsKey(Key key)
     {
         if (IsExecuting) return false;
-        if (key is < Key.F1 or > Key.F24 && Keyboard.FocusedElement is TextBoxBase) return true;
+        if (key is < Key.F1 or > Key.F24)
+        {
+            if (Keyboard.FocusedElement is TextBoxBase or System.Windows.Controls.ComboBox) return true;
+            // Resolve the user's actual shortcuts, not a second hard-coded Q/D/Delete list.
+            return LocalKeyLabel(key) != null;
+        }
         if (!AssetsMaximized && TryGetActiveEditorSurface()?.HasPendingInput != true) return false;
         return _editorCommandRouter.Resolve(key, ModifierKeys.None, AssetsMaximized)
             is ActionId.TrialRun or ActionId.StepDebug or ActionId.Compile or ActionId.RenameContent;
@@ -26,16 +40,17 @@ public partial class MainWindow
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Handled) return;
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (_mousePickController.IsActive)
         {
-            _mousePickController.HandleKey(key, e.IsRepeat);
+            _mousePickController.HandleKey(CommandInput.ForCapture(e), e.IsRepeat);
             e.Handled = true;
             return;
         }
+        var surface = TryGetActiveEditorSurface();
+        var key = CommandInput.ForCanvas(e, surface?.GraphViewport);
+        if (key == Key.None) return;
         var modifiers = Keyboard.Modifiers;
-        if (modifiers == ModifierKeys.None && !_executionController.IsManualDebugRunning &&
-            _scriptHotkeyService.OwnsFunctionKey(key) && !(ReferenceEquals(sender, this) && EditorOwnsKey(key)))
+        if (_scriptHotkeyService.OwnsEditorKey(key, modifiers, _executionController.IsManualDebugRunning))
         {
             e.Handled = true;
             return;
@@ -46,7 +61,6 @@ public partial class MainWindow
             e.Handled = true;
             return;
         }
-        var surface = TryGetActiveEditorSurface();
         var focus = Keyboard.FocusedElement as DependencyObject;
 
         // Let the sidebar's own F2/Enter handlers win over renaming an asset.

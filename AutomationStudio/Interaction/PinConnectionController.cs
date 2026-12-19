@@ -174,7 +174,8 @@ public sealed class PinConnectionController
                 var source = startPin.IsOutput ? startPin : pin;
                 var input = startPin.IsInput ? startPin : pin;
                 pin.OfferRounding = NumericSourceBuilder.OffersRounding(source, input, blocked, startPin.IsOutput);
-                pin.CanLink = pin.OfferRounding ||
+                pin.OfferParsing = OffersParsing(source, input, blocked, startPin.IsOutput);
+                pin.CanLink = pin.OfferRounding || pin.OfferParsing ||
                     GraphEditorService.CanConnectFast(source, input, blocked, startPin.IsOutput, out _);
             }
         }
@@ -198,6 +199,11 @@ public sealed class PinConnectionController
         UpdatePreviewGeometry(_pendingStartPin, currentPoint);
     }
 
+    private static bool OffersParsing(PinViewModel source, PinViewModel target, IReadOnlySet<NodeBaseViewModel>? blocked, bool forward) =>
+        source.IsOutput && target.IsInput && source.Kind == PinKind.String && source.Owner != target.Owner &&
+        target.Kind is PinKind.Integer or PinKind.Float or PinKind.Boolean or PinKind.Color or PinKind.Vector2D or PinKind.DateTime &&
+        blocked?.Contains(forward ? target.Owner : source.Owner) != true;
+
     public bool Complete(PinViewModel targetPin)
     {
         if (_pendingStartPin is null || !_isConnecting)
@@ -219,6 +225,13 @@ public sealed class PinConnectionController
             menu.IsOpen = true;
             return true;
         }
+        if (validDirection && sourcePin.Kind == PinKind.String &&
+            OffersParsing(sourcePin, inputPin, _editorService.IncompatibleDataNodes(sourcePin), true))
+        {
+            Cancel(null);
+            TextConversionMenu(sourcePin, inputPin).IsOpen = true;
+            return true;
+        }
         if (!validDirection || !_editorService.CanConnect(sourcePin, inputPin, out reason))
         {
             _setStatus(reason);
@@ -226,10 +239,52 @@ public sealed class PinConnectionController
             return true;
         }
 
-        _commandService.Execute("连接引脚", () => _editorService.CreateConnection(sourcePin, inputPin));
-        _setStatus($"已连接：{sourcePin.Owner.Title}.{sourcePin.DisplayName} -> {inputPin.Owner.Title}.{inputPin.DisplayName}");
+        NodeBaseViewModel? cast = null;
+        _commandService.Execute("连接引脚", () =>
+            cast = NumericSourceBuilder.ConnectWithPromotion(_editorService, _nodeFactory, sourcePin, inputPin));
+        _setStatus($"已连接：{sourcePin.Owner.Title}.{sourcePin.DisplayName} → " +
+            (cast != null ? cast.Title + " → " : "") + $"{inputPin.Owner.Title}.{inputPin.DisplayName}");
         Cancel(null);
         return true;
+    }
+
+    internal System.Windows.Controls.ContextMenu TextConversionMenu(PinViewModel source, PinViewModel input)
+    {
+        var kind = input.Kind switch
+        {
+            PinKind.Integer => NodeKind.TextToInt,
+            PinKind.Float => NodeKind.TextToFloat,
+            PinKind.Boolean => NodeKind.TextToBoolean,
+            PinKind.Color => NodeKind.TextToColor,
+            PinKind.Vector2D => NodeKind.TextToPoint,
+            PinKind.DateTime => NodeKind.TextToDate,
+            _ => throw new ArgumentException(nameof(input))
+        };
+        var menu = new System.Windows.Controls.ContextMenu
+        {
+            PlacementTarget = _captureElement,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
+        };
+        menu.SetResourceReference(FrameworkElement.StyleProperty, "DarkContextMenuStyle");
+        var choice = new System.Windows.Controls.MenuItem
+        {
+            Header = $"插入「{NodePresentationCatalog.Get(kind).DisplayName}」" + (input.HasConnection ? "并替换原输入" : ""),
+            Tag = kind
+        };
+        choice.Click += (_, _) =>
+        {
+            if (EditingAllowed?.Invoke() == false || source.Kind != PinKind.String) return;
+            NodeBaseViewModel? cast = null;
+            _commandService.Execute("插入转换节点", () =>
+                cast = NumericSourceBuilder.InsertConversion(_editorService, _nodeFactory, source, input, kind));
+            if (cast is null) { _setStatus("图表状态已改变，请重新连接。"); return; }
+            _selectNode(cast);
+            RevealInserted?.Invoke(cast);
+            _setStatus($"已连接「{cast.Title}」。用「成功」接分支或选择节点处理无效文本。");
+        };
+        menu.Items.Add(choice);
+        menu.Items.Add(new System.Windows.Controls.MenuItem { Header = "取消" });
+        return menu;
     }
 
     internal System.Windows.Controls.ContextMenu RoundingMenu(PinViewModel source, PinViewModel input)
@@ -332,7 +387,8 @@ public sealed class PinConnectionController
                 continue;
             }
 
-            _commandService.Execute("自动连线", () => _editorService.CreateConnection(sourcePin, inputPin));
+            _commandService.Execute("自动连线", () =>
+                NumericSourceBuilder.ConnectWithPromotion(_editorService, _nodeFactory, sourcePin, inputPin));
             _editorService.UpdatePinConnectionStates();
             _setStatus($"已创建节点并连接：{sourcePin.Owner.Title}.{sourcePin.DisplayName} -> {inputPin.Owner.Title}.{inputPin.DisplayName}");
             return true;
@@ -466,6 +522,7 @@ public sealed class PinConnectionController
             {
                 pin.CanLink = null;
                 pin.OfferRounding = false;
+                pin.OfferParsing = false;
             }
         }
         _previewPath.Visibility = Visibility.Collapsed;

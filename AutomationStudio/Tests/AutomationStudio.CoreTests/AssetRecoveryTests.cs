@@ -169,7 +169,11 @@ public sealed class AssetRecoveryTests
                 Kind = ContentAssetKind.Folder, Name = $"{i + 1:00} · {Lessons.Groups[i]}",
             });
         }
-        foreach (var lesson in Lessons.All)
+        // Reconstruct the actual 1.6.0 library, not lessons added after startup
+        // seeding was removed.
+        var originals = Lessons.All.Where(l => l.Number < 26).ToArray();
+        Assert.HasCount(26, originals);
+        foreach (var lesson in originals)
         {
             var dto = GraphLibraryMapper.ToContentAssetModel(DemoLibrary.Reference(lesson));
             dto.Id = lesson.AssetId;
@@ -187,17 +191,17 @@ public sealed class AssetRecoveryTests
         handmade.ParentFolderId = DemoLibrary.GroupId(0);
         list.Add(handmade);
         File.WriteAllText(temp.FileName, "before");
-        Assert.AreEqual(Lessons.All.Length - 4, LessonUpgrade.Separate(list, temp.FileName));
+        Assert.AreEqual(originals.Length - 4, LessonUpgrade.Separate(list, temp.FileName));
         Assert.IsTrue(list.Contains(handmade));
         Assert.IsTrue(scripts.Take(4).All(list.Contains));
         Assert.AreEqual("before", File.ReadAllText(temp.FileName + ".pre-1.6.1.bak"));
         Assert.AreEqual("before", File.ReadAllText(temp.FileName));
         Assert.AreEqual(0, LessonUpgrade.Separate(list, temp.FileName));
         var unedited = original.Select(a => GraphLibraryMapper.ToContentAssetViewModel(GraphLibraryMapper.ToContentAssetModel(a))).ToList();
-        var pending = Lessons.All.First().AssetId;
-        Assert.AreEqual(Lessons.All.Length - 1, LessonUpgrade.Separate(unedited, null, new HashSet<string> { pending }));
+        var pending = originals.First().AssetId;
+        Assert.AreEqual(originals.Length - 1, LessonUpgrade.Separate(unedited, null, new HashSet<string> { pending }));
         Assert.IsTrue(unedited.Any(a => a.Id == pending));
-        Assert.AreEqual(Lessons.All.Length, LessonUpgrade.Separate(original, null));
+        Assert.AreEqual(originals.Length, LessonUpgrade.Separate(original, null));
         Assert.IsEmpty(original);
     }
 }

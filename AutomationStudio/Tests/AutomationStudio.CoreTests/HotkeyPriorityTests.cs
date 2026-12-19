@@ -20,6 +20,155 @@ public sealed class HotkeyPriorityTests
     private static HotkeyAddress Key(string name) => new(ScriptHotkeyInputKind.Keyboard, name);
 
     [TestMethod]
+    [DataRow(2, false)]
+    [DataRow(2, true)]
+    [DataRow(3, true)]
+    public void StopThenSingleTapNeverRestartsSharedSequence(int count, bool running)
+    {
+        var a = Script("A", "F8", "F9", count);
+        var b = Script("B", "F8", "F10", count + 1);
+        var plan = ScriptHotkeyPlan.Build([a, b]);
+        var fired = new List<ScriptHotkeyTrigger>();
+        var sequence = new HotkeySequence(fired.Add);
+        sequence.Replace(plan.Bindings, s => s == a && running);
+        for (int i = 0; i < count - 1; i++) sequence.Press(Key("F8"), 10 * i);
+        sequence.Press(Key("F9"), 50);
+        sequence.Replace(plan.Bindings, _ => false, keepPending: true);
+        Assert.AreEqual(0, sequence.PendingCount(Key("F8")));
+        sequence.Press(Key("F8"), 100);
+        sequence.Flush(1500);
+        Assert.HasCount(running ? 1 : 0, fired);
+        if (running) Assert.AreEqual(new ScriptHotkeyTrigger(a, ScriptHotkeyAction.Stop), fired.Single());
+        for (int i = 0; i < count; i++) sequence.Press(Key("F8"), 2000 + 20 * i);
+        sequence.Flush(4000);
+        Assert.AreEqual(new ScriptHotkeyTrigger(a, ScriptHotkeyAction.Start), fired.Last());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void StoppingTripleDoesNotSwallowFirstTapOfDouble(bool running)
+    {
+        var a = Script("A", "F8", "F9", 2);
+        var b = Script("B", "F8", "F10", 3);
+        var fired = new List<ScriptHotkeyTrigger>();
+        var sequence = new HotkeySequence(fired.Add);
+        sequence.Replace(ScriptHotkeyPlan.Build([a, b]).Bindings, s => s == b && running);
+        sequence.Press(Key("F8"), 0);
+        sequence.Press(Key("F10"), 50);
+        sequence.Press(Key("F8"), 100);
+        sequence.Flush(1500);
+        Assert.HasCount(running ? 2 : 1, fired);
+        Assert.AreEqual(new ScriptHotkeyTrigger(a, ScriptHotkeyAction.Start), fired.Last());
+    }
+
+    [TestMethod]
+    public void StopDuringEarnedSingleDoesNotResurrectCancelledLongerAction()
+    {
+        var a = Script("A", "F8", "F9", 1);
+        var b = Script("B", "F8", "F10", 2);
+        var plan = ScriptHotkeyPlan.Build([a, b]);
+        var fired = new List<ScriptHotkeyTrigger>();
+        var sequence = new HotkeySequence(fired.Add);
+        sequence.Replace(plan.Bindings, s => s == b);
+        sequence.Press(Key("F8"), 0);
+        sequence.Press(Key("F10"), 50);
+        sequence.Replace(plan.Bindings, _ => false, keepPending: true);
+        sequence.Press(Key("F8"), 100);
+        sequence.Flush(1500);
+        Assert.IsFalse(fired.Any(t => t.Asset == b && t.Action == ScriptHotkeyAction.Start));
+        Assert.AreEqual(new ScriptHotkeyTrigger(b, ScriptHotkeyAction.Stop), fired.First());
+        Assert.HasCount(2, fired.Where(t => t.Asset == a && t.Action == ScriptHotkeyAction.Start).ToArray());
+    }
+
+    [TestMethod]
+    public void DirectionAndMouseButtonRemainDistinctInStatusAndStorage()
+    {
+        var a = Script("方向", "Left", "Left");
+        a.RunSettings.StopHotkey.InputKind = ScriptHotkeyInputKind.Mouse;
+        Assert.IsEmpty(ScriptHotkeyPlan.Build([a]).Issues);
+        a.UpdateResponse(a.RunSettings);
+        StringAssert.Contains(a.TriggerSummary, "键盘 ←");
+        StringAssert.Contains(a.TriggerSummary, "鼠标左键");
+        Assert.AreEqual("Left", a.RunSettings.StopHotkey.Key);
+    }
+
+    [TestMethod]
+    public void LiveConflictsMatchPublicationAndLinkBothDirections()
+    {
+        foreach (var device in Enum.GetValues<ScriptHotkeyInputKind>())
+        foreach (var role in Enum.GetValues<ScriptHotkeyAction>())
+        foreach (var otherRole in Enum.GetValues<ScriptHotkeyAction>())
+        foreach (int count in new[] { 1, 2 })
+        {
+            var a = Script("同名", role == ScriptHotkeyAction.Start ? "Left" : "",
+                role == ScriptHotkeyAction.Stop ? "Left" : "", device: device);
+            var b = Script("同名", otherRole == ScriptHotkeyAction.Start ? "left" : "",
+                otherRole == ScriptHotkeyAction.Stop ? "left" : "", times: count, window: 500, device: device);
+            b.RunSettings.StopHotkey.PressCount = count;
+            var edit = ScriptRunEdit.From(a.RunSettings);
+            var key = role == ScriptHotkeyAction.Start ? edit.Start : edit.Stop;
+            var match = ScriptHotkeyPlan.Conflicts([a,b], a.Id, role, key).SingleOrDefault();
+            var issue = ScriptHotkeyPlan.Build([a,b]).Issues.SingleOrDefault();
+            Assert.AreEqual(issue?.Opposite(a.Id), match);
+            if (match == null) continue;
+            Assert.AreSame(b, match.Asset);
+            Assert.AreEqual(otherRole, match.Action);
+            Assert.AreEqual(role, issue!.Opposite(b.Id)!.Action);
+        }
+    }
+
+    [TestMethod]
+    public void DraftsOverrideSavedKeysAndPreviewExcludesDisabledAndPractice()
+    {
+        var a = Script("新", "Left");
+        var b = Script("旧", "F5");
+        var c = Script("禁止响应", "Left");
+        c.IsScriptEnabled = false;
+        var d = Script("练习", "Left");
+        d.PracticeKey = "demo";
+        var e = Script("鼠标", "Left", device: ScriptHotkeyInputKind.Mouse);
+        var key = ScriptRunEdit.From(a.RunSettings).Start;
+        HotkeyBinding[] Matches() => ScriptHotkeyPlan.Conflicts([a,b,c,d,e], a.Id, ScriptHotkeyAction.Start, key).ToArray();
+        Assert.IsEmpty(Matches());
+        var draft = ScriptRunEdit.From(b.RunSettings) with { Start = key };
+        b.SetRunEdit(draft);
+        Assert.AreSame(b, Matches().Single().Asset);
+        b.SetRunEdit(draft with { Count = "" });
+        Assert.AreSame(b, Matches().Single().Asset);
+        b.SetRunEdit(draft with { Start = key with { Count = "2" } });
+        Assert.IsEmpty(Matches());
+        Assert.AreEqual("F5", b.RunSettings.StartHotkey.Key);
+    }
+
+    [TestMethod]
+    [DataRow(false, 1)]
+    [DataRow(true, 1)]
+    [DataRow(false, 2)]
+    [DataRow(true, 2)]
+    public void OtherStopCannotDiscardAnEarnedStart(bool running, int count)
+    {
+        var single = Script("A", "F8", "F9");
+        var twice = Script("B", "F8", "F10", 2);
+        var triple = Script("C", "F8", "F11", 3);
+        var expected = count == 1 ? single : twice;
+        var other = count == 1 ? twice : single;
+        var stop = Key(other.RunSettings.StopHotkey.Key);
+        List<ScriptHotkeyTrigger> fired = [];
+        var seq = new HotkeySequence(fired.Add);
+        seq.Replace(ScriptHotkeyPlan.Build([single, twice, triple]).Bindings, s => s == other && running);
+        seq.Press(Key("F8"), 0);
+        if (count == 2) seq.Press(Key("F8"), 20);
+        Assert.AreEqual(running, seq.Handles(stop));
+        seq.Press(stop, 50);
+        seq.Flush(1500);
+        Assert.HasCount(running ? 2 : 1, fired);
+        if (running) Assert.AreSame(other, fired[0].Asset);
+        Assert.AreSame(expected, fired.Last().Asset);
+        Assert.AreEqual(ScriptHotkeyAction.Start, fired.Last().Action);
+    }
+
+    [TestMethod]
     [DataRow(false, "F9", ScriptHotkeyInputKind.Keyboard)]
     [DataRow(true, "F9", ScriptHotkeyInputKind.Keyboard)]
     [DataRow(false, "XButton2", ScriptHotkeyInputKind.Mouse)]

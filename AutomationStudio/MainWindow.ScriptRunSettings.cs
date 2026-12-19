@@ -68,11 +68,17 @@ public partial class MainWindow
         using var suspension = _scriptHotkeyService.SuspendTriggers();
         asset.RunSettings.Normalize();
         var dialog = new ScriptPropertiesWindow(this, asset.Name, asset.RunSettings, _hotkeyCaptureCoordinator,
-            asset.PendingRunEdit, asset.IsScriptEnabled, HotkeyShortcutHint);
+            asset.PendingRunEdit, asset.IsScriptEnabled, HotkeyShortcutHint,
+            navigate => new HotkeyFeedback(asset, ContentBrowserItems, GetContentAssetPath, navigate));
         if (dialog.ShowDialog() != true || !ContentBrowserItems.Contains(asset)) return false;
-        var edit = ScriptRunEdit.From(dialog.Result);
+        var edit = dialog.Jump?.Draft ?? ScriptRunEdit.From(dialog.Result);
         RememberRunEdit(asset, edit == ScriptRunEdit.From(asset.RunSettings) ? null : edit);
         RefreshScriptPropertiesSummaries(asset);
+        if (dialog.Jump is { } jump)
+        {
+            GoToHotkey(jump.Target);
+            return true;
+        }
         if (dialog.SaveAllRequested) return SaveAndActivateHotkeys(asset);
         if (asset.PendingRunEdit != null) SetStatus($"「{asset.Name}」的设置已暂存，保存全部后更新正式版本。");
         return true;
@@ -95,7 +101,18 @@ public partial class MainWindow
                 _editorCommandRouter.Resolve(key, System.Windows.Input.ModifierKeys.None, false) is
                     EditorShortcutAction.TrialRun or EditorShortcutAction.PauseDebug or EditorShortcutAction.StepDebug or EditorShortcutAction.Compile)
             .Select(k => k.Key).Distinct().ToArray();
-        return keys.Length == 0 ? "" : $" {string.Join("、", keys)} 与编辑器快捷键重叠。画布中优先响应脚本，手动操作请用工具栏。";
+        var hints = new List<string>();
+        if (keys.Length > 0) hints.Add($"{string.Join("、", keys)} 与编辑器快捷键重叠。画布中优先响应脚本，手动操作请用工具栏。");
+        foreach (var binding in new[] { edit.Start, edit.Stop })
+        {
+            if (binding.Kind != ScriptHotkeyInputKind.Keyboard ||
+                !Enum.TryParse<System.Windows.Input.Key>(binding.Key, out var key) ||
+                key is >= System.Windows.Input.Key.F1 and <= System.Windows.Input.Key.F24) continue;
+            if (LocalKeyLabel(key) is not { } label) continue;
+            hints.Add($"{key} 与编辑器「{label}」重叠。" + (binding == edit.Start
+                ? "编辑器前台优先编辑，切到其他程序后可启动脚本。" : "脚本运行期间终止键优先。"));
+        }
+        return hints.Count == 0 ? "" : " " + string.Join(" ", hints);
     }
 
     private void RefreshScriptPropertiesSummaries(ContentAssetViewModel asset)
@@ -119,6 +136,18 @@ public partial class MainWindow
         }
     }
 
+    private void RefreshVisibleConflicts(ContentAssetViewModel? except = null)
+    {
+        // A second visible inspector can belong to a detached editor. Do not reload
+        // its form: doing so would reset the caret and partially entered counts.
+        if (EmptyEditorPanel.Child is ScriptPropertiesSummaryControl { IsVisible: true } overview && overview.Asset != except)
+            overview.RefreshConflicts();
+        foreach (var session in _editorSessions)
+            if (session.ContentAsset != except &&
+                session.Surface?.ScriptPropertiesSummaryHost.Content is ScriptPropertiesSummaryControl { IsVisible: true } view)
+                view.RefreshConflicts();
+    }
+
     private void RefreshScriptHotkeys(bool runningChange = false)
     {
         var refreshResult = _scriptHotkeyService.Refresh(
@@ -133,10 +162,12 @@ public partial class MainWindow
             var reason = refreshResult.Plan?.BlockedReason(asset);
             asset.UpdateResponse(listening ? saved!.RunSettings : null,
                 reason ?? (configured && !listening ? "全局快捷键监听失败，请检查设备和日志。" : null),
-                blocked: reason != null, published: SavedFor(asset)?.RunSettings);
+                blocked: reason != null, published: SavedFor(asset)?.RunSettings,
+                publishedInput: SavedFor(asset)?.PublishedInput);
         }
 
         if (AssetsMaximized) RefreshAssetDetails();
+        if (!runningChange) RefreshVisibleConflicts();
 
         if (!runningChange)
             foreach (string conflict in refreshResult.Conflicts)

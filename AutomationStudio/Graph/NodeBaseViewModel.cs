@@ -79,6 +79,30 @@ public abstract class NodeBaseViewModel : ObservableObject
     public virtual bool CanRemoveVariadicInput => false;
 
     public abstract NodeKind NodeKind { get; }
+    public bool IsOperatorCard => BlueprintOperator.Find(NodeKind) is not null ||
+        NodeKind is NodeKind.BooleanXor or NodeKind.BooleanNand or NodeKind.BooleanNor;
+    public bool IsCastCard => NodeKind is NodeKind.IntegerToFloat or NodeKind.IntegerToBoolean or NodeKind.BooleanToInteger
+        or NodeKind.IntegerToText or NodeKind.FloatToText or NodeKind.BooleanToText or NodeKind.MathRound
+        or NodeKind.MathFloor or NodeKind.MathCeiling or NodeKind.MathTruncate or NodeKind.MillisecondsToSeconds;
+    public bool IsCompactCard => IsOperatorCard || IsCastCard;
+    public string OperatorSymbol => BlueprintOperator.Find(NodeKind)?.Symbol switch
+    {
+        ">=" => "≥", "<=" => "≤", "!=" => "≠",
+        { } symbol => symbol,
+        _ => NodeKind switch
+        {
+            NodeKind.MathRound => "四舍五入", NodeKind.MathFloor => "向下取整",
+            NodeKind.MathCeiling => "向上取整", NodeKind.MathTruncate => "向零取整",
+            NodeKind.IntegerToFloat => "INT → FLOAT", NodeKind.MillisecondsToSeconds => "ms → s",
+            _ => NumericCatalog.Find(NodeKind)?.Symbol ?? ValueToolCatalog.Find(NodeKind)?.Symbol ?? ""
+        }
+    };
+    public string OperatorType => BlueprintOperator.Find(NodeKind) switch
+    {
+        { Type: PinKind.Integer } => "INT", { Type: PinKind.Float } => "FLOAT",
+        { Type: PinKind.String, IgnoreCase: true } => "忽略大小写",
+        { Type: PinKind.String } => "文本 · 严格", _ => "BOOL"
+    };
 
     public abstract string NodeTypeKey { get; }
 
@@ -98,6 +122,7 @@ public abstract class NodeBaseViewModel : ObservableObject
         get
         {
             int rows = Math.Max(InputPins.Count, OutputPins.Count);
+            if (IsCompactCard) return 12 + rows * PinViewModel.PinRowHeight;
             return HeaderHeight + PinAreaTopPadding + rows * PinViewModel.PinRowHeight + 12;
         }
     }
@@ -171,6 +196,7 @@ public abstract class NodeBaseViewModel : ObservableObject
         }
 
         double y = HeaderHeight + PinAreaTopPadding + verticalIndex * PinViewModel.PinRowHeight + PinViewModel.PinRowHeight / 2.0;
+        if (IsCompactCard) y = pin.IsOutput ? Height / 2 : 6 + (verticalIndex + .5) * PinViewModel.PinRowHeight;
         double x = pin.Direction == PinDirection.Input ? PinAnchorInset : Width - PinAnchorInset;
         return new Point(x, y);
     }

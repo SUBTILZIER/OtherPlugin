@@ -85,7 +85,37 @@ internal static class ReleaseSelfTestRunner
                     if (!build.Success || build.ReadModel?.ConfiguredPlan(script.Id).Success != true)
                         throw new InvalidDataException("演示案例无法通过依赖检查：" + lesson.Title);
                 }
-                if (keys.Count != 26) throw new InvalidDataException("演示案例不完整。");
+                if (keys.Count != 43 || Help.Handbook.Chapters.Length != 24)
+                    throw new InvalidDataException("手册或演示案例不完整。");
+                return Task.CompletedTask;
+            });
+            await RunCheckAsync(report, "blueprint-operators", () =>
+            {
+                // Exercise the actual shipped picker and execution paths; use
+                // only these offline, log-only graphs, never a user asset.
+                var ms = new DelayNodeViewModel("delay").FindPin("duration_ms")!;
+                var defs = Nodes.NodeRegistry.CreateDefault().Definitions.Where(d => d.CanCreate &&
+                    Interaction.NodePaletteController.ConnectionRank(d,ms) >= 0 &&
+                    Interaction.NodePaletteController.MatchesFilter(d,">"));
+                if (Interaction.NodePaletteController.SearchResults(defs,">",ms).FirstOrDefault()?.NodeKind != NodeKind.IntegerGreater)
+                    throw new InvalidDataException("毫秒引脚搜索 > 未命中整数大于。");
+                foreach (int id in new[] { 26, 28, 42 })
+                {
+                    var fixture = Help.DemoLibrary.Preview(Help.Lessons.All.Single(l => l.Number == id));
+                    var canvas = new GraphEditorService();
+                    canvas.LoadFromModel(fixture);
+                    using var capture = Logging.Logger.BeginCapture();
+                    var result = new GraphRuntimeExecutor().Execute(canvas.BuildExecutionPlan(),testRoot,ct);
+                    string[] expected = id switch
+                    {
+                        26 => ["794", "结束循环"],
+                        28 => ["整数 497 · 浮点 497.0 · 两位 497.00"],
+                        42 => ["3", "5", "3", "5", "满足条件，退出"],
+                        _ => throw new InvalidOperationException()
+                    };
+                    if (!result.Success || !capture.Entries.Select(e => e.Message).SequenceEqual(expected))
+                        throw new InvalidDataException($"案例 {id} 的逻辑或浮点输出不正确。");
+                }
                 return Task.CompletedTask;
             });
             await RunCheckAsync(report, "numeric-data-flow", () =>
@@ -234,7 +264,7 @@ internal static class ReleaseSelfTestRunner
         var steps = journal.Snapshot();
         var sample = steps.ElementAtOrDefault(1)?.Values?.MathValues?.GetValueOrDefault(random.Id);
         if (!result.Success || steps.Length != 3 || !int.TryParse(sample, out int ms) || ms is < 1 or > 3 ||
-            sample != steps[1].Values?.Inputs.GetValueOrDefault("delay_ms") ||
+            sample + ".0" != steps[1].Values?.Inputs.GetValueOrDefault("delay_ms") ||
             sample != steps[1].Values?.Outputs.GetValueOrDefault("duration_ms") ||
             sample != steps[2].Values?.Inputs.GetValueOrDefault("message"))
             throw new InvalidDataException("随机值、延迟和日志之间的数值传递不一致。");

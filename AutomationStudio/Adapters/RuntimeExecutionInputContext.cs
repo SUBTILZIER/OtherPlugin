@@ -11,6 +11,19 @@ internal static class RuntimeExecutionInputContext
 
     public static Guid CurrentExecutionId => CurrentExecution.Value ?? Guid.Empty;
 
+    // Always attempt the rest of the releases, even when a driver rejects
+    // one key/button. Report the failure only after cleanup has completed.
+    internal static void ReleaseEach<T>(IEnumerable<T> held, Action<T> release)
+    {
+        List<Exception>? failures = null;
+        foreach (var item in held)
+        {
+            try { release(item); }
+            catch (Exception error) { (failures ??= []).Add(error); }
+        }
+        if (failures != null) throw new AggregateException("释放输入失败。", failures);
+    }
+
     public static IDisposable Enter(Guid executionId)
     {
         Guid? previous = CurrentExecution.Value;

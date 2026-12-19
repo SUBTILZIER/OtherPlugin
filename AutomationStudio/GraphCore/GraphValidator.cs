@@ -58,7 +58,6 @@ public sealed class GraphValidator
         {
             ValidateExecutionReachability(plan, issues);
         }
-        ValidateToDoTargets(plan, issues);
         ValidateRequiredParameters(plan, issues);
         return new GraphValidationResult(issues);
     }
@@ -130,11 +129,29 @@ public sealed class GraphValidator
     internal static void ValidateDataFlow(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
     {
         ValidateVariables(plan, issues);
+        foreach (var edge in plan.Connections.Where(e => e.SourcePinKind == PinKind.Array && ArrayKinds.IsTyped(e.TargetPinKind)))
+        {
+            var origin = edge;
+            for (int i=0; i<256 && plan.Index.GetNode(origin.SourceNodeId)?.NodeKind == NodeKind.Reroute; i++)
+            {
+                if (plan.Index.GetInputConnection(origin.SourceNodeId,"in") is not { } upstream) break;
+                origin = upstream;
+            }
+            var kind = ArrayKinds.Contract(plan.Index.GetNode(origin.SourceNodeId)?.NodeKind, origin.SourcePinName,origin.SourcePinKind);
+            if (ArrayKinds.IsTyped(kind) && kind != edge.TargetPinKind)
+                issues.Add(Error($"数组类型不匹配：{VariableBinding.TypeLabel(kind)} → {VariableBinding.TypeLabel(edge.TargetPinKind)}。") with { NodeId = edge.TargetNodeId });
+        }
         var analysis = new NumericInputAnalysis(plan);
+        ValidateToDoTargets(plan, issues);
         IterationValidation.Check(plan, analysis, issues);
+        CheckParallelReentry(plan, issues);
         CheckConditionRoutes(plan, issues);
         foreach (var node in plan.Nodes)
         {
+            if (!node.Disabled && node.NodeKind is NodeKind.MouseClick or NodeKind.MouseMove &&
+                node.HasManualPosition && !plan.Index.HasInputConnection(node.Id, "position") &&
+                !PixelCoordinates.TryCreate(node.PositionX, node.PositionY, out _))
+                issues.Add(Error($"「{node.Title}」{PixelCoordinates.Error}") with { NodeId = node.Id });
             analysis.CheckConsumer(node, issues);
             foreach (var parameter in node.Parameters.Concat(node.OutputParameters))
             {
@@ -144,12 +161,18 @@ public sealed class GraphValidator
                 if (GraphParameterDefinition.UsesVariableParser(type))
                 {
                     try { _ = RuntimeVariables.Parse(new(parameter.Name, Type: type, Literal: parameter.DefaultValue)); }
-                    catch (FormatException e) { issues.Add(Error($"参数「{parameter.Name}」：{e.Message}") with { NodeId = node.Id }); }
+                    catch (FormatException e)
+                    {
+                        string message = type == PinKind.Vector2D ? PixelCoordinates.Error : e.Message;
+                        issues.Add(Error($"参数「{parameter.Name}」：{message}") with { NodeId = node.Id });
+                    }
                 }
                 if (parameter.Type is GraphParameterType.Integer or GraphParameterType.Real &&
                     !GraphParameterDefinition.TryNumber(parameter.Type, parameter.DefaultValue, out _))
                     issues.Add(Error($"「{parameter.Name}」的默认{GraphParameterDefinition.Label(parameter.Type)}无效。") with { NodeId = node.Id });
             }
+            if (FlowCatalog.Find(node.NodeKind) is { } flow && flow.Validate(plan,node) is { } flowError)
+                issues.Add(Error($"{node.Title}：{flowError}") with { NodeId = node.Id });
             if (ValueToolCatalog.Find(node.NodeKind, node.ArrayKind, node.ValueInputs?.Count ?? 0) is { } tool &&
                 ValueToolEvaluator.Validate(plan, node, tool) is { } problem)
                 issues.Add(Error($"{node.Title}：{problem}") with { NodeId = node.Id });
@@ -200,7 +223,7 @@ public sealed class GraphValidator
             if (node.Disabled) continue;
             string? pin = node.NodeKind switch
             {
-                NodeKind.If or NodeKind.WhileLoop => "condition",
+                NodeKind.If or NodeKind.WhileLoop or NodeKind.WaitUntil => "condition",
                 NodeKind.ForLoop or NodeKind.ForRange or NodeKind.ForEachLoop => "end_condition",
                 _ => null
             };
@@ -257,11 +280,13 @@ public sealed class GraphValidator
             }
             catch (FormatException ex) { issues.Add(Error(ex.Message)); }
         }
-        foreach (var node in plan.Nodes.Where(n => !n.Disabled && n.NodeKind is (NodeKind.GetVariable or NodeKind.SetVariable)))
+        foreach (var node in plan.Nodes.Where(n => !n.Disabled && n.NodeKind is (NodeKind.GetVariable or NodeKind.SetVariable or NodeKind.Increment or NodeKind.Decrement)))
         {
             try
             {
                 var variable = node.Variable ?? throw new FormatException("缺少变量定义。");
+                if (node.NodeKind is NodeKind.Increment or NodeKind.Decrement && variable.Type is not (PinKind.Integer or PinKind.Float))
+                    throw new FormatException("自增和自减仅适用于整数或浮点变量。");
                 RuntimeVariables.ValidateName(variable);
                 string key = $"{variable.Scope}:{variable.Name}";
                 if (types.TryGetValue(key, out var kind) && kind != variable.Type)
@@ -304,6 +329,37 @@ public sealed class GraphValidator
 
         foreach (var group in duplicateDataInputs)
             issues.Add(Error($"数据输入引脚存在多条入线：{group.Key.TargetNodeId}.{group.Key.TargetPinName}。"));
+    }
+
+    private static void CheckParallelReentry(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
+    {
+        if (plan.Index.FirstNode(NodeKind.MultiThread) == null) return;
+        var edges = IterationValidation.ExecutionRoutes(plan).ToLookup(e => e.SourceNodeId, StringComparer.Ordinal);
+        foreach (var fork in plan.Nodes.Where(n => n.NodeKind == NodeKind.MultiThread))
+        {
+            // Completed/failed resume in the parent and may legally loop.
+            // A thread trying to enter its waiting ancestor instead recurses.
+            var pending = new Queue<string>(edges[fork.Id]
+                .Where(e => e.SourcePinName.StartsWith("exec_thread_", StringComparison.Ordinal))
+                .Select(e => e.TargetNodeId));
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (pending.TryDequeue(out string? id))
+            {
+                if (id == fork.Id)
+                {
+                    issues.Add(Error($"「{fork.Title}」的并行分支回接自身。请从「全部完成」后再循环。") with { NodeId = id });
+                    break;
+                }
+                if (!seen.Add(id)) continue;
+                if (plan.Index.GetNode(id) is { NodeKind: NodeKind.FunctionReturn } ret)
+                {
+                    issues.Add(Error($"「{fork.Title}」的线程分支直接进入「函数返回」。请将返回节点接到「全部完成」或「执行失败」之后。")
+                        with { NodeId = ret.Id });
+                    break;
+                }
+                foreach (var edge in edges[id]) pending.Enqueue(edge.TargetNodeId);
+            }
+        }
     }
 
     private static void ValidateMultiThreadNodes(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
@@ -367,13 +423,9 @@ public sealed class GraphValidator
     {
         foreach (var node in plan.Nodes.Where(node => node.NodeKind == NodeKind.ToDo))
         {
-            bool titleConnected = IsInputConnected(plan, node.Id, "target_title");
-            bool numberConnected = IsInputConnected(plan, node.Id, "target_number");
-            if (titleConnected || numberConnected)
-                continue;
-
-            var targetKey = ResolveStaticToDoTarget(plan, node);
-            if (targetKey is null)
+            var targetKey = plan.Index.StaticJump(node);
+            if (targetKey is null) continue;
+            if (targetKey.Value.Title.Length == 0 || targetKey.Value.NodeNumber.Length == 0)
             {
                 issues.Add(Error($"ToDo 节点缺少目标节点名或编号：{node.Title}。") with { NodeId = node.Id });
                 continue;
@@ -399,7 +451,8 @@ public sealed class GraphValidator
                 case NodeKind.FindImage:
                     if (!IsInputConnected(plan, node.Id, "image_path") && string.IsNullOrWhiteSpace(node.ImagePath))
                         issues.Add(Warning($"找图未设置图片路径：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
-                    if (node.UseFindImageRegion && (node.FindImageRegionWidth <= 0 || node.FindImageRegionHeight <= 0))
+                    if (!IsInputConnected(plan,node.Id,WaitInputs.Region) && node.UseFindImageRegion &&
+                        (node.FindImageRegionWidth <= 0 || node.FindImageRegionHeight <= 0))
                         issues.Add(Warning($"找图区域宽高无效：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
                     break;
                 case NodeKind.MouseClick:
@@ -509,43 +562,11 @@ public sealed class GraphValidator
             connection.TargetPinName == pinName);
     }
 
-    private static IReadOnlyList<GraphRuntimeNode> FindStaticToDoTargets(GraphExecutionPlan plan, GraphRuntimeNode node)
+    internal static IReadOnlyList<GraphRuntimeNode> FindStaticToDoTargets(GraphExecutionPlan plan, GraphRuntimeNode node)
     {
-        if (IsInputConnected(plan, node.Id, "target_title") ||
-            IsInputConnected(plan, node.Id, "target_number"))
-        {
-            return [];
-        }
-
-        var targetKey = ResolveStaticToDoTarget(plan, node);
-        if (targetKey is null)
-            return [];
-
-        return plan.Index
-            .FindNodesByTitleAndNumber(targetKey.Value.Title, targetKey.Value.NodeNumber)
-            .Where(candidate => NodeTraits.IsToDoTarget(candidate.NodeKind))
-            .ToList();
-    }
-
-    private static (string Title, string NodeNumber)? ResolveStaticToDoTarget(GraphExecutionPlan plan, GraphRuntimeNode node)
-    {
-        if (!string.IsNullOrWhiteSpace(node.TargetNodeTitle) &&
-            !string.IsNullOrWhiteSpace(node.TargetNodeNumber))
-        {
-            return (node.TargetNodeTitle, node.TargetNodeNumber);
-        }
-
-        if (!string.IsNullOrWhiteSpace(node.TargetNodeId) &&
-            plan.Index.GetNode(node.TargetNodeId!) is { } target &&
-            NodeTraits.IsToDoTarget(target.NodeKind) &&
-            target.Id != node.Id &&
-            !string.IsNullOrWhiteSpace(target.Title) &&
-            !string.IsNullOrWhiteSpace(target.NodeNumber))
-        {
-            return (target.Title, target.NodeNumber);
-        }
-
-        return null;
+        if (plan.Index.StaticJump(node) is not { } key) return [];
+        return plan.Index.FindNodesByTitleAndNumber(key.Title, key.NodeNumber)
+            .Where(candidate => NodeTraits.IsToDoTarget(candidate.NodeKind)).ToList();
     }
 
     private static GraphValidationIssue Warning(string message) =>

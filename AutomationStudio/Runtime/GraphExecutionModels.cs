@@ -23,6 +23,7 @@ internal sealed class GraphExecutionIndex
     private readonly Dictionary<ConnectionKey, GraphRuntimeConnection> _executionBySource = [];
     // A chain can re-enter through a merge, a ToDo jump, or a selected debug entry.
     private readonly HashSet<string> _joins = new(StringComparer.Ordinal);
+    internal bool IsJoin(string id) => _joins.Contains(id);
     internal bool CanReenter(string id) => _joins.Contains(id) || _firstNodeByKind.ContainsKey(NodeKind.ToDo);
     private readonly Dictionary<ConnectionKey, GraphRuntimeConnection> _inputByTarget = [];
     private readonly Dictionary<TypedConnectionKey, GraphRuntimeConnection> _inputByTargetAndSourceKind = [];
@@ -74,6 +75,54 @@ internal sealed class GraphExecutionIndex
 
             nodeInputs.Add(connection);
         }
+
+        // A jump is also an incoming execution edge. Register even the first
+        // ordinary visit, since a later Sequence path can jump back to it.
+        foreach (var jump in nodes.Where(n => n.NodeKind == NodeKind.ToDo))
+        {
+            if (StaticJump(jump) is not { } key)
+            {
+                // Never evaluate a dynamic title/number just to index a plan.
+                foreach (var candidate in nodes)
+                    if (NodeTraits.IsToDoTarget(candidate.NodeKind)) _joins.Add(candidate.Id);
+                break;
+            }
+            foreach (var target in FindNodesByTitleAndNumber(key.Title, key.NodeNumber))
+                _joins.Add(target.Id);
+        }
+    }
+
+    // Null means dynamic, not missing. Only fold text literals and transparent
+    // reroutes; never consume a variable, random stream or device during F7.
+    internal (string Title, string NodeNumber)? StaticJump(GraphRuntimeNode jump)
+    {
+        string? Read(string pin, string fallback)
+        {
+            var wire = GetInputConnection(jump.Id, pin);
+            if (wire == null) return fallback.Trim();
+            for (int depth = 0; depth < 128; depth++)
+            {
+                var source = GetNode(wire.SourceNodeId);
+                if (source is null) return null;
+                if (source.NodeKind == NodeKind.TextLiteral && wire.SourcePinName == "value")
+                {
+                    if (GetInputConnection(source.Id, "text") is not { } text)
+                        return (source.ValueInputs?.GetValueOrDefault("text") ?? "").Trim();
+                    wire = text;
+                }
+                else if (source.NodeKind == NodeKind.Reroute && GetInputConnection(source.Id, "in") is { } input)
+                    wire = input;
+                else return null;
+            }
+            return null;
+        }
+        var title = Read("target_title", jump.TargetNodeTitle);
+        var number = Read("target_number", jump.TargetNodeNumber);
+        if (title == null || number == null) return null;
+        if ((title.Length == 0 || number.Length == 0) && !HasInputConnection(jump.Id, "target_title") &&
+            !HasInputConnection(jump.Id, "target_number") && jump.TargetNodeId is { } id && GetNode(id) is { } target)
+            return (target.Title, target.NodeNumber);
+        return (title, number);
     }
 
     public GraphRuntimeNode? FirstNode(NodeKind kind) =>
@@ -287,7 +336,7 @@ public sealed record GraphRuntimeNode(
         new(id, title, NodeKind.MouseClick, null, 0, operationMode, mouseButton, positionX, positionY, 0, null, ScrollWheelAction.ScrollForward, 120, 100, 1000, 0, false, PinKind.Execution, ProgramStartFailureAction.None, 0, null)
         {
             HasManualPosition = hasManualPosition,
-            TriggerCount = Math.Max(0, triggerCount),
+            TriggerCount = triggerCount < 0 ? 1 : triggerCount,
             TriggerIntervalMs = Math.Max(1, triggerIntervalMs),
         };
 
@@ -303,7 +352,7 @@ public sealed record GraphRuntimeNode(
     public static GraphRuntimeNode ForKeyboard(string id, string title, PressReleaseMode operationMode, string key, int triggerCount, int triggerIntervalMs) =>
         new(id, title, NodeKind.Keyboard, null, 0, operationMode, MouseButton.Left, 0, 0, 0, key, ScrollWheelAction.ScrollForward, 120, 100, 1000, 0, false, PinKind.Execution, ProgramStartFailureAction.None, 0, null)
         {
-            TriggerCount = Math.Max(0, triggerCount),
+            TriggerCount = triggerCount < 0 ? 1 : triggerCount,
             TriggerIntervalMs = Math.Max(1, triggerIntervalMs),
         };
 
@@ -311,7 +360,7 @@ public sealed record GraphRuntimeNode(
         new(id, title, NodeKind.KeyChord, null, 0, operationMode, MouseButton.Left, 0, 0, 0, null, ScrollWheelAction.ScrollForward, 120, 100, 1000, 0, false, PinKind.Execution, ProgramStartFailureAction.None, 0, null)
         {
             Text = chord,
-            TriggerCount = Math.Max(0, triggerCount),
+            TriggerCount = triggerCount < 0 ? 1 : triggerCount,
             TriggerIntervalMs = Math.Max(1, triggerIntervalMs),
         };
 

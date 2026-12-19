@@ -81,6 +81,7 @@ public sealed class NodeRegistry
                     defaultValues: numeric?.Arguments.ToDictionary(a => a.Name, a =>
                         a.Initial.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
                         ?? tool?.Arguments.ToDictionary(a => a.Name, a => a.Initial)
+                        ?? FlowCatalog.Find(descriptor.Kind)?.Defaults()
                         ?? (descriptor.Kind == NodeKind.ForRange ? IterationCatalog.RangeInputs.ToDictionary(a => a.Name, a =>
                             a.Initial.ToString(global::System.Globalization.CultureInfo.InvariantCulture)) : null),
                     validationHints: new Dictionary<string, string> { ["description"] = hint },
@@ -106,6 +107,19 @@ public sealed class NodeRegistry
             .. pins.Select(pin => pin.Name),
             .. pins.Select(pin => pin.Label),
             .. IterationCatalog.Tags(kind),
+            .. FlowCatalog.Find(kind)?.Keywords.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [],
+            .. kind switch
+            {
+                NodeKind.Increment => new[] { "++", "加一", "自增", "increment" },
+                NodeKind.Decrement => new[] { "--", "减一", "自减", "decrement" },
+                NodeKind.BooleanAnd => new[] { "&&", "与", "逻辑与", "and" },
+                NodeKind.BooleanOr => new[] { "||", "或", "逻辑或", "or" },
+                NodeKind.BooleanNot => new[] { "!", "非", "逻辑非", "not" },
+                NodeKind.If => new[] { "if", "branch", "判断", "条件" },
+                NodeKind.WaitImage => new[] { "等待图片出现", "等待找图", "wait image" },
+                NodeKind.WaitImageDisappear => new[] { "等待图片消失", "wait disappear" },
+                _ => global::System.Array.Empty<string>()
+            },
             .. NumericCatalog.Find(kind)?.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [],
             .. ValueToolCatalog.Find(kind)?.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [],
         ];

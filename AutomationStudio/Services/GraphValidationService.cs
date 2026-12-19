@@ -203,13 +203,13 @@ internal sealed class GraphValidationService
                     issues.Add(Error(graphName, $"脚本变量「{definition.Name}」应为{VariableBinding.TypeLabel(definition.Type)}。")
                         with { NodeId = reference.Id });
         }
-        ValidateToDoTargets(graphName, item.Connections, nodesById.Values, issues);
         ValidateCallReferences(dependencyIndex, owner.Id, item.Nodes, graphName, issues);
         foreach (var image in nodesById.Values.OfType<FindImageNodeViewModel>())
         {
             if (string.IsNullOrWhiteSpace(image.ImagePath) && !IsInputConnected(item.Connections, image.Id, "image_path"))
                 issues.Add(new GraphValidationIssue(GraphValidationSeverity.Warning, $"{graphName}: 找图缺少目标图片，运行时将跳过。") { NodeId = image.Id });
-            if (image.UseRegion && (image.RegionWidth <= 0 || image.RegionHeight <= 0))
+            if (image.UseRegion && !IsInputConnected(item.Connections, image.Id, WaitInputs.Region) &&
+                (image.RegionWidth <= 0 || image.RegionHeight <= 0))
                 issues.Add(new GraphValidationIssue(GraphValidationSeverity.Warning, $"{graphName}: 识别区域的宽度和高度必须大于零。") { NodeId = image.Id });
         }
         foreach (var issue in issues)
@@ -298,7 +298,10 @@ internal sealed class GraphValidationService
             validConnections.Add((connection, sourcePin.Kind, targetPin.Kind));
         }
 
-        if (variables.Count > 0 || nodesById.Values.Any(node => NodeTraits.IsPure(node.NodeKind) || node.NodeKind is NodeKind.SetVariable or NodeKind.Reroute
+        if (variables.Count > 0 || validConnections.Any(c => c.SourceKind == PinKind.Array) ||
+            nodesById.Values.Any(node => NodeTraits.IsPure(node.NodeKind) || FlowCatalog.Find(node.NodeKind) != null ||
+            node.NodeKind is NodeKind.SetVariable or NodeKind.Increment or NodeKind.Decrement or NodeKind.Reroute
+            or NodeKind.MouseClick or NodeKind.MouseMove or NodeKind.MultiThread or NodeKind.ToDo
             or NodeKind.If or NodeKind.ForLoop or NodeKind.WhileLoop
             or NodeKind.ForRange or NodeKind.ForEachLoop or NodeKind.LoopBreak or NodeKind.LoopContinue
             or NodeKind.FunctionCall or NodeKind.FunctionEntry or NodeKind.FunctionReturn or NodeKind.CustomEvent or NodeKind.CustomEventCall))
@@ -356,41 +359,6 @@ internal sealed class GraphValidationService
             {
                 issues.Add(Error(graphName, $"自定义事件调用不存在：{node.Title}。") with { NodeId = node.Id });
             }
-        }
-    }
-
-    private static void ValidateToDoTargets(
-        string graphName,
-        IReadOnlyList<GraphConnectionSnapshot> connections,
-        IEnumerable<NodeBaseViewModel> nodes,
-        ICollection<GraphValidationIssue> issues)
-    {
-        var candidates = nodes.Where(node => NodeTraits.IsToDoTarget(node.NodeKind)).ToList();
-        foreach (ToDoNodeViewModel toDo in candidates.OfType<ToDoNodeViewModel>())
-        {
-            if (IsInputConnected(connections, toDo.Id, "target_title") ||
-                IsInputConnected(connections, toDo.Id, "target_number"))
-            {
-                continue;
-            }
-            if (string.IsNullOrWhiteSpace(toDo.TargetNodeTitle) ||
-                string.IsNullOrWhiteSpace(toDo.TargetNodeNumber))
-            {
-                issues.Add(Error(graphName, $"ToDo 节点缺少目标节点名或编号：{toDo.Title}。") with { NodeId = toDo.Id });
-                continue;
-            }
-
-            var matches = candidates
-                .Where(node => string.Equals(node.Title, toDo.TargetNodeTitle, StringComparison.Ordinal) &&
-                               string.Equals(node.NodeNumber, toDo.TargetNodeNumber, StringComparison.OrdinalIgnoreCase))
-                .Take(2)
-                .ToList();
-            if (matches.Count == 0)
-                issues.Add(Error(graphName, $"ToDo 目标不存在：{toDo.Title} -> {toDo.TargetNodeTitle} {toDo.TargetNodeNumber}。") with { NodeId = toDo.Id });
-            else if (matches.Count > 1)
-                issues.Add(Error(graphName, $"ToDo 目标不唯一：{toDo.Title} -> {toDo.TargetNodeTitle} {toDo.TargetNodeNumber}。") with { NodeId = toDo.Id });
-            else if (matches[0].Id == toDo.Id)
-                issues.Add(Error(graphName, $"ToDo 不能跳转到自身：{toDo.Title}。") with { NodeId = toDo.Id });
         }
     }
 

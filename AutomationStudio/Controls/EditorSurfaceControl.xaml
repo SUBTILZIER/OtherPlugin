@@ -973,7 +973,16 @@
                                                     <TextBlock x:Name="ReadBadge" Grid.Column="1" Text="GET" Visibility="Collapsed"
                                                                FontFamily="Consolas" FontWeight="Bold" FontSize="12" Margin="0,0,9,0"
                                                                Foreground="{DynamicResource VariableReadTextBrush}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                                                    <ItemsControl Grid.Column="2" ItemsSource="{Binding OutputPins}">
+                                                            <StackPanel x:Name="CompactFormula" Grid.Column="0" Grid.ColumnSpan="3"
+                                                                        Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Center" Width="66" Margin="0,0,23,0">
+                                                                <TextBlock x:Name="ExpressionGlyph" Text="{Binding OperatorSymbol}" HorizontalAlignment="Center"
+                                                                           FontFamily="Consolas" FontSize="21" FontWeight="Bold"
+                                                                           Foreground="{DynamicResource StudioNodeTextBrush}"/>
+                                                                <TextBlock x:Name="ExpressionType" Text="{Binding OperatorType}" HorizontalAlignment="Center"
+                                                                           FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource StudioNodeMetaBrush}"/>
+                                                            </StackPanel>
+                                                            <ItemsControl x:Name="OutputRail" Grid.Column="2" ItemsSource="{Binding OutputPins}">
                                                         <ItemsControl.ItemContainerStyle>
                                                             <Style TargetType="ContentPresenter">
                                                                 <Style.Triggers>
@@ -1009,7 +1018,10 @@
                                                                     </StackPanel>
                                                                 </Button>
                                                                 <DataTemplate.Triggers>
-                                                                    <DataTrigger Binding="{Binding Owner.NodeKind}" Value="GetVariable">
+                                                                                <DataTrigger Binding="{Binding Owner.IsCompactCard}" Value="True">
+                                                                                    <Setter TargetName="PinLabel" Property="Visibility" Value="Collapsed"/>
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding Owner.NodeKind}" Value="GetVariable">
                                                                         <Setter TargetName="PinLabel" Property="Visibility" Value="Collapsed"/>
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding CompactGraph, RelativeSource={RelativeSource AncestorType=controls:EditorSurfaceControl}}" Value="True">
@@ -1115,6 +1127,21 @@
                                                  <Setter TargetName="ComposedColorChip" Property="Visibility" Value="Visible"/>
                                                  <Setter TargetName="ComposedColorChip" Property="ContentTemplate" Value="{StaticResource PinColorChip}"/>
                                                  <Setter TargetName="ComposedColorChip" Property="Content" Value="{Binding OutputPins[0]}"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding IsCompactCard}" Value="True">
+                                                 <Setter TargetName="NodeCard" Property="Height" Value="{Binding Height}"/>
+                                                 <Setter TargetName="CardHeaderRow" Property="Height" Value="0"/>
+                                                 <Setter TargetName="HeaderBase" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="HeaderContent" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="CardBody" Property="Margin" Value="3,5"/>
+                                                 <Setter TargetName="OutputRail" Property="VerticalAlignment" Value="Center"/>
+                                                 <Setter TargetName="NodeSummary" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="CompactFormula" Property="Visibility" Value="Visible"/>
+                                             </DataTrigger>
+                                             <DataTrigger Binding="{Binding IsCastCard}" Value="True">
+                                                 <Setter TargetName="CompactFormula" Property="Width" Value="86"/>
+                                                 <Setter TargetName="ExpressionType" Property="Visibility" Value="Collapsed"/>
+                                                 <Setter TargetName="ExpressionGlyph" Property="FontSize" Value="12.5"/>
                                              </DataTrigger>
                                              <DataTrigger Binding="{Binding NodeKind}" Value="GetVariable">
                                                  <Setter TargetName="NodeCard" Property="UseLayoutRounding" Value="False"/>
@@ -1285,6 +1312,8 @@
                                                 </Style>
                                             </WrapPanel.Resources>
                                             <Button x:Name="PaletteAll" Tag="All" Content="全部" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteCompare" Tag="Compare" Content="逻辑" ToolTip="比较、判断和布尔运算" Click="PaletteFilter_Click"/>
+                                            <Button x:Name="PaletteConvert" Tag="Convert" Content="转换" ToolTip="类型转换和取整" Click="PaletteFilter_Click"/>
                                             <Button x:Name="PaletteText" Tag="Text" Content="文本" Click="PaletteFilter_Click"/>
                                             <Button x:Name="PaletteMath" Tag="Math" Content="数学" Click="PaletteFilter_Click"/>
                                             <Button x:Name="PaletteData" Tag="Data" Content="数据" Click="PaletteFilter_Click"/>
@@ -1790,7 +1819,7 @@
                                                                                     </Style>
                                                                                 </StackPanel.Style>
                                                                             <controls:NumericUpDown Value="{Binding NumericValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                                                                    Minimum="{Binding Minimum}" IntegerOnly="{Binding IntegerOnly}"
+                                                                                                    Minimum="{Binding Minimum}" IntegerOnly="{Binding IntegerOnly}" Format="{Binding NumericFormat}"
                                                                                                     Maximum="{Binding Maximum}"
                                                                                                     Step="{Binding Step}"
                                                                                                     Unit="{Binding Unit}"
@@ -1815,6 +1844,9 @@
                                                                                             <Setter Property="Visibility" Value="Visible" />
                                                                                             <Style.Triggers>
                                                                                                 <DataTrigger Binding="{Binding IsValid}" Value="False"><Setter Property="BorderBrush" Value="{DynamicResource ValidationErrorBrush}" /><Setter Property="BorderThickness" Value="2" /></DataTrigger>
+                                                                                                <DataTrigger Binding="{Binding Key}" Value="chord">
+                                                                                                    <Setter Property="InputMethod.IsInputMethodEnabled" Value="False"/>
+                                                                                                </DataTrigger>
                                                                                                 <DataTrigger Binding="{Binding Kind}" Value="Number"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
                                                                                                 <DataTrigger Binding="{Binding IsBoolean}" Value="True">
                                                                                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -1855,6 +1887,7 @@
                                                                                             <Style.Triggers>
                                                                                                 <DataTrigger Binding="{Binding IsValid}" Value="False"><Setter Property="BorderBrush" Value="{DynamicResource ValidationErrorBrush}"/></DataTrigger>
                                                                                                 <DataTrigger Binding="{Binding Key}" Value="key">
+                                                                                                    <Setter Property="InputMethod.IsInputMethodEnabled" Value="False"/>
                                                                                                     <Setter Property="IsEditable" Value="False"/>
                                                                                                     <Setter Property="IsTextSearchEnabled" Value="True"/>
                                                                                                     <Setter Property="TextSearch.TextPath" Value="Label"/>
@@ -2051,7 +2084,18 @@
                                             IsMoveToPointEnabled="True" ValueChanged="ThresholdSlider_Changed" VerticalAlignment="Center"
                                             AutomationProperties.Name="相似度阈值" />
                                 </DockPanel>
-                                <DockPanel Margin="0,0,0,8">
+                                <DockPanel x:Name="RegionLink" Visibility="Collapsed" Margin="0,0,0,8">
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource PlainAction}" Padding="6,0"
+                                            Click="RegionUnlink_Click" ToolTip="断开并还原原来的识别范围" AutomationProperties.Name="断开区域连线">
+                                        <Path Data="{StaticResource Glyph.Close}" Width="11" Height="11" Style="{StaticResource OutlineGlyph}"/>
+                                    </Button>
+                                    <Button Padding="9,3" Margin="0,0,4,0" Background="{DynamicResource EditorSectionHeaderAccentBrush}"
+                                            ToolTip="定位识别区域来源" Click="RegionLocate_Click" HorizontalContentAlignment="Stretch">
+                                        <TextBlock x:Name="RegionSourceText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource EditorSelectedAccentBrush}"/>
+                                    </Button>
+                                </DockPanel>
+                                <DockPanel x:Name="RegionOptions" Margin="0,0,0,8">
                                     <Button x:Name="CaptureRegionButton" DockPanel.Dock="Right" Content="框选范围" Padding="8,3" Click="ParameterPick_Click"/>
                                     <CheckBox x:Name="FindImageUseRegionCheckBox" Content="限制识别区域" VerticalAlignment="Center"
                                               Foreground="{DynamicResource EditorTextBrush}"
@@ -2064,6 +2108,9 @@
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsChecked, ElementName=FindImageUseRegionCheckBox}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Visibility, ElementName=RegionLink}" Value="Visible">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>

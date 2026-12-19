@@ -20,7 +20,13 @@ internal sealed record ExecutionStep(
     // Display position within this run. Unlike Sequence, this starts at 1
     // for every run and is independent of filtering and journal eviction.
     internal long RunStep { get; init; }
+    internal bool PendingLoop { get; init; }
+    internal int? Iteration { get; init; }
+    internal LoopExitReason? LoopExit { get; init; }
     internal DebugValues? Values { get; init; }
+    // Actual incoming edge, including step outputs and reset/toggle entrances.
+    // No reference to the graph, UI or runtime context is retained.
+    internal GraphRuntimeConnection? ArrivedBy { get; init; }
     internal TimeSpan Offset { get; init; }
 }
 
@@ -57,11 +63,16 @@ internal sealed class ExecutionJournal
     {
         while (_steps.Count > _limit)
         {
-            _steps.RemoveFirst();
+            // Ordinary rows age from entry. A loop's last condition is only
+            // known at exit, so it joins the eviction queue then. The visible
+            // order and original step numbers never change.
+            if (_eviction.TryDequeue(out var oldest)) _steps.Remove(oldest);
+            else _steps.RemoveFirst();
             _dropped++;
         }
     }
     private readonly LinkedList<ExecutionStep> _steps = new();
+    private readonly Queue<LinkedListNode<ExecutionStep>> _eviction = new();
     private readonly object _gate = new();
     private long _runId;
     private long _sequence;
@@ -80,6 +91,7 @@ internal sealed class ExecutionJournal
         lock (_gate)
         {
             _steps.Clear();
+            _eviction.Clear();
             _dropped = 0;
             Interlocked.Increment(ref _version);
         }
@@ -88,7 +100,20 @@ internal sealed class ExecutionJournal
     internal sealed class Run(ExecutionJournal owner, long runId, string rootGraphId)
     {
         private long _step;
+        private long _sampleOrder;
+        internal long NextSampleOrder() => Interlocked.Increment(ref _sampleOrder);
         private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+
+        internal void Progress(LinkedListNode<ExecutionStep>? row, string message)
+        {
+            if (row == null) return;
+            lock (owner._gate)
+            {
+                if (row.List == null || row.Value.State != StepState.Running) return;
+                row.Value = row.Value with { Message = message };
+                Interlocked.Increment(ref owner._version);
+            }
+        }
 
         internal void Update(LinkedListNode<ExecutionStep>? row, StepState state, DebugValues? values = null)
         {
@@ -101,13 +126,17 @@ internal sealed class ExecutionJournal
             }
         }
 
-        internal LinkedListNode<ExecutionStep> Enter(GraphExecutionPlan plan, GraphRuntimeNode node)
+        internal LinkedListNode<ExecutionStep> Enter(GraphExecutionPlan plan, GraphRuntimeNode node,
+            GraphRuntimeConnection? incoming = null, int? iteration = null)
         {
             var step = new ExecutionStep(runId, rootGraphId, plan.GraphId, node.Id,
-                node.NodeNumber, node.Title, StepState.Running, "", null, TimeSpan.Zero) { Offset = _clock.Elapsed };
+                node.NodeNumber, node.Title, StepState.Running, "", null, TimeSpan.Zero)
+                { Offset = _clock.Elapsed, ArrivedBy = incoming, Iteration = iteration,
+                  PendingLoop = GraphCore.IterationCatalog.IsLoop(node.NodeKind) };
             lock (owner._gate)
             {
                 var handle = owner._steps.AddLast(step with { Sequence = ++owner._sequence, RunStep = ++_step });
+                if (!step.PendingLoop) owner._eviction.Enqueue(handle);
                 owner.Trim();
                 Interlocked.Increment(ref owner._version);
                 return handle;
@@ -127,16 +156,20 @@ internal sealed class ExecutionJournal
                 _ => StepState.Failed,
             };
             string message = result?.Message ?? (cancelled ? "执行已取消" : "节点异常退出");
+            if (cancelled && result == null && row.Value.Message.Length > 0)
+                message += " · " + row.Value.Message;
             if (message.Length > 256) message = message[..256] + "…";
             var completed = row.Value with
             {
                 State = disabled && !cancelled ? StepState.Skipped : state,
+                LoopExit = result?.LoopExit,
                 Message = message, Duration = duration, NextPin = result?.NextPinName, Values = values ?? row.Value.Values,
             };
             lock (owner._gate)
             {
                 if (row.List is null) return;
-                row.Value = completed;
+                if (row.Value.PendingLoop) owner._eviction.Enqueue(row);
+                row.Value = completed with { PendingLoop = false };
                 Interlocked.Increment(ref owner._version);
             }
         }

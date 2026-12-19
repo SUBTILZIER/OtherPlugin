@@ -55,7 +55,8 @@ public partial class NumericUpDown : WpfUserControl
         try
         {
             HasPendingInput = false;
-            Input.Text = Value.ToString(Format, CultureInfo.CurrentCulture);
+            Input.Text = Format == "Float" ? Graph.NumberText.Float(Value, culture: CultureInfo.CurrentCulture)
+                : Value.ToString(Format, CultureInfo.CurrentCulture);
             IsValid = true;
             ErrorMessage = "";
         }

@@ -7,6 +7,7 @@
              Width="360" FontSize="13" UseLayoutRounding="True" PreviewKeyDown="OnPickerKey">
     <Window.Resources>
         <Style x:Key="Channel" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="InputMethod.IsInputMethodEnabled" Value="False"/>
             <Setter Property="MaxLength" Value="3"/>
             <Setter Property="Padding" Value="3,5"/>
             <Setter Property="Margin" Value="0,4,0,0"/>

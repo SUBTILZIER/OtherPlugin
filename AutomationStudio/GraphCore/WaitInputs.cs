@@ -10,6 +10,7 @@ internal static class WaitInputs
     internal const string Timeout = "timeout_ms";
     internal const string Interval = "interval_ms";
     internal const string Threshold = "threshold_percent";
+    internal const string Region = "region";
     internal const string Elapsed = "elapsed_ms";
 
     public static bool IsWait(NodeKind kind) =>

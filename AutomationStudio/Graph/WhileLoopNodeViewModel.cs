@@ -14,6 +14,7 @@ public sealed class WhileLoopNodeViewModel : NodeBaseViewModel
         AddOutput("exec_loop_body", "循环体", PinKind.Execution);
         AddOutput("exec_completed", "完成", PinKind.Execution);
         AddOutput("index", "索引", PinKind.Integer);
+        AddOutput(GraphCore.IterationCatalog.ConditionExit, "条件退出", PinKind.Boolean);
         RefreshDescription();
     }
 

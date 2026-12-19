@@ -8,6 +8,8 @@ public enum NodeExecutionStatus
     FatalStop,
 }
 
+internal enum LoopExitReason { Exhausted, Condition, Break, Return }
+
 public sealed record NodeExecutionResult(
     NodeExecutionStatus Status,
     string Message,
@@ -18,6 +20,8 @@ public sealed record NodeExecutionResult(
     public bool ContinueExecution => Status != NodeExecutionStatus.FatalStop;
 
     public bool Success => Status == NodeExecutionStatus.Success;
+
+    internal LoopExitReason? LoopExit { get; init; }
 
     public static NodeExecutionResult Ok(string message, string? nextPinName = "exec_out") =>
         new(NodeExecutionStatus.Success, message, nextPinName);

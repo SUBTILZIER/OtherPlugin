@@ -81,8 +81,8 @@ public sealed class FindImageNodeExecutor : INodeExecutor
         }
 
         string scriptPath = Path.Combine(AppContext.BaseDirectory, "Python", "find_image.py");
-        int threshold = NumericEvaluator.ReadWhole(request.Plan, node, request.Context, GraphCore.WaitInputs.Threshold,
-            GraphCore.WaitInputs.ThresholdOrDefault(node.SimilarityThresholdPercent), 1, 100, round: true);
+        node = ImageInputs.Resolve(request.Plan, node, request.Context);
+        int threshold = node.SimilarityThresholdPercent;
         if (node.UseFindImageRegion && (node.FindImageRegionWidth <= 0 || node.FindImageRegionHeight <= 0))
         {
             request.Context.Set(node.Id, "result", false);

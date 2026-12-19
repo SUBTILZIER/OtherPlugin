@@ -24,7 +24,7 @@ internal sealed class ValueToolInspectorProvider : INodeInspectorProvider
             var value = tool.Default(arg.Name);
             if (arg.Kind == PinKind.Float && double.TryParse(value, System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double real))
-                value = real.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                value = NumberText.Float(real, culture: System.Globalization.CultureInfo.CurrentCulture);
             var label = tool.InputPins.First(p => p.Name == arg.Name).DisplayName;
             string? help = linked ? null : arg.Kind switch
             {
@@ -50,7 +50,9 @@ internal sealed class ValueToolInspectorProvider : INodeInspectorProvider
             string value = arg.Kind switch
             {
                 PinKind.Boolean => field.BooleanValue.ToString(),
-                PinKind.Float => field.NumericValue.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                PinKind.Float => double.TryParse(tool.Default(arg.Name), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var current) && current == field.NumericValue
+                    ? tool.Default(arg.Name) : NumberText.Float(field.NumericValue),
                 _ => field.Value
             };
             tool.SetDefault(arg.Name, value);

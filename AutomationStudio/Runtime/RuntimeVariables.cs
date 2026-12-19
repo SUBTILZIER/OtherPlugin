@@ -75,7 +75,11 @@ internal sealed class RuntimeVariables
     private static object Coerce(PinKind type, object input) => (type, input) switch
     {
         (PinKind.String, _) => RuntimeContext.FormatValue(input),
-        (PinKind.Integer, long or int) => Convert.ToInt64(input, CultureInfo.InvariantCulture),
+        // Keep the legacy boxed Int64 variable slots, but enforce the same
+        // signed 32-bit domain as math nodes, parameters and integer arrays.
+        (PinKind.Integer, int n) => (long)n,
+        (PinKind.Integer, long n) when n is >= int.MinValue and <= int.MaxValue => n,
+        (PinKind.Integer, long) => throw new FormatException("变量值超出 32 位整数范围。"),
         (PinKind.Float, double value) when double.IsFinite(value) => value,
         (PinKind.Float, int or long) => Convert.ToDouble(input, CultureInfo.InvariantCulture),
         (PinKind.Array, ArrayValue array) => array,
@@ -99,23 +103,25 @@ internal sealed class RuntimeVariables
                 if (s is "0" or "1") return s == "1";
                 break;
             case PinKind.Integer:
-                if (long.TryParse(s, NumberStyles.Integer, culture, out long number)) return number;
-                break;
+                if (int.TryParse(s, NumberStyles.Integer, culture, out int number)) return (long)number;
+                throw new FormatException($"「{variable.Name}」应为 32 位整数（−2147483648 至 2147483647）。需要保留更长的编号时请使用文本。");
             case PinKind.Float:
                 if (double.TryParse(s, NumberStyles.Float, culture, out double d) && double.IsFinite(d)) return d;
                 break;
             case PinKind.Vector2D:
+                if (GraphCore.PixelCoordinates.TryParse(s, out var point)) return point;
+                throw new FormatException($"「{variable.Name}」{GraphCore.PixelCoordinates.Error}");
             case PinKind.Rect:
-                string[] items = s.Trim('(', ')').Split(',', StringSplitOptions.TrimEntries);
-                if (items.Length != (variable.Type == PinKind.Rect ? 4 : 2)) break;
+                if (s.StartsWith('(') && s.EndsWith(')')) s = s[1..^1];
+                string[] items = s.Split(',', StringSplitOptions.TrimEntries);
+                if (items.Length != 4) break;
                 int[] fields = new int[items.Length];
                 for (int i = 0; i < fields.Length; i++)
                     if (!int.TryParse(items[i], NumberStyles.Integer, culture, out fields[i])) throw Invalid();
-                if (items.Length == 2) return new Point(fields[0], fields[1]);
                 if (fields[2] > 0 && fields[3] > 0) return new Rectangle(fields[0], fields[1], fields[2], fields[3]);
                 break;
             case PinKind.Color:
-                if (s.Length == 7 && s[0] == '#' && int.TryParse(s[1..], NumberStyles.HexNumber, culture, out int rgb))
+                if (s.Length == 7 && s[0] == '#' && int.TryParse(s[1..], NumberStyles.AllowHexSpecifier, culture, out int rgb))
                     return Color.FromArgb(255, rgb >> 16, (rgb >> 8) & 255, rgb & 255);
                 break;
             case PinKind.DateTime:

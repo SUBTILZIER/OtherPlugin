@@ -456,6 +456,7 @@ public sealed class SettingsWindow : Window
             };
             SetResource(name, TextBlock.ForegroundProperty, "EditorTextBrush"); Grid.SetRow(name, row); grid.Children.Add(name);
             var input = new WpfTextBox { Text = _draft.EditorShortcuts.TryGetValue(key, out var value) ? value : definition.DefaultGesture, IsReadOnly = true, MinHeight = 28, Margin = new Thickness(0, 3, 8, 3), ToolTip = "点击修改后按下快捷键；留空表示取消绑定" };
+            InputMethod.SetIsInputMethodEnabled(input, false);
             AutomationProperties.SetName(input, $"{definition.DisplayName}快捷键");
             AutomationProperties.SetHelpText(input, "点击设置并按下组合键，Backspace 清空");
             input.PreviewMouseDown += (_, _) => BeginShortcutCapture(key, input);
@@ -523,8 +524,10 @@ public sealed class SettingsWindow : Window
             return;
         }
         if (!_shortcutInputs.TryGetValue(_capturingShortcut, out var input)) return;
-        if (e.Key == Key.Escape) { _capturingShortcut = null; ValidateShortcutDraft(); e.Handled = true; return; }
-        if (e.Key == Key.Back && Keyboard.Modifiers == ModifierKeys.None)
+        var key = CommandInput.ForCapture(e);
+        if (key == Key.None) { e.Handled = true; return; }
+        if (key == Key.Escape) { _capturingShortcut = null; ValidateShortcutDraft(); e.Handled = true; return; }
+        if (key == Key.Back && Keyboard.Modifiers == ModifierKeys.None)
         {
             input.Text = string.Empty;
             _draft.EditorShortcuts[_capturingShortcut] = string.Empty;
@@ -533,7 +536,6 @@ public sealed class SettingsWindow : Window
             e.Handled = true;
             return;
         }
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
         var gesture = new ShortcutGesture(key, Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift | ModifierKeys.Windows));
         var text = ShortcutBindingService.Format(gesture);

@@ -100,8 +100,7 @@ public sealed class Win32KeyboardAdapter : IKeyboardAdapter, IExecutionScopedInp
             if (!_pressedKeysByExecution.Remove(executionId, out var pressedKeys))
                 return;
 
-            foreach (byte vkCode in pressedKeys)
-                DecrementHold(vkCode);
+            RuntimeExecutionInputContext.ReleaseEach(pressedKeys, DecrementHold);
         }
     }
 
@@ -109,11 +108,12 @@ public sealed class Win32KeyboardAdapter : IKeyboardAdapter, IExecutionScopedInp
     {
         lock (_gate)
         {
-            foreach (byte vkCode in _keyHoldCounts.Keys.ToList())
-                SendKey(vkCode, true);
-
             _pressedKeysByExecution.Clear();
-            _keyHoldCounts.Clear();
+            RuntimeExecutionInputContext.ReleaseEach(_keyHoldCounts.Keys.ToArray(), vkCode =>
+            {
+                SendKey(vkCode, true);
+                _keyHoldCounts.Remove(vkCode);
+            });
         }
     }
 
@@ -122,8 +122,8 @@ public sealed class Win32KeyboardAdapter : IKeyboardAdapter, IExecutionScopedInp
         int holdCount = _keyHoldCounts.GetValueOrDefault(vkCode);
         if (holdCount <= 1)
         {
-            _keyHoldCounts.Remove(vkCode);
             SendKey(vkCode, true);
+            _keyHoldCounts.Remove(vkCode);
             return;
         }
 

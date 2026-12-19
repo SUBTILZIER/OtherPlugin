@@ -25,20 +25,13 @@ public partial class EditorSurfaceControl
         {
             _number.PropertyChanged += NumberChanged;
             NumberHint.Text = _number.Spec.Hint;
-            bool random = _number.Spec.Randomized;
-            SampleOne.Content = random ? "抽取一次" : "测试计算";
-            SampleMany.Visibility = random || _number.InputPins.Any(p => p.HasConnection)
-                ? Visibility.Visible : Visibility.Collapsed;
-            SamplingHint.Text = random
-                ? "下游动作每次执行时重新抽取。同一步内的多条引用共用这个值。要跨步骤复用，请先写入变量。"
-                : "只计算当前节点及其上游数学表达式，不执行脚本。";
         }
         ResetSample();
     }
 
     private void NumberChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(NumberNodeViewModel.ValidationError)) ResetSample();
+        if (e.PropertyName is nameof(NumberNodeViewModel.ValidationError) or nameof(NodeBaseViewModel.ExecutionHint)) ResetSample();
     }
 
     private void ResetSample()
@@ -54,6 +47,23 @@ public partial class EditorSurfaceControl
         NumberError.Text = error ?? "";
         NumberError.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
         SampleOne.IsEnabled = SampleMany.IsEnabled = error is null;
+        if (_number is not { } n || Session is null) return;
+        var (random, requiresRun) = NumericSourceBuilder.PreviewSources(Session.EditorService,n);
+        SampleOne.Content = n.Spec.Randomized ? "抽取一次" : "测试计算";
+        SampleOne.Visibility = requiresRun == null ? Visibility.Visible : Visibility.Collapsed;
+        SampleMany.Visibility = requiresRun == null && random ? Visibility.Visible : Visibility.Collapsed;
+        SamplingHint.Text = requiresRun != null
+            ? $"输入来自「{requiresRun}」，请试跑后查看实际取值。"
+            : random ? "参数不变时，同一轮判断和执行共用一次抽样。要独立抽取请用不同节点；跨轮复用请写入变量。"
+            : "只计算当前节点及其上游数据，不执行脚本。";
+        const string prefix = "最近实际取值：";
+        if (n.ExecutionHint?.StartsWith(prefix, StringComparison.Ordinal) == true)
+        {
+            SampleCaption.Text = "上次运行";
+            SampleValue.Text = n.ExecutionHint[prefix.Length..];
+            SampleValue.ToolTip = SampleValue.Text;
+            SampleResult.Visibility = Visibility.Visible;
+        }
     }
 
     private void LinkedValue_Click(object sender, RoutedEventArgs e)
@@ -89,7 +99,7 @@ public partial class EditorSurfaceControl
             SamplePlot.Children.Clear();
             var latest = values[^1];
             SampleValue.ToolTip = RuntimeContext.FormatValue(latest);
-            SampleValue.Text = latest is double number ? number.ToString("G8") : RuntimeContext.FormatValue(latest);
+            SampleValue.Text = latest is double number ? NumberText.Float(number, "G8") : RuntimeContext.FormatValue(latest);
             SampleSummary.Text = "";
             _samples = count > 1 && values.All(v => v is int or double or bool)
                 ? new Interaction.NumberSamples(values) : null;
@@ -151,6 +161,17 @@ public partial class EditorSurfaceControl
 
     private void PinLiteral_MouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (!IsExecutionFrozen && SurfaceContext is not null &&
+            sender is FrameworkElement { DataContext: PinViewModel { Owner: FlowNodeViewModel flow, ShowsLiteral: true } entry } host)
+        {
+            e.Handled = true;
+            SurfaceContext.SelectNode(flow);
+            if (entry.Kind == PinKind.Boolean)
+                SurfaceContext.InspectorController.ApplyExternal(flow,
+                    () => flow.SetDefault(entry.Name, (!bool.TryParse(flow.Default(entry.Name), out var b) || !b).ToString()));
+            else ShowQuickEdit(flow, host, flow.Default(entry.Name), entry.Name);
+            return;
+        }
         if (!IsExecutionFrozen && SurfaceContext is not null &&
             sender is FrameworkElement { DataContext: PinViewModel { Owner: IterationNodeViewModel range, ShowsLiteral: true } bound } target)
         {

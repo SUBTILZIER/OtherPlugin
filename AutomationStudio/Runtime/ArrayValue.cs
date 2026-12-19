@@ -13,8 +13,17 @@ internal sealed class ArrayValue
     internal const int MaxLength = 65536;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new FloatingPointWriter() }
     };
+    // Keep [1.0] distinct from [1] even when a typed array passes through a
+    // JSON/display field. Emit a JSON number, not a quoted string.
+    private sealed class FloatingPointWriter : System.Text.Json.Serialization.JsonConverter<double>
+    {
+        public override double Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => reader.GetDouble();
+        public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options) =>
+            writer.WriteRawValue(NumberText.Float(value));
+    }
     private readonly object[] _values;
     private readonly string _json;
     public PinKind Kind { get; }
@@ -201,4 +210,29 @@ internal sealed class ArrayValue
 
     internal ArrayValue Slice(int first, int count) =>
         first >= Count ? new(Kind, []) : new(Kind, _values.AsSpan(first, Math.Min(count, Count - first)).ToArray());
+
+    internal bool SameItems(ArrayValue other) => Kind == other.Kind && _values.SequenceEqual(other._values);
+    internal ArrayValue DistinctItems() => new(Kind, _values.Distinct().ToArray());
+
+    internal ArrayValue Shuffled(Random random)
+    {
+        var copy = _values.ToArray();
+        random.Shuffle(copy);
+        return new(Kind, copy);
+    }
+
+    internal ArrayValue Sorted(bool descending)
+    {
+        var order = Comparer<object>.Create(CompareItems);
+        return new(Kind, (descending ? _values.OrderDescending(order) : _values.Order(order)).ToArray());
+    }
+
+    private static int CompareItems(object? left, object? right) => (left, right) switch
+    {
+        (string a, string b) => string.CompareOrdinal(a, b),
+        (Point a, Point b) => (a.X, a.Y).CompareTo((b.X, b.Y)),
+        (Rectangle a, Rectangle b) => (a.X, a.Y, a.Width, a.Height).CompareTo((b.X, b.Y, b.Width, b.Height)),
+        (Color a, Color b) => (a.R, a.G, a.B).CompareTo((b.R, b.G, b.B)),
+        _ => Comparer<object>.Default.Compare(left, right),
+    };
 }

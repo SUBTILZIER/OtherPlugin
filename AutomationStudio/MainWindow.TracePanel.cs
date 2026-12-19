@@ -10,12 +10,15 @@ namespace AutomationStudioWpf;
 
 public partial class MainWindow
 {
+    private static string IterationLabel(ExecutionStep step) =>
+        step.Iteration is { } i ? $"第 {i} 轮 · " : "";
+
     private sealed record ResultRow(object Id, string Status, string Location, string Message, string Detail,
         Brush Color, string? AssetId, string? GraphId, string? NodeId, ExecutionStep? Step = null)
     {
         public double DurationWidth { get; init; }
         public long? Order => Step?.RunStep;
-        public string Title => Step is null ? Status : $"第 {Step.RunStep} 步   ·   {Step.Number}  {Step.Title}   ·   {Status}";
+        public string Title => Step is null ? Status : $"第 {Step.RunStep} 步   ·   {IterationLabel(Step)}{Step.Number}  {Step.Title}   ·   {Status}";
         public string Path => Step is null ? Location :
             $"{Location}   ·   +{Step.Offset.TotalMilliseconds:0.##} ms   ·   {Detail}";
         public string Description => Step is null ? Message :
@@ -121,7 +124,7 @@ public partial class MainWindow
                 {
                     var summary = step.Title == step.Message ? "" : step.Message.ReplaceLineEndings(" ");
                     row = _traceRows[slot] = new ResultRow(step.Sequence, StepLabel(step), place.Name,
-                        $"{step.Number}  {step.Title}    {summary}".Trim(),
+                        $"{step.Number}  {step.Title}    {IterationLabel(step)}{summary}".Trim(),
                         step.State is StepState.Running or StepState.Paused ? "…" : $"{step.Duration.TotalMilliseconds:0.##} ms",
                         brush, place.AssetId, step.GraphId, step.NodeId, step) { DurationWidth = width };
                 }

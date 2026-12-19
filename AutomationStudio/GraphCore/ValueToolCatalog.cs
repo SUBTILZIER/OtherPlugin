@@ -16,12 +16,12 @@ public sealed record ValueTool(NodeKind Kind, string TypeKey, string Title, stri
 }
 
 /// <summary>Data-only tools with heterogeneous inputs or multiple outputs. Pin names are file-format keys.</summary>
-public static class ValueToolCatalog
+public static partial class ValueToolCatalog
 {
     private const string Format = "文本/格式";
     private const string Search = "文本/查找";
     private const string Edit = "文本/编辑";
-    private const string Convert = "文本/转换";
+    private const string Convert = "类型转换/文本";
     private const string Arrays = "数据/数组";
     private const string Position = "数据/坐标";
     private const string Colors = "数据/颜色";
@@ -157,6 +157,7 @@ public static class ValueToolCatalog
         new(NodeKind.ArrayIsEmpty, "array_is_empty", "数组为空", Arrays, "空？",
             "没有任何元素时返回 True。", "空数组 数组判空 is empty array", Flag, Array),
         .. ArrayToolCatalog.Defaults,
+        .. BlueprintValues(),
         new(NodeKind.Now, "current_time", "当前时间", "数据/时间", "NOW",
             "读取本地时间。同一个动作中只读取一次。可接到格式化文本，例如 {时间:HH:mm:ss}。", "日期 时间戳 now datetime",
             Result(PinKind.DateTime,"时间")),

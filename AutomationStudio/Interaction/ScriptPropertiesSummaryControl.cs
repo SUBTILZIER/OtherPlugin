@@ -20,6 +20,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
     private readonly Action<ScriptRunEdit?>? _remember;
     private readonly Func<bool>? _publish;
     private readonly Func<ScriptRunEdit, string>? _shortcutHint;
+    private readonly HotkeyFeedback? _feedback;
+    private readonly Dictionary<ScriptHotkeyAction, WpfButton> _changeKeys = [];
     private readonly WpfButton _resetButton = Button("还原参数", 86);
 
     private readonly ContentAssetViewModel _asset;
@@ -63,7 +65,8 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         Action? compileAction = null,
         Action? runAction = null,
         Action<ScriptRunEdit?>? remember = null, Func<string>? publishedStatus = null, Func<bool>? savedEnabled = null,
-        Func<bool>? publish = null, Func<ScriptRunEdit, string>? shortcutHint = null)
+        Func<bool>? publish = null, Func<ScriptRunEdit, string>? shortcutHint = null,
+        HotkeyFeedback? feedback = null)
     {
         _asset = asset;
         _hotkeyCaptureCoordinator = hotkeyCaptureCoordinator;
@@ -80,6 +83,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         _savedEnabled = savedEnabled;
         _publish = publish;
         _shortcutHint = shortcutHint;
+        _feedback = feedback;
         Content = Build();
         _form = new(_draft, _countRadio, _untilStoppedRadio, _durationRadio, _preventDuplicateCheck,
             _startHotkeyText, _stopHotkeyText, _loopCountBox, _hoursBox, _minutesBox, _secondsBox,
@@ -92,9 +96,12 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             RefreshEnabledState();
         };
         Unloaded += (_, _) => UnsubscribeAssetPropertyChanged();
+        IsVisibleChanged += (_, _) => { if (IsVisible) RefreshConflicts(); };
     }
 
     public ContentAssetViewModel Asset => _asset;
+
+    internal void RefreshConflicts() => _feedback?.Refresh(_form.Read());
 
     public void Refresh()
     {
@@ -112,6 +119,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     private void UpdateEditState(ScriptRunEdit? edit)
     {
+        _feedback?.Refresh(edit ?? ScriptRunEdit.From(_asset.RunSettings));
         _resetButton.IsEnabled = edit is not null;
         var problem = edit?.Inspect(_asset.RunSettings, out _, _asset.IsScriptEnabled);
         _form.Highlight(problem);
@@ -131,6 +139,18 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             if (!IsVisible || _statusText.Text != error) return;
             _statusText.BringIntoView();
             _form.Highlight(_form.Read().Inspect(_asset.RunSettings, out _, _asset.IsScriptEnabled), reveal: true);
+        });
+    }
+
+    internal void LocateHotkey(ScriptHotkeyAction action)
+    {
+        Refresh();
+        var button = _changeKeys[action];
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            if (!button.IsVisible) return;
+            button.BringIntoView();
+            button.Focus();
         });
     }
 
@@ -434,6 +454,10 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         SetResource(keyBadge, Border.BorderBrushProperty, "EditorPanelBorderBrush");
 
         var change = Button("设置", 52);
+        var role = keyText == _startHotkeyText ? ScriptHotkeyAction.Start : ScriptHotkeyAction.Stop;
+        _changeKeys[role] = change;
+        change.GotKeyboardFocus += (_, _) => SetResource(keyBadge, Border.BorderBrushProperty, "AccentBrush");
+        change.LostKeyboardFocus += (_, _) => SetResource(keyBadge, Border.BorderBrushProperty, "EditorPanelBorderBrush");
         change.ToolTip = $"设置{title}，可录入键盘按键、鼠标按键或滚轮方向。";
         change.Click += (_, _) => CaptureHotkey(settings, keyText);
         var clear = Button("清空", 52);
@@ -463,6 +487,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         AddToGrid(keyRow, change, 2);
         AddToGrid(keyRow, clear, 3);
         stack.Children.Add(keyRow);
+        if (_feedback != null) stack.Children.Add(role == ScriptHotkeyAction.Start ? _feedback.Start : _feedback.Stop);
 
         var advanced = new StackPanel();
         pressCount.ToolTip = "按下次数，至少 1 次。";
@@ -499,8 +524,9 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
         target.InputKind = result.InputKind;
         target.Key = result.Key;
-        label.Text = target.Key;
+        label.Text = target.DisplayKey();
         _form.NotifyChanged();
+        _feedback?.Reveal(label == _startHotkeyText);
     }
 
     private void TestHotkeys()

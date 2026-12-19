@@ -8,6 +8,30 @@
 
 ## 大纲 / 索引
 
+- 1.8.5：每个 MultiThread 端口独立持有输入。DeviceGate 在空闲时核对所有有效持有者是否位于请求者的祖先链；成功汇合后在锁内转移所有权，失败只回收组内新增持有。失效拖动目标是例外：必须释放继承的鼠标键。滚轮在拿到设备后复核时限。并行随机流按同轮占用选择独立序列，不以并行状态或新范围作为重新播种条件。FlowSpec.Match 供实际执行与静态持续输入检查共用；不确定的路径保留保护。
+- 热键：停止时切断本脚本尚未完成的连按；保留其他脚本已取得的匹配和较短的待匹配手势，避免终止三击脚本时吞掉双击的第一次。全局与试按均忽略无关按键。LocalKeyLabel 同时用于前台按键分流和设置提示，主窗口与独立图表共用判断。HotkeyPriorityTests、GestureSafetyTests、ParameterRoutingTests、ContinuousInputTests、EditorSmoke --hotkey-conflicts 覆盖。非交互桌面可单独运行 --no-pointer-capture，但该结果不代表鼠标捕获通过。
+
+- 脚本热键：属性窗口、概览和检查器共用 HotkeyFeedback。录入、清空和修改连按次数时以资产 ID 区分自身与其他启用脚本；ScriptHotkeyPlan.Conflicts 只检查键位，避免每次输入扫描图。按资产保存以合并的正式版本校验，全部保存按整批草稿校验，允许交换按键。定位保留草稿，不发布、不试跑。共享启动键的延迟匹配以 Exact 所属脚本判定终止权；终止键始终独占。EditorSmoke --hotkey-conflicts 不发送真实键鼠事件。
+
+- 1.8.4：MultiThread 在分支结束时向隔离快照 TryMergeChanges，冲突立即取消同伴，WaitAll 只负责收尾，全部成功才发布。DeviceGate 的排队期限为 500 ms；每个重复动作分别取锁，定位和点击/完整组合键不可拆开；ExecutionHolds 在本次运行持有输入时保留设备，先释放再唤醒排队者。缺坐标拖动不走普通跳过逻辑。滚动按真实经过时间计算并在设备锁外等待。覆盖 GestureSafetyTests。
+- 随机样本按节点和输入组合归并，多个并行参数分开推进带种子的流；无限轮询不用保留过往参数。GraphExecutionIndex.StaticJump 只折叠文本常量及转接点，编译与预检复用。ContinuousInputs 从实际入口沿执行线和函数/事件调用检查持续输入；PublishedWorkspace 的轻量绑定保留分析结论，脚本管理器复核本次编译快照。覆盖 ParameterRoutingTests 和 ContinuousInputTests。
+
+- 1.8.3：GraphExecutionIndex 把 ToDo 的潜在目标计入合流入口；动态连线不预先求值。IterationValidation.ExecutionRoutes 纳入静态跳转，按序列端口及并行汇合位置检查条件退出、循环信号和函数返回。运行层用 ParallelAncestors 再校验当前图的返回，进入新函数时不继承父图的返回限制。
+- ExecutionHolds 以调用和并行段追踪物理按键及鼠标按钮；在设备锁内按获取逆序清理失败分支及嵌套持有，不清理父级。临时组合键只跳过已持有的修饰键。RandomSamples 只把匹配参数的分支结果合回已有样本；不同参数使用分支自己的流。回归见 ExecutionOrderingTests、IterationSafetyTests、InputLifetimeTests。
+
+- 1.8.2：RuntimeContext.ExecutionPath 按执行链恢复作用域，在合流入口失效上次调用的输出；多线程失败另按实际执行过的动作清理旧值，不发布半成品。真实输出按内容比较，内部状态与日志在汇合时不参与冲突检测。RandomSamples 在成功汇合时按抽样序合并。线程出口的回接在编译与运行两层拦截，汇合后的循环合法，运行时同时限制嵌套深度。
+- 显式返回使用子调用的 Returned，禁止由分支临时值代替；完全未接返回线的旧图仍支持隐式返回。文本默认值在参数定义与 NodeSerializer 两处保留原文。输入取消需检查每次按下及最后一步，按物理键追踪本次运行中已持有的键；释放异常也继续清理。回归：ExecutionBoundaryTests、InputLifetimeTests、IterationSafetyTests。
+
+- 1.8.1：RuntimeContext 的 Origin 跟随实际写入及并行合并。再次 EnterLoop 清理该循环及其内层的旧输出，不丢弃外部覆盖或变量槽。Fork 取本次图调用下按多线程节点及出口隔离的 FlowScope；RandomStreams 共享推进，样本仍按轮缓存。合并检查实际输出写集，不仅比较快照差值。等待窗口和只读窗口查询不占设备锁，写设备排队使用可取消的 SemaphoreSlim。
+- PixelCoordinates 统一解析、边界与取整。GraphValidationService 与运行预检共用 ValidateDataFlow。IterationValidation 区分循环体/循环外、并行路径与嵌套完成。ExecutionJournal 中循环行以退出时机排入淘汰队列，展示仍按进入顺序。回归：IterationSafetyTests、ExecutionConsistencyTests、ParallelLifetimeTests。
+
+- 1.8.0 循环修订：运行时分两个层次。RuntimeContext.BeginDataEvaluation 仍逐动作清除纯表达式结果；RandomSamples 仅复用随机抽样，按节点 ID 和实际输入区分。PrepareIteration 在读退出条件前建立新一轮，外层和内层各有独立样本。迭代结束保留最后已执行的索引，不把被拒绝的那轮算作一次执行。并行分支只在首次读取相同参数的随机源时共享抽样，不共享变量或求值字典。执行线回接、试算多次和等待重试均需重新取样。随机流序列不随每轮清空而复位。
+- 运行记录的 Sequence / RunStep 表示进入顺序，不能据此推断最后一次纯数据计算。DebugValues.LatestSamples 按同一次运行里的实际抽样顺序更新画布，避免较早的循环体覆盖最终判断。LoopExitReason / Iteration 参与记录、导出及展示。condition_exit 是四类循环的完成态输出，保留原 exec_completed。用 LoopConditionTests、RandomFanOutTests、EditorSmoke --loops 和离线案例 42 回归。
+
+- 1.8.0 画布输入：框选、节点点击与弹出菜单关闭后，GraphViewport 是命令焦点，不是文本编辑器。CommandInput.Attach 只在相应的非文本控件上关闭 WPF 输入法，不切换系统输入语言。窗口和分离窗口共用 ForCanvas；仅当命令区实际持有焦点时才解包 ImeProcessedKey，不能在全窗口无条件解包，否则输入拼音就会触发 Q、C、D、F。快捷键设置、脚本热键录入/试按、按键录入、色盘和拾取层使用专用按键路径。EditorSmoke --ime 使用 WPF 的 IME 标记事件验证亮暗主题框选、坐标、撤销、自定义键位和文本隔离；--keyboard、--picker 覆盖专用窗口。
+
+- 1.8.0：BlueprintOperator、FlowCatalog、NumberText、动态识别区域、纯运算试算和双主题门禁见本文「1.8.0：蓝图运算和流程控制」。旧 Compare 与枚举 ID 保留。新逻辑在 GraphCore 注册，编辑器负责插入可见转换；加载旧图不做隐式重写。
+
 - 1.7.0：DrawerPair 左右允许同类型，Issues 是输出下的检查页。MainWindow.DockBanks 从同一个 DockContents 模板实例化两个真实控件树。切换只改目标栏；交换时交换整组视图和状态。Bank 按当前事件、最大化或可见副本解析；遍历刷新用 EachBank / InBank，异步工作不持有临时作用域。全局共享资产、执行日志和日志源；列表、搜索、批次、快照、输出筛选及本栏清空状态由视图独享。
 - 1.7.0：SavedAssetSet 以正式库的独立序列化快照为基线。单项与多选保存用 Merge 构造目标正式版本，验证依赖、运行设置和热键，先写恢复点再原子写主文件。成功后只发布组合后的版本、清理所选并重建其他草稿。删除及工作区恢复仍需保存全部。未保存标志按内容核对，不按待编译标志显示。EditorSmoke --docks 负责独立视图、保存隔离与重启验证。
 
@@ -74,6 +98,15 @@
 - 稳定性 / 数据安全：多线程取消、Python 唯一环境、原子 JSON 保存、关闭顺序、有界 Undo。
 - 发布 / 安装：只读安装目录、私有 Python、崩溃报告、单实例升级 IPC、签名与 Inno 安装器。
 - 验证 / 文档门禁：构建、启动探针、Git、CodeGraph、本地-only smoke。
+
+## 1.8.0：蓝图运算和流程控制
+
+- 参考本机 UE 的 KismetMathLibrary、KismetStringLibrary、KismetArrayLibrary 和 BlueprintGraph 的 Select / Switch / ExecutionSequence / MultiGate。采用本工程自己的 C# 求值器和 WPF 控件，不需要 UE 运行时。比较元数据由 BlueprintOperator 分发给 NumericCatalog / ValueToolCatalog，共享运算符、中文名和检索词。严格文本比较不借用旧 ValueComparison 的自动数值解析。数值比较只接有类型的引脚。
+- Integer 契约为 Int32，数学默认值用 double 容器时仍需检查范围和整数性；RuntimeVariables 保留旧盒装 long 槽位，但读入和写入先校验 Int32。NumberText 为浮点数字保留小数点，不推断已有文本的类型。显式格式优先。Typed ArrayValue 写出真实 JSON 数字，浮点保留小数部分。文本转换的 valid 与 value 分开读取，失败值禁止直接消费。Select 在预览和正式执行中都只读取所选输入。
+- 从引脚拖出时 NodePaletteController 必须先考虑固定类型和精确符号。延迟创建可视菜单行时保留整个索引和滚动高度，键盘导航可以直接物化目标行。自动转型只在新建连接的 UI 命令中插入，转换和两段线属于同一撤销快照；格式化模板、动态数组推断和原有直连不强插节点。ArrayKinds.Contract 区分已知的旧坐标集、拆分文本与未知 JSON 数组。
+- FlowSpec 的 path_count 和 case_N 写入 ValueInputs，出口固定为 exec_path_N。匹配值是标签，不是持久化引脚 ID。GraphRuntimeExecutor 传递实际入线，区分 Enter、Reset、Open、Close、Toggle。FlowMemory 和随机流存在当前 RuntimeContext 中，不存到可回收的节点输出、静态字典或工作区。Sequence 内的退出循环、跳过及函数返回应向上层传播。ExecutionStep.ArrivedBy 记录实际走过的执行线，不能只用 NextPin 推断多路高亮。
+- 节点比较表达式来自 DebugInputCapture 捕获的真实操作数，不从显示文本反解析、不二次求值。PreviewRead 在真正读线时阻止执行节点并延迟初始化变量，避免预检取到 Select 未选择的路径。ImageInputs.Region 用于找图及图片等待，连线缺值必须终止，等待的区域和阈值在开始前只采一次。
+- 新案例 26～41 由 BlueprintExercises 构造。仅 0～25 可能是 1.6.0 历史预装内容，LessonUpgrade 不得扩展到新案例。自检会跑固定时间阈值与浮点格式案例；演示案例各自通过预检、试跑、打包及重新导入。EditorSmoke --blueprints 在亮暗主题测试从毫秒和条件引脚搜索、Enter 连线、参数校验、编辑与撤销、F5 实际日志、Switch 增减、色盘、识别区域和帮助。不得对真实用户库运行测试。
 
 ## 文档迁移记录
 

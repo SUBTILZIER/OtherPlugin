@@ -37,7 +37,7 @@ internal sealed class HotkeyCaptureCoordinator
         var window = new ScriptHotkeyCaptureWindow(owner, keyboardOnly);
         var result = window.ShowDialog() == true ? window.Result : null;
         if (!keyboardOnly)
-            _setStatus(result == null ? "已取消热键录入。" : $"已录入 {result.Key}，请保存全部后使用。");
+            _setStatus(result == null ? "已取消热键录入。" : $"已录入 {result.DisplayKey()}，请保存全部后使用。");
         return result;
     }
 

@@ -27,6 +27,130 @@ public sealed class IterationSafetyTests
                 : """{"found":false,"score":0,"matches":[]}""", "", "");
     }
 
+    [TestMethod]
+    [DataRow("switch")]
+    [DataRow("gate")]
+    [DataRow("failed")]
+    [DataRow("external")]
+    public void SkippedAndFailedPathsNeverReplayPriorClicks(string path)
+    {
+        foreach (bool debug in new[] { false, true })
+        {
+            var f = new Flow();
+            var seq = f.Add(NodeKind.Sequence);
+            var find = f.Add(NodeKind.FindImage);
+            var check = f.Add(NodeKind.If);
+            var click = f.Add(NodeKind.MouseClick);
+            f.Wire(f.Start, seq);
+            f.Wire(find, check, "result", "condition");
+            f.Wire(check, click, "exec_true");
+            f.Wire(find, click, "center", "position");
+            if (path == "switch")
+            {
+                var flip = f.Add(NodeKind.FlipFlop);
+                f.Wire(seq, flip, FlowSpec.Path(0));
+                f.Wire(seq, flip, FlowSpec.Path(1));
+                f.Wire(flip, find, "exec_a");
+                f.Wire(flip, check, "exec_b");
+                f.Wire(find, check);
+            }
+            else
+            {
+                var fork = f.Add(NodeKind.MultiThread);
+                f.Wire(seq, path == "external" ? find : fork, FlowSpec.Path(0));
+                f.Wire(seq, fork, FlowSpec.Path(1));
+                if (path == "gate")
+                {
+                    var once = f.Add(NodeKind.DoOnce);
+                    f.Wire(fork, once, MultiThreadNodeViewModel.ThreadOutputPinName(1));
+                    f.Wire(once, find);
+                }
+                else
+                {
+                    var count = new VariableBinding("计数", Type: PinKind.Integer,
+                        Literal: path == "external" ? "2147483646" : "2147483647");
+                    f.Declare(count);
+                    var inc = (VariableNodeViewModel)f.Add(NodeKind.Increment);
+                    inc.Binding = count;
+                    f.Wire(fork, find, MultiThreadNodeViewModel.ThreadOutputPinName(1));
+                    if (path == "external") f.Wire(find, inc);
+                    else
+                    {
+                        var flip = f.Add(NodeKind.FlipFlop);
+                        f.Wire(find, flip);
+                        f.Wire(flip, inc, "exec_b");
+                    }
+                    f.Wire(fork, check, MultiThreadNodeViewModel.FailedPinName);
+                }
+                if (path != "external") f.Wire(fork, check, MultiThreadNodeViewModel.CompletedPinName);
+            }
+            var result = f.Run(debug);
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains(result.Message, "未提供布尔值");
+            Assert.AreEqual(path is "switch" or "gate" ? 1 : 2, f.Mouse.Searches);
+            Assert.AreEqual(path == "external" ? 0 : 1, f.Mouse.Clicks);
+            Assert.AreEqual(f.Mouse.Clicks, f.Mouse.Moves.Count);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("static", "static")]
+    [DataRow("wire", "static")]
+    [DataRow("static", "wire")]
+    [DataRow("dynamic", "dynamic")]
+    [DataRow("wire", "dynamic")]
+    [DataRow("dynamic", "wire")]
+    [DataRow("return", "static")]
+    public void JumpAndOrdinaryEntriesShareOutputLifetime(string first, string second)
+    {
+        foreach (bool debug in new[] { true, false })
+        {
+            var f = new Flow();
+            var sequence = f.Add(NodeKind.Sequence);
+            var flip = f.Add(NodeKind.FlipFlop);
+            var find = f.Add(NodeKind.FindImage);
+            var test = f.Add(NodeKind.If);
+            var click = f.Add(NodeKind.MouseClick);
+            f.Wire(f.Start, sequence);
+            f.Wire(flip, find, "exec_a");
+            f.Wire(flip, test, "exec_b");
+            f.Wire(find, test);
+            f.Wire(find, test, "result", "condition");
+            f.Wire(test, click, "exec_true");
+            f.Wire(find, click, "center", "position");
+            void Enter(int port, string mode)
+            {
+                if (mode == "wire") { f.Wire(sequence, flip, FlowSpec.Path(port)); return; }
+                var jump = (ToDoNodeViewModel)f.Add(NodeKind.ToDo);
+                if (mode == "dynamic")
+                {
+                    var title = (ValueToolNodeViewModel)f.Add(NodeKind.TextLiteral);
+                    var number = (ValueToolNodeViewModel)f.Add(NodeKind.TextLiteral);
+                    title.SetDefault("text", flip.Title);
+                    number.SetDefault("text", flip.NodeNumber);
+                    f.Wire(title, jump, "value", "target_title");
+                    f.Wire(number, jump, "value", "target_number");
+                }
+                else
+                {
+                    jump.TargetNodeId = flip.Id;
+                    jump.TargetNodeTitle = flip.Title;
+                    jump.TargetNodeNumber = flip.NodeNumber;
+                    jump.ReturnAfterTarget = mode == "return";
+                }
+                f.Wire(sequence, jump, FlowSpec.Path(port));
+            }
+            Enter(0, first);
+            Enter(1, second);
+            var result = f.Run(debug);
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains(result.Message, "未提供布尔值");
+            Assert.AreEqual(1, f.Mouse.Searches);
+            Assert.AreEqual(1, f.Mouse.Clicks);
+            Assert.AreEqual(new Point(350, 217), f.Mouse.Moves.Single());
+        }
+    }
+
     private sealed class Flow
     {
         private readonly GraphEditorService _editor = new();
@@ -76,6 +200,8 @@ public sealed class IterationSafetyTests
 
         internal GraphExecutionPlan Plan => _editor.BuildExecutionPlan();
 
+        public void Declare(VariableBinding binding) => VariableDefinitions.Save(_editor, null, binding);
+
         public GraphExecutionResult Run(bool debug = false)
         {
             var script = TestGraphFactory.Script();
@@ -91,6 +217,49 @@ public sealed class IterationSafetyTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             return runtime.Execute(prepared.MainPlan!, ".", prepared.AssetLibrary!, timeout.Token,
                 debug ? new ManualDebugSession(new DebugLaunch()) : null);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(NodeKind.ForLoop)]
+    [DataRow(NodeKind.ForRange)]
+    [DataRow(NodeKind.ForEachLoop)]
+    [DataRow(NodeKind.WhileLoop)]
+    public void ReenteringFromAnotherSequencePathCannotClickAnOldHit(NodeKind kind)
+    {
+        foreach (bool debug in new[] { true, false })
+        {
+            var f = new Flow();
+            var count = new VariableBinding("计数", Type: PinKind.Integer, Literal: "0");
+            f.Declare(count);
+            var get = (VariableNodeViewModel)f.Add(NodeKind.GetVariable);
+            var inc = (VariableNodeViewModel)f.Add(NodeKind.Increment);
+            get.Binding = inc.Binding = count;
+            var check = (NumberNodeViewModel)f.Add(NodeKind.IntegerGreater);
+            Assert.IsTrue(check.TrySetDefault("b", 0));
+            var seq = f.Add(NodeKind.Sequence);
+            var loop = f.Add(kind);
+            var find = f.Add(NodeKind.FindImage);
+            var hit = f.Add(NodeKind.If);
+            var click = f.Add(NodeKind.MouseClick);
+            f.Wire(f.Start, seq);
+            f.Wire(seq, loop, FlowSpec.Path(0));
+            f.Wire(seq, loop, FlowSpec.Path(1));
+            f.Wire(get, check, "value", "a");
+            f.Wire(check, loop, "value", kind == NodeKind.WhileLoop ? "condition" : "end_condition");
+            f.Wire(loop, inc, "exec_loop_body");
+            f.Wire(inc, find);
+            f.Wire(loop, hit, "exec_completed");
+            f.Wire(find, hit, "result", "condition");
+            f.Wire(hit, click, "exec_true");
+            f.Wire(find, click, "center", "position");
+            var result = f.Run(debug);
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains(result.Message, "布尔");
+            Assert.AreEqual(1, f.Mouse.Searches);
+            Assert.AreEqual(1, f.Mouse.Clicks);
+            Assert.AreEqual(new Point(350, 217), f.Mouse.Moves.Single());
+            StringAssert.Contains(f.Journal.Snapshot().Last(r => r.NodeId == loop.Id).Message, "循环体执行 0 次");
         }
     }
 

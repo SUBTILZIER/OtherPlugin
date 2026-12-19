@@ -43,6 +43,7 @@ public sealed class InspectorFieldViewModel : ObservableObject
     public bool IsEnum => Kind == InspectorFieldKind.Enum;
 
     public GraphCore.NumberInput? Number { get; init; }
+    public string NumericFormat => Number?.Kind == Graph.PinKind.Float ? "Float" : "G";
     public bool IntegerOnly => Number?.Integer ??
         (Kind == InspectorFieldKind.Number && Key is not ("position_x" or "position_y"));
     public double Minimum => Number?.Min ?? (!IntegerOnly ? int.MinValue :

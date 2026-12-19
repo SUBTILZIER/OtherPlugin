@@ -138,7 +138,8 @@ public partial class EditorSurfaceControl
     private bool ValidThreshold(out int value) =>
         int.TryParse(FindImageThresholdTextBox.Text, out value) && value is >= 1 and <= 100;
 
-    private bool ValidImageRegion() => FindImageUseRegionCheckBox.IsChecked != true ||
+    private bool ValidImageRegion() => _displayed?.FindPin(GraphCore.WaitInputs.Region)?.HasConnection == true ||
+        FindImageUseRegionCheckBox.IsChecked != true ||
         int.TryParse(FindImageRegionXTextBox.Text, out _) && int.TryParse(FindImageRegionYTextBox.Text, out _) &&
         int.TryParse(FindImageRegionWidthTextBox.Text, out int w) && w > 0 &&
         int.TryParse(FindImageRegionHeightTextBox.Text, out int h) && h > 0;
@@ -157,7 +158,15 @@ public partial class EditorSurfaceControl
         }
 
         bool connected = find.InputPins.Any(p => p.Name == "image_path" && p.HasConnection);
-        bool provided = find.InputPins.Any(p => p.IsData && p.HasConnection && p.Name != GraphCore.WaitInputs.Threshold);
+        bool provided = find.InputPins.Any(p => p.IsData && p.HasConnection && p.Name is not (GraphCore.WaitInputs.Threshold or GraphCore.WaitInputs.Region));
+        bool region = find.FindPin(GraphCore.WaitInputs.Region)?.HasConnection == true;
+        RegionOptions.Visibility = region ? Visibility.Collapsed : Visibility.Visible;
+        RegionLink.Visibility = region ? Visibility.Visible : Visibility.Collapsed;
+        if (region && Session != null)
+        {
+            var source = NumericSourceBuilder.Source(Session.EditorService,find,GraphCore.WaitInputs.Region);
+            RegionSourceText.Text = $"识别区域   /   {source?.Title ?? "上游矩形"}   ↗";
+        }
         bool linked = find.FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection == true;
         ThresholdEditor.Visibility = linked ? Visibility.Collapsed : Visibility.Visible;
         ThresholdLink.Visibility = linked ? Visibility.Visible : Visibility.Collapsed;
@@ -198,6 +207,20 @@ public partial class EditorSurfaceControl
                 : manual ? "仅比较指定的两张图片，不执行后续节点。" : "点击后读取一次当前屏幕，不执行后续节点。";
         }
         if (reload) LoadThumbnail(connected ? "" : target, connected);
+    }
+
+    private void RegionLocate_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsExecutionFrozen && Session != null && _displayed is FindImageNodeViewModel find &&
+            NumericSourceBuilder.Source(Session.EditorService,find,GraphCore.WaitInputs.Region) is { } source)
+            RevealNode(source);
+    }
+
+    private void RegionUnlink_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsExecutionFrozen && _displayed is FindImageNodeViewModel find &&
+            find.FindPin(GraphCore.WaitInputs.Region) is { HasConnection:true } input)
+            SurfaceContext?.PinConnectionController.DisconnectPin(input);
     }
 
     private void ThresholdLocate_Click(object sender, RoutedEventArgs e)

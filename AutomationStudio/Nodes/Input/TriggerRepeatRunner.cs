@@ -1,19 +1,23 @@
 using System;
 using System.Threading;
+using AutomationStudioWpf.Runtime;
 
 namespace AutomationStudioWpf.Nodes.Input;
 
 internal static class TriggerRepeatRunner
 {
-    public static void Run(int triggerCount, int triggerIntervalMs, CancellationToken cancellationToken, Action<int> trigger)
+    public static void Run(NodeExecutionRequest request, int triggerIntervalMs, Action trigger, string? detail = null)
     {
-        int count = Math.Max(0, triggerCount);
+        var cancellationToken = request.CancellationToken;
+        int count = request.Node.TriggerCount < 0 ? 1 : request.Node.TriggerCount;
         int interval = Math.Max(1, triggerIntervalMs);
 
         for (int index = 0; count == 0 || index < count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            trigger(index + 1);
+            request.Gesture(trigger);
+            request.Sent(detail);
+            cancellationToken.ThrowIfCancellationRequested();
 
             bool hasNext = count == 0 || index < count - 1;
             if (hasNext)

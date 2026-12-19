@@ -24,7 +24,8 @@ public sealed record NumberSpec(
     NodeKind Kind, string TypeKey, string Title, string Group, string Symbol,
     PinKind Output, string Hint, string Aliases, params NumberInput[] Arguments)
 {
-    public bool Randomized => Kind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomChance or NodeKind.RandomSteppedInteger;
+    public bool Randomized => Kind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomChance or NodeKind.RandomSteppedInteger
+        or NodeKind.StreamInteger or NodeKind.StreamFloat or NodeKind.StreamBoolean or NodeKind.StreamChance;
     public string OutputLabel => Output switch
     {
         PinKind.Boolean => "结果",
@@ -45,7 +46,8 @@ public sealed record NumberSpec(
         {
             if (literal(arg.Name) is { } v && arg.Check(v) is { } error) return error;
         }
-        if (Kind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomSteppedInteger or NodeKind.MathClamp or NodeKind.InRange &&
+        if (Kind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomSteppedInteger or NodeKind.StreamInteger or NodeKind.StreamFloat
+            or NodeKind.MathClamp or NodeKind.IntegerClamp or NodeKind.IntegerWrap or NodeKind.InRange or NodeKind.FloatNotInRange or NodeKind.IntegerInRange or NodeKind.IntegerNotInRange &&
             literal("min") is { } low && literal("max") is { } high && low > high)
             return "最小值应小于或等于最大值。";
         if (Kind is NodeKind.NormalizeRange or NodeKind.MapRangeClamped or NodeKind.MapRangeUnclamped or NodeKind.MathSmoothStep &&
@@ -53,21 +55,25 @@ public sealed record NumberSpec(
             return "输入区间的两个端点需要不同。";
         if (Kind == NodeKind.SnapToStep && literal("step") is <= 0)
             return "步长应大于 0。";
-        if (Kind == NodeKind.MathLog && literal("input") is <= 0)
+        if (Kind == NodeKind.FloatWrap && literal("min") is { } start && literal("max") is { } end && start >= end)
+            return "浮点环绕的上限应大于下限。";
+        if (Kind is NodeKind.MathLog or NodeKind.FloatLogBase && literal("input") is <= 0)
             return "对数的输入应大于 0。";
+        if (Kind == NodeKind.FloatLogBase && literal("base") is <= 0 or 1) return "对数的底数须大于 0 且不等于 1。";
+        if (Kind == NodeKind.EaseInOut && literal("exponent") is <= 0) return "指数须大于 0。";
         if (Kind == NodeKind.MathTan && literal("angle") is { } angle && Math.Abs(angle % 180) == 90)
             return "正切在 90 度的奇数倍无定义。";
-        if (Kind is NodeKind.MathDivide or NodeKind.MathModulo or NodeKind.MathRemainder or NodeKind.IntegerDivide && literal("b") == 0)
+        if (Kind is NodeKind.MathDivide or NodeKind.MathModulo or NodeKind.MathRemainder or NodeKind.IntegerDivide or NodeKind.IntegerMultiple && literal("b") == 0)
             return "除数不可为 0。";
         return null;
     }
 }
 
-public static class NumericCatalog
+public static partial class NumericCatalog
 {
     private const string RandomGroup = "数学/随机";
     private const string Arithmetic = "数学/运算";
-    private const string Convert = "数学/转换";
+    private const string Convert = "类型转换/数值";
     private const string Angles = "数学/角度";
     private const string Limits = "数学/范围";
     private const string Literal = "数学/常量";
@@ -123,7 +129,7 @@ public static class NumericCatalog
         new(NodeKind.MathClamp, "math_clamp", "限制范围", Limits, "CLAMP", PinKind.Float,
             "返回范围内的数值。低于下限时取下限，高于上限时取上限。", "限制 钳制 截断 clamp", Value, Min, Max),
         new(NodeKind.InRange, "number_in_range", "数值在范围内", Limits, "IN", PinKind.Boolean,
-            "检查数值是否位于指定闭区间内，包含两个端点。", "区间判断 between in range", Value, Min, Max),
+            "判断浮点数是否在范围内。默认包含两端，可分别排除。", "浮点在范围内 区间判断 between in range", Value, Min, Max, IncludeMin, IncludeMax),
         new(NodeKind.MathLerp, "math_lerp", "线性插值", Arithmetic, "LERP", PinKind.Float,
             "系数 0 返回 A，1 返回 B；超出 0～1 时按同一斜率延伸。", "lerp interpolate", A, F("b", "B", 1), F("alpha", "系数", .5)),
         new(NodeKind.MapRangeClamped, "map_range_clamped", "映射范围", Limits, "MAP", PinKind.Float,
@@ -195,6 +201,7 @@ public static class NumericCatalog
         new(NodeKind.MakePoint, "make_point", "组合坐标", Convert, "XY", PinKind.Vector2D,
             "将 X、Y 四舍五入后组成坐标。可用于位置引脚。", "坐标 向量 make vector point xy",
             F("x", "X"), F("y", "Y")),
+        .. BlueprintMath(),
     ];
 
     private static readonly IReadOnlyDictionary<NodeKind, NumberSpec> ByKind = All.ToDictionary(n => n.Kind);

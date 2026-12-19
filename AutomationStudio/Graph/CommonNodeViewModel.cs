@@ -175,7 +175,10 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
         AddInput(WaitInputs.Timeout, "超时", PinKind.Integer);
         AddInput(WaitInputs.Interval, "间隔", PinKind.Integer);
         if (NodeKind != NodeKind.WaitWindow)
+        {
             AddInput(WaitInputs.Threshold, "阈值 %", PinKind.Float);
+            AddInput(WaitInputs.Region,"识别区域",PinKind.Rect);
+        }
         AddOutput(WaitInputs.Elapsed, "耗时 ms", PinKind.Float);
     }
 

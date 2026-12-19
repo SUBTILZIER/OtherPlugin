@@ -30,6 +30,9 @@ public static class NodeSerializer
 
         switch (node)
         {
+            case FlowNodeViewModel flow:
+                file.ValueInputs = flow.Snapshot();
+                break;
             case ValueToolNodeViewModel tool:
                 file.ValueInputs = tool.Snapshot();
                 file.ArrayKind = tool.ArrayKind;
@@ -216,7 +219,11 @@ public static class NodeSerializer
                 Y = file.Y,
             },
 
-            NodeKind.GetVariable or NodeKind.SetVariable => new VariableNodeViewModel(file.Id, serializedKind.Value, file.Variable)
+            NodeKind kind when FlowCatalog.Find(kind) is { } flow => new FlowNodeViewModel(file.Id, flow, file.ValueInputs)
+            {
+                Title = string.IsNullOrWhiteSpace(file.Title) ? flow.Title : file.Title, X = file.X, Y = file.Y,
+            },
+            NodeKind.GetVariable or NodeKind.SetVariable or NodeKind.Increment or NodeKind.Decrement => new VariableNodeViewModel(file.Id, serializedKind.Value, file.Variable)
             {
                 Title = file.Title, X = file.X, Y = file.Y,
             },
@@ -286,7 +293,7 @@ public static class NodeSerializer
                 ScrollAction = Enum.TryParse<ScrollWheelAction>(file.ScrollAction, true, out var sa) ? sa : ScrollWheelAction.ScrollForward,
                 ScrollSpeed = file.ScrollSpeed > 0 ? file.ScrollSpeed : 120,
                 ScrollInterval = file.ScrollInterval > 0 ? file.ScrollInterval : 100,
-                ScrollDuration = Math.Max(0, file.ScrollDuration),
+                ScrollDuration = file.ScrollDuration < 0 ? 1000 : file.ScrollDuration,
             },
 
             NodeKind.Reroute => CreateRerouteFromFile(new NodeFileModel
@@ -449,6 +456,8 @@ public static class NodeSerializer
         {
             StartNodeViewModel startNode => GraphRuntimeNode.ForStart(startNode.Id, startNode.Title),
 
+            FlowNodeViewModel flow => GraphRuntimeNode.ForCommon(
+                flow.Id, flow.Title, flow.NodeKind, "", "", "", 0, 0, 0, 0, false) with { ValueInputs = flow.Snapshot() },
             ValueToolNodeViewModel tool => GraphRuntimeNode.ForCommon(
                 tool.Id, tool.Title, tool.NodeKind, tool.Pattern, "", "", 0, 0, 0, 0, false)
                 with { ValueInputs = tool.Snapshot(), Pattern = tool.Parsed, ArrayKind = tool.ArrayKind },
@@ -717,7 +726,8 @@ public static class NodeSerializer
         Id = string.IsNullOrWhiteSpace(parameter.Id) ? Guid.NewGuid().ToString("N") : parameter.Id,
         Name = string.IsNullOrWhiteSpace(parameter.Name) ? "NewParam" : parameter.Name,
         Type = parameter.Type,
-        DefaultValue = string.IsNullOrWhiteSpace(parameter.DefaultValue)
+        DefaultValue = parameter.Type == GraphParameterType.String ? parameter.DefaultValue ?? "" :
+            string.IsNullOrWhiteSpace(parameter.DefaultValue)
             ? GraphParameterDefinition.DefaultValueForType(parameter.Type)
             : parameter.DefaultValue,
     };

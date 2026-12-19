@@ -24,7 +24,13 @@ internal sealed class WaitInspectorProvider : INodeInspectorProvider
         Add(WaitInputs.Interval, "检测间隔", wait.IntervalMs, WaitInputs.MinimumInterval(wait.NodeKind), int.MaxValue, "ms",
             wait.NodeKind == NodeKind.WaitWindow ? "窗口检测间隔至少 50 毫秒。" : null);
         if (wait.NodeKind != NodeKind.WaitWindow)
+        {
             Add(WaitInputs.Threshold, "相似度阈值", WaitInputs.ThresholdOrDefault(wait.Number3), 1, 100, "%");
+            bool linked = wait.FindPin(WaitInputs.Region)?.HasConnection == true;
+            inspector.AddField(fields,WaitInputs.Region,"识别区域",InspectorFieldKind.Text,
+                linked ? "来自连线" : "整张图片",isEnabled:false,
+                helpText: linked ? "等待前读取一次矩形 · 断开后恢复整张图片" : "可把「创建矩形」或矩形变量连接到识别区域。");
+        }
     }
 
     public void Apply(NodeBaseViewModel node, InspectorViewModel inspector)

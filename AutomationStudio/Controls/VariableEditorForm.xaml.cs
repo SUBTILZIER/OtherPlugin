@@ -262,11 +262,13 @@ public partial class VariableEditorForm : System.Windows.Controls.UserControl
             ScalarBox.AcceptsReturn = text;
             ScalarBox.TextWrapping = text ? TextWrapping.Wrap : TextWrapping.NoWrap;
             ScalarBox.VerticalAlignment = text ? VerticalAlignment.Stretch : VerticalAlignment.Top;
-            ScalarBox.Text = draft.Text;
+            ScalarBox.Text = _kind == PinKind.Float && double.TryParse(draft.Text, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var d) && double.IsFinite(d)
+                ? NumberText.Float(d) : draft.Text;
             BoolBox.SelectedIndex = draft.Text == "1" || bool.TryParse(draft.Text, out var flag) && flag ? 1 : 0;
             ScalarHint.Text = _kind switch
             {
-                PinKind.Integer => "可接索引、次数或整数运算。例如 −2、0、100。",
+                PinKind.Integer => "32 位整数（−2147483648 至 2147483647）。可接索引、次数或整数运算。",
                 PinKind.Float => "使用小数点，例如 0.75。连到整数引脚时可选择取整方式。",
                 PinKind.Vector2D => "输入 X, Y，如 320, 180。支持负坐标。",
                 PinKind.Rect => "X, Y, 宽, 高，宽高须为正数。",

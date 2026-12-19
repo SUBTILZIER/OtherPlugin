@@ -251,11 +251,15 @@ public partial class MainWindow
         if (enabled)
         {
             var plan = ScriptHotkeyPlan.Build(ContentBrowserItems, a => a.EditingSettings);
-            string? issue = asset.RunEditError ?? plan.Issues.FirstOrDefault(i => i.Involves(asset))?.Message;
+            var conflict = plan.Issues.FirstOrDefault(i => i.Involves(asset));
+            string? issue = asset.RunEditError ?? conflict?.Message;
             if (issue != null)
             {
                 asset.IsScriptEnabled = false;
-                ThemedDialog.Show(this, issue, "请先检查脚本设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (asset.RunEditError == null && conflict?.Opposite(asset.Id) is { } target)
+                    OfferHotkeyTarget(target, "未开启响应", issue);
+                else
+                    ThemedDialog.Show(this, issue, "请先检查脚本设置", MessageBoxButton.OK, MessageBoxImage.Warning);
                 UpdateScriptEnabledMenuItem(asset);
                 return false;
             }

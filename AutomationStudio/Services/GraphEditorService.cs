@@ -989,9 +989,11 @@ public sealed class GraphEditorService
         }
 
         // Shared with compiler and runtime preflight, including widening int → float.
-        if (!CompatibleKinds(sourcePin.Kind, targetPin.Kind) && !ArrayPinInference.CanInfer(sourcePin, targetPin))
+        var outputType = ArrayKinds.Contract(sourcePin);
+        if (!CompatibleKinds(outputType, targetPin.Kind) && !ArrayPinInference.CanInfer(sourcePin, targetPin))
         {
-            reason = $"引脚类型不匹配：{sourcePin.KindLabel} 不能连接到 {targetPin.KindLabel}。";
+            string typeName = outputType == sourcePin.Kind ? sourcePin.KindLabel : VariableBinding.TypeLabel(outputType);
+            reason = $"引脚类型不匹配：{typeName} 不能连接到 {targetPin.KindLabel}。";
             return false;
         }
 

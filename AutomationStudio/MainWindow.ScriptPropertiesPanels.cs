@@ -26,7 +26,8 @@ public partial class MainWindow
             edit => RememberRunEdit(asset, edit),
             () => PublishedStatus(asset),
             () => !_restoredWorkspace && !_recoveryPending && _published.Find(asset.Id)?.IsScriptEnabled == true,
-            () => SaveAndActivateHotkeys(asset), HotkeyShortcutHint);
+            () => SaveAndActivateHotkeys(asset), HotkeyShortcutHint,
+            new HotkeyFeedback(asset, ContentBrowserItems, GetContentAssetPath, (target, _) => GoToHotkey(target)));
 
     private string PublishedStatus(ContentAssetViewModel asset)
     {
@@ -37,6 +38,15 @@ public partial class MainWindow
             return saved?.IsScriptEnabled == true
                 ? "本次已停止监听，请保存全部以保留设置。"
                 : "不监听热键，仍可试跑或手动运行已保存版本。";
+        if (saved?.PublishedInput != null)
+        {
+            if (saved.RunSettings.StartHotkey.IsConfigured && ContinuousInputs.NeedsStop(saved.RunSettings))
+                return asset.ResponseDescription;
+            string stop = saved.RunSettings.LoopMode == ScriptLoopMode.Duration ? "到达时限自动停止" :
+                saved.RunSettings.StopHotkey.IsConfigured ? $"终止键：{saved.RunSettings.StopHotkey}" : "可用工具栏停止";
+            return $"已保存版本含持续输入「{saved.PublishedInput}」，{stop}。 " +
+                HotkeyShortcutHint(ScriptRunEdit.From(saved.RunSettings)).Trim();
+        }
         if (asset.ResponseKey.Length != 0 && saved != null)
             return HotkeyShortcutHint(ScriptRunEdit.From(saved.RunSettings)).Trim();
         if (asset.PendingShortcuts != null && saved?.IsScriptEnabled != true)

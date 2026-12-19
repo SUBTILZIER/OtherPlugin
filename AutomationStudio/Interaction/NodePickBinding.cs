@@ -20,13 +20,16 @@ internal static class NodePickBinding
         VariableNodeViewModel { Binding.Type: PinKind.Window } => (PickPurpose.Window, "拾取窗口进程", "input"),
         VariableNodeViewModel { Binding.Type: PinKind.Image } => (PickPurpose.Template, "框选图片", "input"),
         FindImageNodeViewModel => (PickPurpose.Template, "从屏幕框选目标", "image_path"),
+        ValueToolNodeViewModel { NodeKind:NodeKind.MakeRect } => (PickPurpose.Region, "从屏幕框选矩形", "region"),
         _ => null,
     };
 
     internal static bool CanPick(NodeBaseViewModel node, PickPurpose purpose)
     {
         if (purpose == PickPurpose.Region && node is FindImageNodeViewModel)
-            return node is FindImageNodeViewModel { SourceMode: ImageSearchSourceMode.RealtimeScreenshot };
+            return node is FindImageNodeViewModel { SourceMode: ImageSearchSourceMode.RealtimeScreenshot } &&
+                node.FindPin(GraphCore.WaitInputs.Region)?.HasConnection != true;
+        if (purpose == PickPurpose.Region && node.NodeKind == NodeKind.MakeRect) return !node.InputPins.Any(p=>p.HasConnection);
         return Describe(node) is { } option && option.Purpose == purpose &&
             !node.InputPins.Any(p => p.Name == option.Pin && p.HasConnection);
     }
@@ -36,6 +39,12 @@ internal static class NodePickBinding
         if (!CanPick(node, purpose)) throw new InvalidOperationException("目标参数已由上游连接，或节点已变更。");
         switch (node)
         {
+            case ValueToolNodeViewModel { NodeKind:NodeKind.MakeRect } rectangle:
+                rectangle.SetDefault("x", selection.Region.X.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                rectangle.SetDefault("y", selection.Region.Y.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                rectangle.SetDefault("width", selection.Region.Width.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                rectangle.SetDefault("height", selection.Region.Height.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                break;
             case VariableNodeViewModel variable:
                 string literal = purpose switch
                 {

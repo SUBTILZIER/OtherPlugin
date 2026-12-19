@@ -157,6 +157,10 @@ public partial class MainWindow
             if (plan.Issues.FirstOrDefault() is { } conflict)
             {
                 SetStatus($"未保存：{conflict.Message}");
+                var source = targets.FirstOrDefault(conflict.Involves);
+                if (source != null && conflict.Opposite(source.Id) is { } target)
+                    OfferHotkeyTarget(target, "热键冲突 · 未保存", conflict.Message +
+                        (ids.Contains(target.Asset.Id) ? "" : " 未选中的脚本按已保存版本检查，互换热键时请一起保存。"));
                 return false;
             }
             _workspacePersistenceService.PersistSelection(merged, selected[0].Id);

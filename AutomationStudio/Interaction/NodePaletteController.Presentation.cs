@@ -20,6 +20,7 @@ internal sealed partial class NodePaletteController
     private sealed record IconInfo(NodeKind NodeKind, string PresentationKey);
     private sealed record DefinitionRow(Grid Root, WpfButton Action, WpfButton Favorite, WpfPath Star);
     private readonly Dictionary<NodeKind, DefinitionRow> _rows = [];
+    private readonly Dictionary<int, (int Position, INodeDefinition Definition)> _pendingRows = [];
     private EditorSurfaceControl? _surface;
     private Func<AppSettings>? _getSettings;
     private Action? _saveSettings;
@@ -28,7 +29,9 @@ internal sealed partial class NodePaletteController
 
     internal void BindPresentation(EditorSurfaceControl surface, Func<AppSettings> getSettings, Action save)
     {
+        if (_surface != null) _surface.PaletteScroll.ScrollChanged -= RealizeVisibleRows;
         _surface = surface;
+        surface.PaletteScroll.ScrollChanged += RealizeVisibleRows;
         _getSettings = getSettings;
         _saveSettings = save;
     }
@@ -76,18 +79,63 @@ internal sealed partial class NodePaletteController
             $"{(_source.IsInput ? "选择输入源" : "连接到")}  ·  {_source.Owner.Title} / {(string.IsNullOrEmpty(_source.Label) ? _source.KindLabel : _source.Label)}";
         s.PaletteCount.Text = $"{_paletteButtons.Count} 项";
         s.PaletteMatchOnly.Visibility = _source is null ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var btn in new[] { s.PaletteAll, s.PaletteText, s.PaletteMath, s.PaletteData, s.PaletteDevice, s.PaletteLogic, s.PaletteStarred })
+        foreach (var btn in new[] { s.PaletteAll, s.PaletteCompare, s.PaletteConvert, s.PaletteText, s.PaletteMath, s.PaletteData, s.PaletteDevice, s.PaletteLogic, s.PaletteStarred })
         {
             bool active = (string)btn.Tag == _category;
             System.Windows.Controls.Primitives.Selector.SetIsSelected(btn, active);
             btn.SetResourceReference(WpfButton.ForegroundProperty, active ? "EditorSelectedAccentBrush" : "EditorMutedTextBrush");
             btn.SetResourceReference(WpfButton.BackgroundProperty, active ? "EditorSectionHeaderAccentBrush" : "StudioTransparentBrush");
         }
-        s.PaletteData.Visibility = s.PaletteText.Visibility = s.PaletteMath.Visibility = _insertion is null ? Visibility.Visible : Visibility.Collapsed;
+        s.PaletteCompare.Visibility = s.PaletteConvert.Visibility = s.PaletteData.Visibility =
+            s.PaletteText.Visibility = s.PaletteMath.Visibility = _insertion is null ? Visibility.Visible : Visibility.Collapsed;
         s.PaletteScroll.ScrollToTop();
     }
 
     private void AddDefinition(INodeDefinition def)
+    {
+        // Hundreds of row templates are expensive even when scrolled offscreen.
+        // Preserve the full scroll extent and keyboard order, materializing
+        // only the first page, the selection, and rows near the viewport.
+        if (_surface != null && _paletteButtons.Count >= 18)
+        {
+            _pendingRows.Add(_paletteButtons.Count,(_content.Children.Count,def));
+            _paletteButtons.Add(null);
+            _content.Children.Add(new Border { Height = 33, IsHitTestVisible = false });
+            return;
+        }
+        var row = GetRow(def);
+        _content.Children.Add(row.Root);
+        _paletteButtons.Add(row.Action);
+        if (_selectedIndex < 0) _selectedIndex = 0;
+    }
+
+    private WpfButton Realize(int index)
+    {
+        if (_paletteButtons[index] is { } existing) return existing;
+        var (position,def) = _pendingRows[index];
+        _pendingRows.Remove(index);
+        var row = GetRow(def);
+        _paletteButtons[index] = row.Action;
+        System.Windows.Controls.Primitives.Selector.SetIsSelected(row.Action,index==_selectedIndex);
+        _content.Children.RemoveAt(position);
+        _content.Children.Insert(position,row.Root);
+        return row.Action;
+    }
+
+    private void RealizeVisibleRows(object sender, ScrollChangedEventArgs e)
+    {
+        if (!IsOpen || _pendingRows.Count == 0 || !ReferenceEquals(e.OriginalSource,sender)) return;
+        double top = e.VerticalOffset - 165, bottom = e.VerticalOffset + e.ViewportHeight + 165;
+        foreach (var index in _pendingRows.Keys.ToArray())
+        {
+            var slot = _content.Children[_pendingRows[index].Position];
+            if (!slot.IsArrangeValid) continue;
+            double y = VisualTreeHelper.GetOffset(slot).Y;
+            if (y >= top && y < bottom) Realize(index);
+        }
+    }
+
+    private DefinitionRow GetRow(INodeDefinition def)
     {
         if (!_rows.TryGetValue(def.NodeKind, out var row))
         {
@@ -119,9 +167,7 @@ internal sealed partial class NodePaletteController
             _rows.Add(def.NodeKind, row);
         }
         UpdateStar(row, def);
-        _content.Children.Add(row.Root);
-        _paletteButtons.Add(row.Action);
-        if (_selectedIndex < 0) _selectedIndex = 0;
+        return row;
     }
 
     private WpfButton CreateMenuButton(string title, object tag, NodeKind? type = null, string? caption = null)
@@ -137,7 +183,9 @@ internal sealed partial class NodePaletteController
         panel.Children.Add(icon);
         var numeric = NumericCatalog.Find(kind);
         var tool = ValueToolCatalog.Find(kind);
-        caption ??= tool is not null ? string.Join(" · ", tool.Outputs.Select(p => p.Label)) :
+        caption ??= BlueprintOperator.Find(kind) != null ? "布尔" :
+            tool is { Outputs.Length: > 3 } ? $"{tool.Outputs.Length} 个输出" :
+            tool is not null ? string.Join(" · ", tool.Outputs.Select(p => p.Label)) :
             numeric is not null ? numeric.OutputLabel :
             NodeTraits.IsPure(kind) ? "纯运算" : kind == NodeKind.FunctionCall ? "函数" : "";
         if (caption.Length > 0)

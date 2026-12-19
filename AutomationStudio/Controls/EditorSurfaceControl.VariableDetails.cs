@@ -74,7 +74,7 @@ public partial class EditorSurfaceControl
         foreach (var graph in Session.GraphListItems.Concat(Session.FunctionListItems).Where(g => g.Id != owner.Id))
             foreach (var n in graph.Graph.Nodes)
                 if (n.Variable is { } other && VariableDefinitions.Same(other, binding))
-                    yield return new(graph, n.Id, n.NodeNumber, n.NodeTypeKey == "variable_write");
+                    yield return new(graph, n.Id, n.NodeNumber, n.NodeTypeKey is "variable_write" or "increment" or "decrement");
     }
 
     private void ShowDefinition(VariableBinding binding)

@@ -22,6 +22,7 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
         AddInput("exec_in", "执行输入", PinKind.Execution);
         AddInput("image_path", "查找目标", PinKind.String);
         AddInput(GraphCore.WaitInputs.Threshold, "阈值 %", PinKind.Float);
+        AddInput(GraphCore.WaitInputs.Region,"识别区域",PinKind.Rect);
         AddOutput("exec_out", "执行输出", PinKind.Execution);
         AddOutput("result", "结果", PinKind.Boolean);
         AddOutput("center", "中心点", PinKind.Vector2D);
@@ -170,7 +171,8 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
             : (string.IsNullOrWhiteSpace(ImagePath) ? "未设置目标" : Path.GetFileName(ImagePath));
         if (ImagePath?.StartsWith("asset://", StringComparison.OrdinalIgnoreCase) == true && target != "前置输入")
             target = "图库模板";
-        string scope = UseRegion ? "选区" : SourceMode == ImageSearchSourceMode.ManualImage ? "源图" : "全屏";
+        string scope = FindPin(GraphCore.WaitInputs.Region)?.HasConnection == true ? "动态区域" :
+            UseRegion ? "选区" : SourceMode == ImageSearchSourceMode.ManualImage ? "源图" : "全屏";
         string threshold = FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection == true ? "动态阈值" : $"{SimilarityThresholdPercent}%";
         Description = $"{target}\n{scope}  ·  {threshold}{(MultiScale ? "  ·  多尺度" : "")}{(MaxMatches > 1 ? $"  ·  ×{MaxMatches}" : "")}";
     }
@@ -182,10 +184,12 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
         if (shouldShow && !exists)
         {
             InsertInput(1, "source_image_path", "查找源", PinKind.String);
+            OnPropertyChanged(nameof(Height));
         }
         else if (!shouldShow && exists)
         {
             RemoveInput("source_image_path");
+            OnPropertyChanged(nameof(Height));
         }
     }
 }

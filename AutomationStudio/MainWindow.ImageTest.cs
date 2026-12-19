@@ -15,29 +15,23 @@ public partial class MainWindow
         Action<ImageRecognitionReport>? onReport = null)
     {
         if (IsExecuting || _isClosing || !session.Nodes.Contains(node)) return "请在编辑模式下测试。";
-        if (node.InputPins.Any(p => p.IsData && p.Name != GraphCore.WaitInputs.Threshold && p.HasConnection))
+        if (node.InputPins.Any(p => p.IsData && p.Name is not (GraphCore.WaitInputs.Threshold or GraphCore.WaitInputs.Region) && p.HasConnection))
             return "图片由上游节点提供，请使用「试跑一次」检查整条流程。";
         if (string.IsNullOrWhiteSpace(node.ImagePath)) return "请先选择需要识别的目标图片。";
         if (node.SourceMode == ImageSearchSourceMode.ManualImage && string.IsNullOrWhiteSpace(node.SourceImagePath))
             return "请先选择查找源图片。";
-        if (node.UseRegion && (node.RegionWidth <= 0 || node.RegionHeight <= 0))
+        bool dynamicRegion = node.FindPin(GraphCore.WaitInputs.Region)?.HasConnection == true;
+        if (!dynamicRegion && node.UseRegion && (node.RegionWidth <= 0 || node.RegionHeight <= 0))
             return "识别区域的宽度和高度必须大于零。";
 
         var runtime = NodeSerializer.ToRuntimeNode(node);
         bool dynamicThreshold = node.FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection == true;
-        if (dynamicThreshold)
+        if (dynamicThreshold || dynamicRegion)
         {
-            // Only the pure-number preview evaluator is permitted here. Do not
-            // execute a producer script, another capture or any downstream action.
-            if (NumericSourceBuilder.Source(session.EditorService, node, GraphCore.WaitInputs.Threshold)
-                is not NumberNodeViewModel source)
-                return "相似度阈值来自运行时数据，请试跑流程。";
             var plan = session.EditorService.BuildExecutionPlan();
-            var sample = GraphRuntimeExecutor.PreviewNumbers(plan, source.Id, 1, token).Single();
-            if (sample is not (int or double)) return "请连接数值类型的相似度阈值。";
-            double value = Convert.ToDouble(sample, System.Globalization.CultureInfo.InvariantCulture);
-            if (value is < 1 or > 100) return "相似度阈值需为 1～100 的百分比。";
-            runtime = runtime with { SimilarityThresholdPercent = (int)Math.Round(value, MidpointRounding.AwayFromZero) };
+            try { runtime = await Task.Run(() => GraphRuntimeExecutor.PreviewImageInputs(plan,node.Id,token),token); }
+            catch (Exception e) when (e is InvalidOperationException or PureNodeEvaluationException or FormatException)
+            { return e.Message; }
         }
         string? graphPath = session.EditorService.CurrentGraphPath;
         string directory = string.IsNullOrEmpty(graphPath) ? Environment.CurrentDirectory :

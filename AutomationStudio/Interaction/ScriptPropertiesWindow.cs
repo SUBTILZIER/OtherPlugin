@@ -41,6 +41,8 @@ public sealed class ScriptPropertiesWindow : Window
     private readonly TextBox _startTriggerWindowBox = CreateTextBox("1000", 64);
     private readonly TextBox _stopTriggerWindowBox = CreateTextBox("1000", 64);
     private readonly TextBlock _errorText = new();
+    private readonly HotkeyFeedback? _feedback;
+    internal (HotkeyBinding Target, ScriptRunEdit Draft)? Jump { get; private set; }
 
     internal ScriptPropertiesWindow(
         Window owner,
@@ -48,7 +50,8 @@ public sealed class ScriptPropertiesWindow : Window
         ScriptRunSettings settings,
         HotkeyCaptureCoordinator hotkeyCaptureCoordinator,
         ScriptRunEdit? pending = null, bool hotkeysEnabled = true,
-        Func<ScriptRunEdit, string>? shortcutHint = null)
+        Func<ScriptRunEdit, string>? shortcutHint = null,
+        Func<Action<HotkeyBinding, ScriptRunEdit>, HotkeyFeedback>? createFeedback = null)
     {
         _hotkeyCaptureCoordinator = hotkeyCaptureCoordinator;
         Owner = owner;
@@ -62,6 +65,11 @@ public sealed class ScriptPropertiesWindow : Window
         SetResourceReference(ForegroundProperty, "EditorTextBrush");
         _settings = settings.Clone();
         _settings.Normalize();
+        _feedback = createFeedback?.Invoke((target, draft) =>
+        {
+            Jump = (target, draft);
+            DialogResult = true;
+        });
         Content = BuildContent(assetName);
         _hotkeysEnabled = hotkeysEnabled;
         _form = new(_settings, _countRadio, _untilStoppedRadio, _durationRadio, _preventDuplicateCheck,
@@ -70,6 +78,7 @@ public sealed class ScriptPropertiesWindow : Window
         _form.Load(pending ?? ScriptRunEdit.From(_settings));
         void ShowFeedback(ScriptRunEdit draft)
         {
+            _feedback?.Refresh(draft);
             var problem = draft.Inspect(_settings, out _, _hotkeysEnabled);
             _form.Highlight(problem);
             var error = problem?.Message;
@@ -205,6 +214,7 @@ public sealed class ScriptPropertiesWindow : Window
         target.Key = result.Key;
         RefreshHotkeyText(target, label);
         _form.NotifyChanged();
+        _feedback?.Reveal(label == _startHotkeyText);
     }
 
     private static void RefreshHotkeyText(ScriptHotkeySettings settings, TextBlock label)
@@ -214,7 +224,7 @@ public sealed class ScriptPropertiesWindow : Window
             label.Text = "无";
             return;
         }
-        label.Text = settings.Key;
+        label.Text = settings.DisplayKey();
     }
 
     private static TextBox CreateTextBox(string text, double width) => new()
@@ -354,6 +364,7 @@ public sealed class ScriptPropertiesWindow : Window
             Margin = new Thickness(0, 0, 0, 10),
         };
         wrapper.Children.Add(headerRow);
+        if (_feedback != null) wrapper.Children.Add(label == _startHotkeyText ? _feedback.Start : _feedback.Stop);
         wrapper.Children.Add(thresholdRow);
         wrapper.Margin = new Thickness(0);
         var hotkey = new Border

@@ -22,7 +22,7 @@ public sealed class ValueToolNodeViewModel : NodeBaseViewModel
     {
         if (ArrayKind == type) return;
         if (!CanChangeArrayType) throw new InvalidOperationException("断开相关数据线后再更改数组类型。");
-        var keep = Fields.Where(a => a.Name is "index" or "start" or "count")
+        var keep = Fields.Where(a => !ArrayKinds.IsArray(a.Kind) && a.Name != "item" && !IsMakeArray)
             .ToDictionary(a => a.Name, a => Default(a.Name), StringComparer.Ordinal);
         Spec = ArrayToolCatalog.For(NodeKind, type, Fields.Count);
         Build(Spec.Arguments, keep);
@@ -47,7 +47,8 @@ public sealed class ValueToolNodeViewModel : NodeBaseViewModel
     public override string RemoveDynamicPinToolTip => "移除最后一个数组元素和连线";
     public override NodeKind NodeKind => Spec.Kind;
     public override string NodeTypeKey => Spec.TypeKey;
-    public override double Width => IsFormat ? 326 : NodeKind == NodeKind.MakeColor ? 332 : 284;
+    public override double Width => IsOperatorCard ? 208 : IsCastCard ? NodeKind == NodeKind.FloatToText ? 244 : 212 :
+        IsFormat ? 326 : NodeKind is NodeKind.MakeColor or NodeKind.ColorLerp or NodeKind.ColorNearlyEqual or NodeKind.SelectColor ? 332 : 284;
     public bool IsFormat => NodeKind == NodeKind.FormatText;
     public override bool CanAddDynamicPin => IsMakeArray ? Fields.Count < ArrayToolCatalog.MaximumPins : Parsed is { Error: null } && Parsed.Names.Count < TextPattern.MaxArguments &&
         Fields.Count < 2 * TextPattern.MaxArguments && Pattern.Length <= TextPattern.MaxLength - 10;
@@ -133,6 +134,9 @@ public sealed class ValueToolNodeViewModel : NodeBaseViewModel
     internal string SummaryFor(string key)
     {
         string text = _values.GetValueOrDefault(key, "");
+        if (FindPin(key)?.Kind == PinKind.Float && double.TryParse(text, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var real))
+            return NumberText.Float(real, culture:System.Globalization.CultureInfo.CurrentCulture);
         if (text.Length == 0) return "输入";
         return (text.Length <= 32 ? text : text[..32] + "…").ReplaceLineEndings("↵");
     }

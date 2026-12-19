@@ -37,6 +37,8 @@ public partial class FrameColorPicker : Window
         _screenPicker = screenPicker;
         Owner = Window.GetWindow(anchor);
         InitializeComponent();
+        CommandInput.Attach(this);
+        InputMethod.SetIsInputMethodEnabled(Plane, false);
         _withOpacity = opacity.HasValue;
         if (!_withOpacity)
         {
@@ -188,7 +190,7 @@ public partial class FrameColorPicker : Window
     private void Plane_Resized(object sender, SizeChangedEventArgs e) => PositionCursor();
     private void OnPickerKey(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.I && Keyboard.Modifiers == ModifierKeys.None && e.OriginalSource is not TextBox)
+        if (e.OriginalSource is not TextBox && CommandInput.ForCapture(e) == Key.I && Keyboard.Modifiers == ModifierKeys.None)
         {
             if (!e.IsRepeat) StartPicking();
         }

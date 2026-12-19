@@ -8,7 +8,7 @@ using AutomationStudioWpf.GraphCore;
 
 namespace AutomationStudioWpf.Runtime;
 
-internal static class ValueToolEvaluator
+internal static partial class ValueToolEvaluator
 {
     private static readonly CultureInfo Culture = CultureInfo.InvariantCulture;
     private const int Limit = TextPattern.MaxResult;
@@ -67,10 +67,15 @@ internal static class ValueToolEvaluator
                 else if (raw.Length > Limit) return $"「{input.Label}」超过 {Limit} 个字符。";
                 else if (raw.Length == 0 &&
                     (node.NodeKind == NodeKind.TextReplace && input.Name == "search" ||
-                     node.NodeKind == NodeKind.TextSplit && input.Name == "separator" ||
+                     node.NodeKind is NodeKind.TextSplit or NodeKind.TextSplitPair && input.Name == "separator" ||
                      node.NodeKind == NodeKind.TextBetween && input.Name is "left" or "right"))
                     return $"「{input.Label}」不能为空。";
+                if (input.Name == "pad" && new StringInfo(raw).LengthInTextElements != 1)
+                    return "填充字符应恰好为一个可见字符。";
             }
+            if (node.NodeKind == NodeKind.MakeDate &&
+                !spec.Arguments.Any(a => plan.Index.HasInputConnection(node.Id, a.Name)))
+                _ = ComposeDate(name => int.Parse(Literal(node, spec.Arguments.First(a => a.Name == name)), Culture));
         }
         catch (FormatException ex) { return ex.Message; }
         return null;
@@ -83,7 +88,7 @@ internal static class ValueToolEvaluator
     {
         try
         {
-            object? value = Compute(plan, node, context, spec);
+            object? value = new Evaluation(plan, node, context, spec).Compute();
             if (value is string text) CheckLength(text.Length);
             if (value is not null) context.Set(node.Id, "value", value);
             return true;
@@ -94,10 +99,20 @@ internal static class ValueToolEvaluator
         }
     }
 
-    private static object? Compute(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context, ValueTool spec)
+    // Each evaluation owns one typed, lazy reader. No method here has access
+    // to an action executor; output values belong to this consuming step.
+    private sealed partial class Evaluation
     {
-        ValueInput Field(string key) => spec.Arguments.First(f => f.Name == key);
-        object Read(string key)
+        private readonly GraphExecutionPlan plan;
+        private readonly GraphRuntimeNode node;
+        private readonly RuntimeContext context;
+        private readonly ValueTool spec;
+
+        internal Evaluation(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context, ValueTool spec) =>
+            (this.plan, this.node, this.context, this.spec) = (plan, node, context, spec);
+
+        private ValueInput Field(string key) => spec.Arguments.First(f => f.Name == key);
+        private object Read(string key)
         {
             if (context.TryResolveInputRaw(plan, node, key, out var raw, out var linked)) return raw;
             var field = Field(key);
@@ -105,15 +120,15 @@ internal static class ValueToolEvaluator
             string literal = Literal(node, field);
             return ArrayKinds.IsTyped(field.Kind) ? context.ArrayLiteral(field.Kind, literal) : Parse(field, literal);
         }
-        T Need<T>(string key) => Read(key) is T data ? data : throw new FormatException($"「{Field(key).Label}」类型无效。");
-        string Text(string key = "text", bool required = false)
+        private T Need<T>(string key) => Read(key) is T data ? data : throw new FormatException($"「{Field(key).Label}」类型无效。");
+        private string Text(string key = "text", bool required = false)
         {
             var text = RuntimeContext.FormatValue(Read(key));
             CheckLength(text.Length);
             if (required && text.Length == 0) throw new FormatException($"「{Field(key).Label}」不能为空。");
             return text;
         }
-        int Int(string key)
+        private int Int(string key)
         {
             int value = Read(key) switch
             {
@@ -124,227 +139,118 @@ internal static class ValueToolEvaluator
             if (Field(key).Number?.Check(value) is { } issue) throw new FormatException(issue);
             return value;
         }
-        StringComparison Comparison() => Need<bool>("ignore_case") ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        void Set(string key, object value) => context.Set(node.Id, key, value);
-
-        if (ArrayToolCatalog.Supports(node.NodeKind))
+        private double Real(string key)
         {
-            var type = node.ArrayKind ?? PinKind.StringArray;
-            if (node.NodeKind == NodeKind.MakeArray)
-                return ArrayValue.Create(type, spec.Arguments.Select(arg => Read(arg.Name)));
-            var data = ArrayValue.Require(type, Read("items"));
-            object Item() => ArrayValue.CoerceItem(type, Read("item"));
+            var data = Read(key);
+            double value = data switch
+            {
+                double d => d,
+                float f => f,
+                int i => i,
+                long l when l is >= int.MinValue and <= int.MaxValue => l,
+                _ => throw new FormatException($"「{Field(key).Label}」需要浮点数。")
+            };
+            if (Field(key).Number?.Check(value) is { } issue) throw new FormatException(issue);
+            return value;
+        }
+        private StringComparison Comparison() => Need<bool>("ignore_case") ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        private void Set(string key, object value) => context.Set(node.Id, key, value);
+
+        internal object? Compute()
+        {
+            if (ArrayToolCatalog.Supports(node.NodeKind)) return EditArray();
+            if (BlueprintOperator.Find(node.NodeKind) is { } op)
+            {
+                object a = op.Type == PinKind.String ? Text("a") : Need<bool>("a");
+                object b = op.Type == PinKind.String ? Text("b") : Need<bool>("b");
+                bool result = op.Test(a is string s
+                    ? string.Compare(s, (string)b, op.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                    : ((bool)a).CompareTo((bool)b));
+                context.Observation?.Compared(node, op, a, b, result);
+                return result;
+            }
+
             switch (node.NodeKind)
             {
-                case NodeKind.ArrayLiteral: return data;
-                case NodeKind.ArrayFind: return data.IndexOf(Item());
-                case NodeKind.ArrayContains: return data.IndexOf(Item()) >= 0;
-                case NodeKind.ArraySlice: return data.Slice(Int("start"), Int("count"));
-                case NodeKind.ArrayReverse: return data.Edit(list => list.Reverse());
-                case NodeKind.ArrayClear: return ArrayValue.Create(type, []);
-                case NodeKind.ArrayAppend: return data.Append(ArrayValue.Require(type, Read("other")));
-                case NodeKind.ArrayAdd:
-                    Set("index", data.Count);
-                    return data.Edit(list => list.Add(Item()));
-                case NodeKind.ArrayRandom:
-                case NodeKind.ArrayGet:
-                case NodeKind.ArrayInsert:
-                case NodeKind.ArraySet:
-                case NodeKind.ArrayRemoveAt:
-                    bool random = node.NodeKind == NodeKind.ArrayRandom;
-                    int index = random ? data.Count == 0 ? -1 : Random.Shared.Next(data.Count) : Int("index");
-                    if (random) Set("index", index);
-                    bool valid = data.IsValid(index) || node.NodeKind == NodeKind.ArrayInsert && index == data.Count;
-                    Set("valid", valid);
-                    if (node.NodeKind is NodeKind.ArrayRandom or NodeKind.ArrayGet)
-                        return valid ? data[index] : null;
-                    if (!valid) return data;
-                    return data.Edit(list =>
+                case NodeKind.BooleanLiteral: return Need<bool>("input");
+                case NodeKind.BooleanXor: return Need<bool>("a") ^ Need<bool>("b");
+                // As with the existing AND/OR nodes, a missing wired input is an
+                // error even when A alone would determine the result. Select is lazy.
+                case NodeKind.BooleanNand: return !(Need<bool>("a") & Need<bool>("b"));
+                case NodeKind.BooleanNor: return !(Need<bool>("a") | Need<bool>("b"));
+                case NodeKind.RandomBoolean: return context.Samples.Boolean(node.Id);
+                case NodeKind.PiConstant: return Math.PI;
+                case NodeKind.TauConstant: return Math.Tau;
+                case NodeKind.BooleanToInteger: return Need<bool>("input") ? 1 : 0;
+                case NodeKind.BooleanToText: return Need<bool>("input").ToString();
+                case NodeKind.IntegerToText: return Int("input").ToString(Culture);
+                case NodeKind.FloatToText:
                     {
-                        if (node.NodeKind == NodeKind.ArrayRemoveAt) list.RemoveAt(index);
-                        else if (node.NodeKind == NodeKind.ArraySet) list[index] = Item();
-                        else list.Insert(index, Item());
-                    });
-            }
-        }
-
-        switch (node.NodeKind)
-        {
-            case NodeKind.FormatText: return TextFormatter.Evaluate(plan, node, context);
-            case NodeKind.TextLiteral: return Text();
-            case NodeKind.SelectText: return Text(Need<bool>("condition") ? "a" : "b");
-            case NodeKind.TextIsEmpty: return Text().Length == 0;
-            case NodeKind.TextContains: return Text().Contains(Text("search"), Comparison());
-            case NodeKind.TextStartsWith: return Text().StartsWith(Text("search"), Comparison());
-            case NodeKind.TextEndsWith: return Text().EndsWith(Text("search"), Comparison());
-            case NodeKind.TextFind:
-                {
-                    var text = Text();
-                    int index = text.IndexOf(Text("search"), Comparison());
-                    return index < 0 ? -1 : new StringInfo(text[..index]).LengthInTextElements;
-                }
-            case NodeKind.TextReplace: return Replace(Text(), Text("search", true), Text("replacement"), Comparison());
-            case NodeKind.TextTrim: return Text().Trim();
-            case NodeKind.TextUpper: return Text().ToUpperInvariant();
-            case NodeKind.TextLower: return Text().ToLowerInvariant();
-            case NodeKind.TextLength: return new StringInfo(Text()).LengthInTextElements;
-            case NodeKind.TextLeft:
-            case NodeKind.TextRight:
-            case NodeKind.TextMid:
-                {
-                    var text = new StringInfo(Text());
-                    int size = text.LengthInTextElements;
-                    int count = Math.Min(Int("count"), size);
-                    int start = node.NodeKind switch
+                        double v = Real("input");
+                        int digits = Int("precision");
+                        return digits < 0 ? NumberText.Float(v) : Math.Round(v, digits, MidpointRounding.AwayFromZero).ToString("F" + digits, Culture);
+                    }
+                case NodeKind.PointToText: return RuntimeContext.FormatValue(Need<Point>("point"));
+                case NodeKind.ColorToText: return RuntimeContext.FormatValue(Need<Color>("color"));
+                case NodeKind.TextToBoolean:
                     {
-                        NodeKind.TextMid => Int("start"),
-                        NodeKind.TextRight => size - count,
-                        _ => 0,
-                    };
-                    return start >= size || count == 0 ? "" : text.SubstringByTextElements(start, Math.Min(count, size - start));
-                }
-            case NodeKind.TextBetween:
-                {
-                    string text = Text(), left = Text("left", true), right = Text("right", true);
-                    int start = text.IndexOf(left, StringComparison.Ordinal);
-                    int end = start < 0 ? -1 : text.IndexOf(right, start + left.Length, StringComparison.Ordinal);
-                    Set("found", end >= 0);
-                    return end < 0 ? "" : text[(start + left.Length)..end];
-                }
-            case NodeKind.TextSplit:
-                {
-                    var items = Text().Split(Text("separator", true), MaxItems + 1, StringSplitOptions.None);
-                    if (items.Length > MaxItems) throw new FormatException($"拆分结果超过 {MaxItems} 项。");
-                    return JsonSerializer.SerializeToElement(items, ArrayJson);
-                }
-            case NodeKind.TextJoin:
-            case NodeKind.ArrayLastIndex:
-            case NodeKind.ArrayIsEmpty:
-            case NodeKind.ArrayLength:
-            case NodeKind.ArrayIsValid:
-            case NodeKind.ArrayGetText:
-            case NodeKind.ArrayRandomText:
-            case NodeKind.ArrayRandomPoint:
-            case NodeKind.ArrayGetPoint:
-                {
-                    object data = Read("items");
-                    int length = data switch
+                        var s = Text().Trim();
+                        bool ok = bool.TryParse(s, out bool result);
+                        if (s is "1" or "0" or "真" or "假") { result = s is "1" or "真"; ok = true; }
+                        Set("valid", ok);
+                        return result;
+                    }
+                case NodeKind.TextToPoint:
+                case NodeKind.TextToColor:
                     {
-                        ArrayValue typed => typed.Count,
-                        Point[] positions => positions.Length,
-                        JsonElement { ValueKind: JsonValueKind.Array } json => json.GetArrayLength(),
-                        _ => throw new FormatException("需要数组或找图坐标集。")
-                    };
-                    if (node.NodeKind == NodeKind.ArrayLength) return length;
-                    if (node.NodeKind == NodeKind.ArrayLastIndex) return length - 1;
-                    if (node.NodeKind == NodeKind.ArrayIsEmpty) return length == 0;
-                    object At(int index) => data switch
-                    {
-                        ArrayValue typed => typed[index],
-                        Point[] points => points[index],
-                        _ => ((JsonElement)data)[index]
-                    };
-                    if (node.NodeKind == NodeKind.TextJoin)
-                    {
-                        var separator = Text("separator");
-                        var result = new StringBuilder();
-                        for (int i = 0; i < length; i++)
+                        string raw = Text().Trim();
+                        var kind = spec.Outputs[0].Kind;
+                        if (kind == PinKind.Color && raw.Length == 6) raw = "#" + raw;
+                        try
                         {
-                            if (i != 0) Append(result, separator);
-                            Append(result, RuntimeContext.FormatValue(At(i)));
+                            var result = RuntimeVariables.Parse(new("文本", Type: kind, Literal: raw));
+                            Set("valid", true);
+                            return result;
                         }
-                        return result.ToString();
+                        catch (FormatException) { Set("valid", false); return null; }
                     }
-                    bool random = node.NodeKind is NodeKind.ArrayRandomText or NodeKind.ArrayRandomPoint;
-                    int index = random ? length == 0 ? -1 : Random.Shared.Next(length) : Int("index");
-                    if (random) Set("index", index);
-                    bool valid = index >= 0 && index < length;
-                    if (node.NodeKind == NodeKind.ArrayIsValid) return valid;
-                    if (node.NodeKind is NodeKind.ArrayGetText or NodeKind.ArrayRandomText)
-                    {
-                        Set("valid", valid);
-                        return valid ? RuntimeContext.FormatValue(At(index)) : "";
-                    }
-                    Point? point = valid ? PointAt(At(index)) : null;
-                    Set("valid", point.HasValue);
-                    return point;
-                }
-            case NodeKind.TextIsNumeric:
-            case NodeKind.TextToFloat:
-                {
-                    bool valid = double.TryParse(Text(), NumberStyles.Float, Culture, out double parsed) && double.IsFinite(parsed);
-                    if (node.NodeKind == NodeKind.TextIsNumeric) return valid;
-                    Set("valid", valid);
-                    return valid ? parsed : 0d;
-                }
-            case NodeKind.TextToInt:
-                {
-                    bool valid = int.TryParse(Text(), NumberStyles.Integer, Culture, out int parsed);
-                    Set("valid", valid);
-                    return valid ? parsed : 0;
-                }
-            case NodeKind.BreakPoint:
-                {
-                    Point point = Need<Point>("point");
-                    Set("x", point.X); Set("y", point.Y);
-                    return null;
-                }
-            case NodeKind.OffsetPoint:
-                {
-                    Point point = Need<Point>("point");
-                    return new Point(checked(point.X + Int("dx")), checked(point.Y + Int("dy")));
-                }
-            case NodeKind.PointDistance:
-                {
-                    Point a = Need<Point>("a"), b = Need<Point>("b");
-                    return double.Hypot((double)a.X - b.X, (double)a.Y - b.Y);
-                }
-            case NodeKind.PointInRect:
-                {
-                    Point p = Need<Point>("point");
-                    Rectangle r = Need<Rectangle>("rect");
-                    return p.X >= r.X && p.Y >= r.Y && p.X < (long)r.X + r.Width && p.Y < (long)r.Y + r.Height;
-                }
-            case NodeKind.MakeColor: return Color.FromArgb(Int("r"), Int("g"), Int("b"));
-            case NodeKind.BreakColor:
-                {
-                    Color color = Need<Color>("color");
-                    Set("r", (int)color.R); Set("g", (int)color.G); Set("b", (int)color.B);
-                    return null;
-                }
-            case NodeKind.FileName:
-                return Need<bool>("extension") ? Path.GetFileName(Text("path")) : Path.GetFileNameWithoutExtension(Text("path"));
-            case NodeKind.PathExtension:
-                {
-                    string ext = Path.GetExtension(Text("path"));
-                    return Need<bool>("dot") ? ext : ext.TrimStart('.');
-                }
-            case NodeKind.DirectoryName: return Path.GetDirectoryName(Text("path")) ?? "";
-            case NodeKind.CombinePath:
-                {
-                    string file = Text("file");
-                    if (Path.IsPathRooted(file)) throw new FormatException("第二个输入应为相对路径。");
-                    return Path.Combine(Text("folder"), file);
-                }
-            case NodeKind.DurationText:
-                {
-                    double duration = Read("duration") switch
-                    {
-                        int i => i,
-                        long l => l,
-                        double d when double.IsFinite(d) => d,
-                        float f when float.IsFinite(f) => f,
-                        _ => throw new FormatException("时长需要有效数值。")
-                    };
-                    double milliseconds = Need<bool>("milliseconds") ? duration : duration * 1000;
-                    if (!double.IsFinite(milliseconds) || Math.Abs(milliseconds) > 9_007_199_254_740_991d)
-                        throw new FormatException("时长过大，超出毫秒精度范围。");
-                    long total = (long)Math.Round(Math.Abs(milliseconds), MidpointRounding.AwayFromZero);
-                    string sign = milliseconds < 0 && total != 0 ? "-" : "";
-                    return FormattableString.Invariant($"{sign}{total / 60000:D2}:{total / 1000 % 60:D2}.{total % 1000:D3}");
-                }
-            case NodeKind.Now: return DateTimeOffset.Now;
-            default: throw new FormatException("未注册的数据运算。");
+                case NodeKind.SelectBoolean:
+                case NodeKind.SelectPoint:
+                case NodeKind.SelectColor:
+                case NodeKind.SelectRect:
+                case NodeKind.SelectImage:
+                case NodeKind.SelectWindowValue:
+                case NodeKind.SelectDate:
+                    return Read(Need<bool>("condition") ? "a" : "b");
+                case NodeKind.IntegerArraySum:
+                case NodeKind.FloatArraySum:
+                case NodeKind.IntegerArrayAverage:
+                case NodeKind.FloatArrayAverage:
+                case NodeKind.IntegerArrayMin:
+                case NodeKind.FloatArrayMin:
+                case NodeKind.IntegerArrayMax:
+                case NodeKind.FloatArrayMax:
+                    return Aggregate(node.NodeKind, ArrayValue.Require(Field("items").Kind, Read("items")), Set);
+                case NodeKind.PointAdd or NodeKind.PointDot or NodeKind.PointCross or
+                     NodeKind.PointDistanceSquared or NodeKind.PointScale or NodeKind.PointRotate or
+                     NodeKind.RectIntersects or NodeKind.PointEqual or NodeKind.PointNearlyEqual or
+                     NodeKind.PointSubtract or NodeKind.PointLerp or NodeKind.PointAngle or
+                     NodeKind.MakeRect or NodeKind.BreakRect or NodeKind.RectCenter or
+                     NodeKind.ColorEqual or NodeKind.ColorNearlyEqual or NodeKind.ColorDistance or
+                     NodeKind.ColorLerp or NodeKind.BreakPoint or NodeKind.OffsetPoint or
+                     NodeKind.PointDistance or NodeKind.PointInRect or NodeKind.MakeColor or
+                     NodeKind.BreakColor:
+                    return Geometry();
+                case NodeKind.DurationText or NodeKind.Now or NodeKind.UtcNow or
+                     NodeKind.TextToDate or NodeKind.MakeDate or NodeKind.BreakDate or
+                     NodeKind.DateAddSeconds or NodeKind.DateDiffSeconds:
+                    return Time();
+                case NodeKind.TextJoin or NodeKind.ArrayLastIndex or NodeKind.ArrayIsEmpty or
+                     NodeKind.ArrayLength or NodeKind.ArrayIsValid or NodeKind.ArrayGetText or
+                     NodeKind.ArrayRandomText or NodeKind.ArrayRandomPoint or NodeKind.ArrayGetPoint:
+                    return ReadArray();
+                default: return TextOperation();
+            }
         }
     }
 
@@ -374,7 +280,10 @@ internal static class ValueToolEvaluator
         return result.Append(text, start, text.Length - start).ToString();
     }
 
-    private static void CheckLength(int length)
+    private static int Interpolate(int a, int b, double alpha) =>
+        checked((int)Math.Round(a + ((double)b - a) * alpha, MidpointRounding.AwayFromZero));
+
+    private static void CheckLength(long length)
     {
         if (length > Limit) throw new FormatException($"文本超过 {Limit} 个字符。");
     }

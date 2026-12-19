@@ -16,7 +16,8 @@ internal static class LessonUpgrade
         var targets = assets.SelectMany(a => a.Functions.Concat(a.EventGraphs)
             .SelectMany(g => g.Graph.Nodes).Where(n => !string.IsNullOrEmpty(n.FunctionId))
             .Select(n => (a.Id, function: n.FunctionId!))).ToLookup(t => t.function, t => t.Id, StringComparer.Ordinal);
-        foreach (var lesson in Lessons.All)
+        // Only the original 1.6 catalog could have been materialized on startup.
+        foreach (var lesson in Lessons.All.Where(l => l.Number < 26))
         {
             if (pending?.Contains(lesson.AssetId) == true) continue;
             var item = assets.FirstOrDefault(a => a.Id == lesson.AssetId);

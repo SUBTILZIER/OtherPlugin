@@ -14,6 +14,8 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeExecutionState state,
         CancellationToken ct)
     {
+        if (context.ParallelAncestors.Contains(node.Id) || context.ParallelAncestors.Count >= 32)
+            return NodeExecutionResult.Fatal($"「{node.Title}」并行分支回接自身或嵌套超过 32 层。重复执行请从「全部完成」后进入循环。");
         int threadCount = Math.Max(MultiThreadNodeViewModel.MinimumThreadOutputCount, node.ThreadOutputCount);
         var connectedBranches = Enumerable.Range(1, threadCount)
             .Select(ordinal => new
@@ -35,68 +37,91 @@ public sealed partial class GraphRuntimeExecutor
         using var branchCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         CancellationToken branchToken = branchCancellation.Token;
         IReadOnlyDictionary<string, object> baseline = context.SnapshotValues();
+        var pendingSamples = context.Samples.Stage();
+        var branchHolds = context.Holds.BeginParallel();
+        // TryMergeChanges serializes writes to this private snapshot. Check
+        // each final branch result immediately, but publish only after join.
+        using var mergedContext = context.Fork(baseline);
 
         var tasks = connectedBranches
             .Select(branch =>
             {
-                RuntimeContext branchContext = context.Fork(baseline);
+                RuntimeContext branchContext = context.Fork(baseline, node.Id, branch.PinName, branchHolds.BeginParallel());
+                branchContext.Samples.Inherit(pendingSamples);
                 return Task.Run(() => ExecuteMultiThreadBranchWrapper(
                     plan,
                     node,
                     branch.PinName,
                     branch.Label,
                     branchContext,
+                    mergedContext,
                     baseline,
                     baseDirectory,
                     assets,
                     state,
                     branchCancellation,
                     ct,
-                    branchToken), CancellationToken.None);
+                    branchToken) with { Actions = branchContext.BranchActions! }, CancellationToken.None);
             })
             .ToArray();
 
         Task.WaitAll(tasks);
         ct.ThrowIfCancellationRequested();
 
+        // A failed join publishes none of its staged data. Invalidate older
+        // outputs of every action actually attempted, even if it was also
+        // executed before the fork. Untouched upstream inputs stay available.
+        foreach (var task in tasks)
+            context.BranchActions?.UnionWith(task.Result.Actions);
+
+        NodeExecutionResult Fail(string message)
+        {
+            var attempted = tasks.SelectMany(t => t.Result.Actions).ToHashSet(StringComparer.Ordinal);
+            context.InvalidateActions(attempted);
+            Logger.Error(message);
+            if (branchHolds.HasOutstanding)
+            {
+                try { _globalDeviceGate.Run(branchHolds, ct, () => branchHolds.Unwind(_adapters), cleanup: true); }
+                catch (AggregateException error)
+                {
+                    // Never execute a recovery action under a potentially
+                    // stuck modifier/button. The root scope also cleans up.
+                    return NodeExecutionResult.Fatal($"{message}；并行分支释放输入失败：{error.Message}");
+                }
+            }
+            return RouteMultiThreadFailure(plan, node, context, message);
+        }
+
         MultiThreadBranchResult? failedBranch = tasks
             .Select(task => task.Result)
             .FirstOrDefault(result => result.Result is { ContinueExecution: false });
         if (failedBranch is not null)
         {
-            string message = $"多线程分支失败：{NodeLogLabel(node)}：{failedBranch.Result!.Message}";
-            Logger.Error(message);
-            return RouteMultiThreadFailure(plan, node, context, message);
+            string detail = failedBranch.Result!.Message;
+            string message = failedBranch.Conflict ? detail : $"多线程分支失败：{NodeLogLabel(node)}：{detail}";
+            return Fail(message);
         }
 
         if (tasks.Any(task => task.Result.IsCanceled))
         {
             string message = $"多线程执行失败：{NodeLogLabel(node)}：分支被意外取消。";
-            Logger.Error(message);
-            return RouteMultiThreadFailure(plan, node, context, message);
-        }
-
-        // Stage every branch merge first. The parent context remains untouched until
-        // all changes are known to be compatible.
-        using var mergedContext = context.Fork(baseline);
-        foreach (MultiThreadBranchResult branch in tasks.Select(task => task.Result))
-        {
-            if (!mergedContext.TryMergeChanges(branch.Changes, baseline, out string conflictKey))
-            {
-                string message = BuildConflictMessage(plan, node, branch.Label, conflictKey);
-                Logger.Error(message);
-                return RouteMultiThreadFailure(plan, node, context, message);
-            }
+            return Fail(message);
         }
 
         IReadOnlyDictionary<string, object> mergedChanges = mergedContext.GetChangesSince(baseline);
         if (!context.TryMergeChanges(mergedChanges, baseline, out string parentConflictKey))
         {
             string message = BuildConflictMessage(plan, node, "合并", parentConflictKey);
-            Logger.Error(message);
-            return RouteMultiThreadFailure(plan, node, context, message);
+            return Fail(message);
         }
 
+        if (branchHolds.HasOutstanding)
+            _globalDeviceGate.Run(branchHolds, ct, branchHolds.CommitToParent, cleanup: true);
+
+        // A successful poll with the same arguments advances the caller.
+        // A branch's private variable changes must not replace its sample.
+        foreach (var task in tasks) task.Result.Samples?.CopyTo(pendingSamples);
+        pendingSamples.CopyTo(context.Samples);
         context.Set(node.Id, MultiThreadNodeViewModel.ResultPinName, true);
         Logger.Info($"多线程全部完成：{NodeLogLabel(node)}。");
         return NodeExecutionResult.Ok("多线程全部完成。", MultiThreadNodeViewModel.CompletedPinName);
@@ -108,6 +133,7 @@ public sealed partial class GraphRuntimeExecutor
         string pinName,
         string label,
         RuntimeContext branchContext,
+        RuntimeContext mergedContext,
         IReadOnlyDictionary<string, object> baseline,
         string baseDirectory,
         RuntimeAssetLibrary assets,
@@ -135,8 +161,17 @@ public sealed partial class GraphRuntimeExecutor
                 return MultiThreadBranchResult.Failed(label, result);
             }
 
-            IReadOnlyDictionary<string, object> changes = branchContext.GetChangesSince(baseline, plan);
-            return MultiThreadBranchResult.Completed(label, result, changes);
+            branchToken.ThrowIfCancellationRequested();
+            var changes = branchContext.GetChangesSince(baseline, plan);
+            if (!mergedContext.TryMergeChanges(changes, baseline, out string conflictKey))
+            {
+                // Cancel outside the merge lock. The caller still awaits all
+                // workers before unwinding held inputs and running recovery.
+                branchCancellation.Cancel();
+                return MultiThreadBranchResult.Failed(label,
+                    GraphExecutionResult.Fatal(BuildConflictMessage(plan, node, label, conflictKey))) with { Conflict = true };
+            }
+            return MultiThreadBranchResult.Completed(label, result, branchContext.Samples);
         }
         catch (OperationCanceledException)
         {
@@ -181,21 +216,24 @@ public sealed partial class GraphRuntimeExecutor
     private sealed record MultiThreadBranchResult(
         string Label,
         GraphExecutionResult? Result,
-        IReadOnlyDictionary<string, object> Changes,
         bool IsCanceled,
-        bool IsExternalCancellation)
+        bool IsExternalCancellation,
+        RandomSamples? Samples = null)
     {
+        internal IReadOnlyCollection<string> Actions { get; init; } = [];
+        internal bool Conflict { get; init; }
+
         public static MultiThreadBranchResult Completed(
             string label,
             GraphExecutionResult result,
-            IReadOnlyDictionary<string, object> changes) =>
-            new(label, result, changes, false, false);
+            RandomSamples samples) =>
+            new(label, result, false, false, samples);
 
         public static MultiThreadBranchResult Failed(string label, GraphExecutionResult result) =>
-            new(label, result, new Dictionary<string, object>(StringComparer.Ordinal), false, false);
+            new(label, result, false, false);
 
         public static MultiThreadBranchResult Canceled(string label, bool externalCancellation) =>
-            new(label, null, new Dictionary<string, object>(StringComparer.Ordinal), true, externalCancellation);
+            new(label, null, true, externalCancellation);
     }
 
     private GraphExecutionResult ExecuteMultiThreadBranch(

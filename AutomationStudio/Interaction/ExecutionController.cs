@@ -108,6 +108,7 @@ public sealed class ExecutionController
                 await _owner.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle, ct);
             _setStatus("执行开始...");
             var result = await Task.Run(() => _runtimeExecutor.Execute(plan, baseDirectory, assetLibrary, ct, debug), ct);
+            ct.ThrowIfCancellationRequested();
             _setStatus(result.Message);
         }
         catch (OperationCanceledException)

@@ -65,6 +65,11 @@ internal static class DemoLibrary
         var asset = new ContentAssetViewModel { Kind = ContentAssetKind.Script };
         var main = GraphStructureNormalizer.CreateMainEventGraph("主事件图");
         asset.EventGraphs.Add(main);
+        if (number >= 26)
+        {
+            main.Graph = new BlueprintExercises().Build(number);
+            return asset;
+        }
         var graph = new GraphEditorService();
         var factory = new NodeFactory();
         var start = factory.CreateStartNode(30, 120);

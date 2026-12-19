@@ -22,15 +22,23 @@ public sealed class PinViewModel : ObservableObject
         get => _offerRounding;
         internal set { if (SetProperty(ref _offerRounding, value)) OnPropertyChanged(nameof(Hint)); }
     }
+    private bool _offerParsing;
+    public bool OfferParsing
+    {
+        get => _offerParsing;
+        internal set { if (SetProperty(ref _offerParsing, value)) OnPropertyChanged(nameof(Hint)); }
+    }
 
     public bool HasColorInput => IsInput && Kind == PinKind.Color &&
         Owner is ValueToolNodeViewModel or VariableNodeViewModel or FunctionReturnNodeViewModel or
             FunctionCallNodeViewModel or CustomEventCallNodeViewModel;
     public bool ShowsLiteral => IsInput && !HasConnection && (Owner is NumberNodeViewModel or ValueToolNodeViewModel ||
+        Owner is FlowNodeViewModel && IsData ||
         Owner.NodeKind == NodeKind.ForRange && Kind == PinKind.Integer);
     public string LiteralText => !ShowsLiteral ? "" : Owner switch
     {
         NumberNodeViewModel n => Kind == PinKind.Boolean ? n.Default(Name) == 1 ? "True" : "False" : n.DefaultText(Name),
+        FlowNodeViewModel flow => flow.Default(Name),
         ValueToolNodeViewModel tool => _channelPreview?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? tool.SummaryFor(Name),
         IterationNodeViewModel n => n.Bound(Name).ToString(System.Globalization.CultureInfo.InvariantCulture),
         _ => ""
@@ -61,7 +69,10 @@ public sealed class PinViewModel : ObservableObject
         internal set { if (SetProperty(ref _runtimeValue, value)) OnPropertyChanged(nameof(Hint)); }
     }
     public string Hint => $"{(IsInput ? "输入" : "输出")} · {KindLabel}  {DisplayName}" +
+        (Name == GraphCore.IterationCatalog.ConditionExit && GraphCore.IterationCatalog.IsLoop(Owner.NodeKind)
+            ? "\n在「完成」后读取。条件为真退出时为 True；自然结束或跳出循环时为 False。" : "") +
         (OfferRounding ? "\n松开后选择取整方式" : "") +
+        (OfferParsing ? "\n松开后可插入文本转换节点" : "") +
         (RuntimeValue is null ? "" : $"\n最近值  {RuntimeValue}");
     private Point _anchorPoint;
     private string _displayName;
@@ -146,7 +157,7 @@ public sealed class PinViewModel : ObservableObject
                 OnPropertyChanged(nameof(PinFillBrush));
                 if (Name == "matches" && Owner is FindImageNodeViewModel { MaxMatches: 1 } find)
                     find.UpdateMatchPinVisibility();
-                if (IsInput && Owner is NumberNodeViewModel or ValueToolNodeViewModel or IterationNodeViewModel) UpdateLiteral();
+                if (IsInput && Owner is NumberNodeViewModel or ValueToolNodeViewModel or IterationNodeViewModel or FlowNodeViewModel) UpdateLiteral();
             }
         }
     }

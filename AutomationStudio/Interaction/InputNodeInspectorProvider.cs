@@ -136,7 +136,7 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
     private static void AddRepeatFields(InspectorViewModel inspector, InspectorSectionViewModel section, InputNodeBase node)
     {
         inspector.AddField(section, "trigger_count", "触发次数", InspectorFieldKind.Number,
-            node.TriggerCount.ToString(), helpText: "0 表示持续触发，直到脚本被取消。");
+            node.TriggerCount.ToString(), helpText: "0 表示持续触发，即使脚本只运行一次。使用启动热键时请设置终止键或有效运行时限。");
         inspector.AddField(section, "trigger_interval", "触发间隔 (ms)", InspectorFieldKind.Number,
             node.TriggerIntervalMs.ToString(), helpText: "只在两次触发之间等待。");
     }
@@ -144,7 +144,7 @@ internal sealed class InputNodeInspectorProvider : INodeInspectorProvider
     private static void ApplyRepeatFields(InputNodeBase node, InspectorViewModel inspector)
     {
         if (int.TryParse(inspector.Find("trigger_count")?.Value, out int count))
-            node.TriggerCount = Math.Max(0, count);
+            node.TriggerCount = count;
         if (int.TryParse(inspector.Find("trigger_interval")?.Value, out int interval))
             node.TriggerIntervalMs = Math.Max(1, interval);
     }

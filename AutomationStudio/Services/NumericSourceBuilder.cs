@@ -5,6 +5,36 @@ namespace AutomationStudioWpf.Services;
 
 internal static class NumericSourceBuilder
 {
+    // No runtime calls while painting an inspector. In particular never draw
+    // another sample, poll the filesystem or infer values from an inactive leg.
+    internal static (bool Random, string? RequiresRun) PreviewSources(GraphEditorService editor, NodeBaseViewModel root)
+    {
+        bool random = false;
+        var visited = new HashSet<NodeBaseViewModel>();
+        var edges = editor.Connections.Where(c => c.SourcePin.IsData).ToLookup(c => c.TargetPin.Owner);
+        var queue = new Queue<NodeBaseViewModel>();
+        queue.Enqueue(root);
+        while (queue.TryDequeue(out var node) && visited.Count < 128)
+        {
+            if (!visited.Add(node)) continue;
+            if (node is not RerouteNodeViewModel && !NodeTraits.IsPure(node.NodeKind)) return (random, node.Title);
+            random |= NodeTraits.IsRandomSource(node.NodeKind);
+            foreach (var wire in edges[node])
+            {
+                if (node is ValueToolNodeViewModel { Parsed: { Error:null } pattern } &&
+                    !pattern.Names.Any(n=>TextPattern.Pin(n)==wire.TargetPin.Name)) continue;
+                // A conditional data input may be skipped. Only its selector
+                // is definitely required; the preview will check the chosen leg.
+                if (node.NodeKind is NodeKind.SelectInteger or NodeKind.SelectFloat or NodeKind.SelectText
+                    or NodeKind.SelectBoolean or NodeKind.SelectPoint or NodeKind.SelectColor or NodeKind.SelectRect
+                    or NodeKind.SelectDate or NodeKind.SelectImage or NodeKind.SelectWindowValue or NodeKind.SelectArray &&
+                    wire.TargetPin.Name != "condition") continue;
+                queue.Enqueue(wire.SourcePin.Owner);
+            }
+        }
+        return (random,null);
+    }
+
     internal static (string Pin, int Lower, int Upper)? Suggest(NodeBaseViewModel? target) => target switch
     {
         DelayNodeViewModel delay => ("delay_ms", delay.DelayMs / 2,
@@ -116,8 +146,39 @@ internal static class NumericSourceBuilder
         if (kind is not (NodeKind.MathFloor or NodeKind.MathCeiling or NodeKind.MathRound or NodeKind.MathTruncate) ||
             !CanInsertRounding(graph, source, input)) return null;
 
-        var node = (NumberNodeViewModel)factory.CreateNode(kind, 0, 0);
-        var incoming = node.FindPin("input")!;
+        return (NumberNodeViewModel?)InsertConversion(graph, factory, source, input, kind);
+    }
+
+    // This is an editor gesture, not a graph-load normalization. Existing
+    // direct wires remain valid and formatting placeholders keep the raw type.
+    internal static NodeBaseViewModel? ConnectWithPromotion(GraphEditorService graph, NodeFactory factory,
+        PinViewModel source, PinViewModel input)
+    {
+        if (!graph.CanConnect(source, input, out string reason)) throw new InvalidOperationException(reason);
+        NodeKind? conversion = input.Owner is RerouteNodeViewModel || input.Owner.NodeKind == NodeKind.FormatText
+            || ArrayPinInference.CanInfer(source, input) ? null : (source.Kind, input.Kind) switch
+        {
+            (PinKind.Integer, PinKind.Float) => NodeKind.IntegerToFloat,
+            (PinKind.Integer, PinKind.String) => NodeKind.IntegerToText,
+            (PinKind.Float, PinKind.String) => NodeKind.FloatToText,
+            _ => null
+        };
+        if (conversion is { } kind)
+            return InsertConversion(graph, factory, source, input, kind)
+                ?? throw new InvalidOperationException("转换目标已改变，请重新连接。");
+        graph.CreateConnection(source, input);
+        return null;
+    }
+
+    internal static NodeBaseViewModel? InsertConversion(GraphEditorService graph, NodeFactory factory,
+        PinViewModel source, PinViewModel input, NodeKind kind)
+    {
+        if (!graph.Nodes.Contains(source.Owner) || !graph.Nodes.Contains(input.Owner) ||
+            !source.Owner.OutputPins.Contains(source) || !input.Owner.InputPins.Contains(input) ||
+            source.Owner == input.Owner || graph.IncompatibleDataNodes(source)?.Contains(input.Owner) == true)
+            return null;
+        var node = factory.CreateNode(kind, 0, 0);
+        var incoming = node.InputPins.First();
         var outgoing = node.FindPin("value")!;
         if (!graph.CanConnect(source, incoming, out _) || !graph.CanConnect(outgoing, input, out _)) return null;
 

@@ -92,8 +92,9 @@ internal sealed class MousePickOverlayWindow : Window
             e.Handled = true;
             _controller.Stop("已退出鼠标拾取。");
         };
-        PreviewKeyDown += (_, e) => e.Handled = _controller.HandleKey(e.Key, e.IsRepeat);
-        PreviewKeyUp += (_, e) => { if (e.Key == Key.Space && _controller.IsLive) _controller.FreezeAgain(); };
+        CommandInput.Attach(this);
+        PreviewKeyDown += (_, e) => e.Handled = _controller.HandleKey(CommandInput.ForCapture(e), e.IsRepeat);
+        PreviewKeyUp += (_, e) => { if (CommandInput.ForCapture(e) == Key.Space && _controller.IsLive) _controller.FreezeAgain(); };
         Closed += (_, _) => _controller.SurfaceClosed(this);
     }
 
@@ -112,6 +113,7 @@ internal sealed class MousePickOverlayWindow : Window
             ResizeMode = ResizeMode.NoResize, Topmost = true, Width = 1, Height = 1,
             AllowsTransparency = true, Background = FrozenBrush(0, 0, 0, 1), Cursor = Cursors.Cross,
         };
+        CommandInput.Attach(window);
         try { PlaceAndShow(window); return window; }
         catch { window.Close(); throw; }
     }

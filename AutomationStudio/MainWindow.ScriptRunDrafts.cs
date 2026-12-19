@@ -15,6 +15,7 @@ public partial class MainWindow
     {
         if (asset.IsPractice || !ContentBrowserItems.Contains(asset) || asset.PendingRunEdit == edit) return;
         asset.SetRunEdit(edit);
+        RefreshVisibleConflicts(asset);
         foreach (var session in _editorSessions.Where(s => s.ContentAsset == asset)) session.RefreshDirtyState();
         RefreshRunEditBadge();
         if (AssetsMaximized && ContentBrowserListBox.SelectedItem == asset) RefreshAssetDetails();
@@ -38,7 +39,22 @@ public partial class MainWindow
         if (asset != null) RevealRunSettings(asset, asset.RunEditError);
     }
 
-    private void RevealRunSettings(ContentAssetViewModel asset, string? problem)
+    private void OfferHotkeyTarget(HotkeyBinding target, string title, string issue)
+    {
+        if (ThemedDialog.Show(this, $"{issue}\n\n是否定位到 {target.Label}？当前修改会保留在草稿中。",
+            title, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+            GoToHotkey(target);
+    }
+
+    private void GoToHotkey(HotkeyBinding target)
+    {
+        if (IsExecuting) { SetStatus("请先停止运行，再定位脚本。"); return; }
+        var asset = ContentBrowserItems.FirstOrDefault(a => a.Id == target.Asset.Id);
+        if (asset == null) { SetStatus("目标脚本已移除。"); return; }
+        RevealRunSettings(asset, null, target.Action);
+    }
+
+    private void RevealRunSettings(ContentAssetViewModel asset, string? problem, ScriptHotkeyAction? action = null)
     {
         SetAssetsMaximized(false);
         ScriptPropertiesSummaryControl? form = null;
@@ -49,11 +65,22 @@ public partial class MainWindow
             var editor = OpenOrActivateAsset(asset);
             if (editor.Surface is { } surface)
             {
+                if (action != null)
+                {
+                    if (!surface.FinishPendingInput()) return;
+                    surface.ClearVariableSelection();
+                    surface.ClearGraphDetails();
+                }
                 SetSideVisibility(surface, false, true);
                 editor.SurfaceContext?.SelectNode(null);
                 TryShowScriptPropertiesInInspector(editor, surface);
                 form = surface.ScriptPropertiesSummaryHost.Content as ScriptPropertiesSummaryControl;
             }
+        }
+        if (action is { } role && form != null)
+        {
+            form.LocateHotkey(role);
+            SetStatus($"已定位「{asset.Name}」的{(role == ScriptHotkeyAction.Start ? "启动" : "终止")}热键。");
         }
         if (problem is null) return;
         form?.ShowInputError(problem);

@@ -112,16 +112,23 @@ public partial class EditorSurfaceControl
             VariableTip.Text = defined ? "变量在左侧列表独立保存。修改初始值不会替换「设置变量」的写入值。"
                 : "当前是节点内引用。同名同作用域共享运行值。定义后可独立保存和管理。";
             VariableScopeBox.SelectedIndex = (int)binding.Scope;
+            VariableTypeBox.ItemsSource = Enum.GetValues<PinKind>()
+                .Where(t => t != PinKind.Execution && (!variable.IsStep || t is PinKind.Integer or PinKind.Float || t == binding.Type))
+                .Select(t => new TypeChoice(t, VariableBinding.TypeLabel(t))).ToList();
             VariableTypeBox.SelectedItem = VariableTypeBox.Items.OfType<TypeChoice>().First(t => t.Kind == binding.Type);
             VariableTypeBox.IsEnabled = !defined && variable.CanChangeType;
             VariableTypeBox.ToolTip = defined ? "已定义的变量请通过「编辑定义」管理。" :
                 variable.CanChangeType ? null : "先断开数据线再切换类型";
             bool linked = variable.FindPin("input")?.HasConnection == true;
-            VariableLiteralLabel.Text = variable.IsWrite ? "写入值" : defined ? "初始值 · 来自变量定义" : "未赋值时的默认值";
+            bool assignment = variable.NodeKind == NodeKind.SetVariable;
+            VariableLiteralLabel.Text = assignment ? "写入值" : defined ? "初始值 · 来自变量定义" : "未赋值时的默认值";
             VariableLiteral.IsEnabled = !linked;
-            VariableLiteral.IsReadOnly = !variable.IsWrite && defined;
+            VariableLiteral.IsReadOnly = !assignment && defined;
             VariableLiteral.AcceptsReturn = ArrayKinds.IsArray(binding.Type) || binding.Type == PinKind.String;
-            VariableLiteral.Text = linked ? "来自连线" : !variable.IsWrite && defined ? definition!.Literal : binding.Literal;
+            string literal = !assignment && defined ? definition!.Literal : binding.Literal;
+            VariableLiteral.Text = linked ? "来自连线" : binding.Type == PinKind.Float &&
+                double.TryParse(literal, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d)
+                ? NumberText.Float(d) : literal;
             EditVariableArray.Visibility = ArrayKinds.IsArray(binding.Type) && !linked ? Visibility.Visible : Visibility.Collapsed;
             EditVariableArray.IsEnabled = variable.IsWrite || !defined || DefinitionAction.IsEnabled;
             EditVariableArray.Content = !variable.IsWrite && defined ? external ? "前往主事件图" : "编辑数组初始值" : "编辑数组元素…";
@@ -153,7 +160,7 @@ public partial class EditorSurfaceControl
             SurfaceContext is null || VariableTypeBox.SelectedItem is not TypeChoice choice) return;
         var binding = variable.Binding;
         bool typeChanged = choice.Kind != binding.Type;
-        if (VariableName.IsReadOnly && (!variable.IsWrite || typeChanged ||
+        if (VariableName.IsReadOnly && (variable.NodeKind != NodeKind.SetVariable || typeChanged ||
             sender == VariableName || sender == VariableScopeBox)) return;
         if (typeChanged && !variable.CanChangeType) { DisplayVariable(variable); return; }
         string literal = typeChanged ? VariableBinding.Default(choice.Kind) :
@@ -182,11 +189,11 @@ public partial class EditorSurfaceControl
         }
     }
 
-    private void AddVariable(VariableBinding binding, bool write, Point center, bool fromDrag = false)
+    private void AddVariable(VariableBinding binding, bool write, Point center, bool fromDrag = false, NodeKind? operation = null)
     {
         if (!CanEditVariables || SurfaceContext is not { } ctx || Session is null) return;
         var node = new VariableNodeViewModel(Session.NodeFactory.CreateNodeId(),
-            write ? NodeKind.SetVariable : NodeKind.GetVariable, binding);
+            operation ?? (write ? NodeKind.SetVariable : NodeKind.GetVariable), binding);
         node.CenterAt(center);
         // Only clicks lack a user-chosen point. Never nudge a drag after previewing it.
         if (!fromDrag) ctx.NodePaletteController.PlaceAutomatically(node);

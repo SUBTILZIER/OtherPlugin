@@ -204,7 +204,8 @@ public sealed class NumericNodeTests
         var rows = journal.Snapshot();
         Assert.HasCount(3, rows);
         string sample = rows[1].Values!.MathValues![random.Id];
-        Assert.AreEqual(sample, rows[1].Values!.Inputs["delay_ms"]);
+        // The integer sample widens on the Float input; the delay emits an Integer.
+        Assert.AreEqual(sample + ".0", rows[1].Values!.Inputs["delay_ms"]);
         Assert.AreEqual(sample, rows[1].Values!.Outputs["duration_ms"]);
         Assert.AreEqual(sample, rows[2].Values!.Inputs["message"]);
 

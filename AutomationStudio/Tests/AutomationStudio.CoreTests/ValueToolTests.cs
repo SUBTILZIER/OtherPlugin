@@ -74,6 +74,8 @@ public sealed class ValueToolTests
                     PinKind.Float => value is double,
                     PinKind.Vector2D => value is Point,
                     PinKind.Color => value is Color,
+                    PinKind.Rect => value is Rectangle,
+                    PinKind.Image or PinKind.Window => value is string,
                     PinKind.Array => value is JsonElement { ValueKind: JsonValueKind.Array },
                     _ when ArrayKinds.IsTyped(pin.Kind) => value is ArrayValue list && list.Kind == pin.Kind,
                     PinKind.DateTime => value is DateTimeOffset,

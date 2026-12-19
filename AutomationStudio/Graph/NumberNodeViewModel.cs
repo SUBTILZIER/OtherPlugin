@@ -23,11 +23,12 @@ public sealed class NumberNodeViewModel : NodeBaseViewModel
     public NumberSpec Spec { get; }
     public override NodeKind NodeKind => Spec.Kind;
     public override string NodeTypeKey => Spec.TypeKey;
-    public override double Width => IsLiteral ? 182 : Spec.Arguments.Length >= 5 ? 268 : 238;
+    public override double Width => IsOperatorCard ? 196 : IsCastCard ? 212 : IsLiteral ? 182 : Spec.Arguments.Length >= 5 ? 268 : 238;
     public bool IsLiteral => Spec.Kind is NodeKind.IntegerConstant or NodeKind.FloatConstant;
     public bool ShowExpression => !IsLiteral && !Spec.Randomized;
     public double Default(string key) => _defaults[key];
-    public string DefaultText(string key) => Default(key).ToString("G", CultureInfo.CurrentCulture);
+    public string DefaultText(string key) => NumberText.Literal(Default(key),
+        Spec.Arguments.First(a => a.Name == key).Kind, CultureInfo.CurrentCulture);
     public Dictionary<string, double> Snapshot() => new(_defaults, StringComparer.Ordinal);
 
     public bool Connected(string name) => InputPins.Any(p => p.Name == name && p.HasConnection);

@@ -20,6 +20,10 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
         RuntimeShutdownGate.ThrowIfShutdownStarted();
         if (!SetCursorPos(point.X, point.Y))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "SetCursorPos failed.");
+        // Windows can report success while clipping an off-screen or
+        // constrained cursor. Never send the button at the clipped point.
+        if (!TryGetPosition(out var actual) || actual != point)
+            throw new InvalidOperationException($"鼠标未到达目标 ({point.X},{point.Y})，已停止后续操作。");
     }
 
     public void ExecuteButton(MouseButton button, PressReleaseMode mode)
@@ -59,6 +63,14 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
         }
         point = default;
         return false;
+    }
+
+    public void ScrollOnce(ScrollWheelAction action, int speed, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        RuntimeShutdownGate.ThrowIfShutdownStarted();
+        int delta = action == ScrollWheelAction.ScrollForward ? speed : -speed;
+        SendMouseInput(MOUSEEVENTF_WHEEL, unchecked((uint)delta));
     }
 
     public void ExecuteScroll(ScrollWheelAction action, int speed, int intervalMs, int durationMs, CancellationToken ct)
@@ -168,8 +180,7 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
             if (!_pressedButtonsByExecution.Remove(executionId, out var pressedButtons))
                 return;
 
-            foreach (MouseButton button in pressedButtons)
-                DecrementHold(button);
+            RuntimeExecutionInputContext.ReleaseEach(pressedButtons, DecrementHold);
         }
     }
 
@@ -177,14 +188,13 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
     {
         lock (_gate)
         {
-            foreach (MouseButton button in _buttonHoldCounts.Keys.ToList())
+            _pressedButtonsByExecution.Clear();
+            RuntimeExecutionInputContext.ReleaseEach(_buttonHoldCounts.Keys.ToArray(), button =>
             {
                 var (_, upFlag, xButtonData) = GetMouseEventFlags(button);
                 SendMouseInput(upFlag, xButtonData);
-            }
-
-            _pressedButtonsByExecution.Clear();
-            _buttonHoldCounts.Clear();
+                _buttonHoldCounts.Remove(button);
+            });
         }
     }
 
@@ -193,9 +203,9 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
         int holdCount = _buttonHoldCounts.GetValueOrDefault(button);
         if (holdCount <= 1)
         {
-            _buttonHoldCounts.Remove(button);
             var (_, upFlag, xButtonData) = GetMouseEventFlags(button);
             SendMouseInput(upFlag, xButtonData);
+            _buttonHoldCounts.Remove(button);
             return;
         }
 

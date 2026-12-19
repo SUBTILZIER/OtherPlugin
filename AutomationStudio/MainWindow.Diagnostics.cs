@@ -142,29 +142,35 @@ public partial class MainWindow
             var latest = graphSteps.GroupBy(s => s.NodeId).ToDictionary(g => g.Key, g => g.Last());
             var elapsed = graphSteps.GroupBy(s => s.NodeId).ToDictionary(g => g.Key, g => g.Sum(s => s.Duration.TotalMilliseconds));
             double max = elapsed.Values.DefaultIfEmpty().Max();
-            var calculations = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var current in graphSteps)
-                if (current.Values?.MathValues is { } numbers)
-                    foreach (var (id, value) in numbers) calculations[id] = value;
+            var calculations = DebugValues.LatestSamples(graphSteps);
             foreach (var node in session.Nodes)
             {
                 var step = latest.GetValueOrDefault(node.Id);
                 PaintStep(node, step, elapsed.GetValueOrDefault(node.Id), max);
-                if (node is NumberNodeViewModel or ValueToolNodeViewModel && calculations.TryGetValue(node.Id, out var actual))
+                if (NodeTraits.IsPure(node.NodeKind) && calculations.TryGetValue(node.Id, out var reading))
                 {
+                    var (_, actual, sample) = reading;
                     var singleLine = actual.ReplaceLineEndings(" ↵ ");
                     if (node is NumberNodeViewModel && singleLine.Length > 12 &&
                         double.TryParse(singleLine, System.Globalization.NumberStyles.Float,
                             System.Globalization.CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)
                         && singleLine.IndexOfAny(['.', 'e', 'E']) >= 0)
-                        singleLine = number.ToString("G9", System.Globalization.CultureInfo.InvariantCulture);
-                    node.ExecutionLabel = "= " + (singleLine.Length <= 18 ? singleLine : singleLine[..17] + "…");
+                        singleLine = NumberText.Float(number, "G9");
+                    bool comparison = sample != null;
+                    node.ExecutionLabel = comparison
+                        ? singleLine.Length <= 28 ? singleLine : singleLine[..15] + "…" + singleLine[^10..]
+                        : "= " + (singleLine.Length <= 18 ? singleLine : singleLine[..17] + "…");
                     node.ExecutionHint = "最近实际取值：" + actual;
-                    if (node.OutputPins.Count == 1) node.OutputPins[0].RuntimeValue = actual;
+                    if (node.OutputPins.Count == 1) node.OutputPins[0].RuntimeValue = sample?.Result.ToString() ?? actual;
+                    if (sample is not null && node.InputPins.Count == 2)
+                    {
+                        node.InputPins[0].RuntimeValue = sample.Left;
+                        node.InputPins[1].RuntimeValue = sample.Right;
+                    }
                 }
             }
-            var outlets = graphSteps.Where(s => s.NextPin is not null)
-                .Select(s => (s.NodeId, s.NextPin)).ToHashSet();
+            var outlets = graphSteps.Select(s => s.ArrivedBy).OfType<GraphRuntimeConnection>()
+                .Select(edge => (edge.SourceNodeId,edge.SourcePinName)).ToHashSet();
             foreach (var path in session.ConnectionPaths)
             {
                 var source = path.Connections.FirstOrDefault()?.SourcePin;
@@ -184,6 +190,8 @@ public partial class MainWindow
         StepState.Cancelled => "已停止",
         StepState.Handled => "已处理",
         StepState.Failed => "失败",
+        StepState.Completed when step.LoopExit == LoopExitReason.Condition => "条件退出",
+        StepState.Completed when step.LoopExit == LoopExitReason.Break => "已跳出",
         _ => step.NextPin switch { "exec_true" => "True", "exec_false" => "False", _ => "完成" },
     };
 

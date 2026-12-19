@@ -60,6 +60,9 @@ internal static class KeyboardKeys
         var vk => vk
     };
 
+    internal static bool IsModifier(byte physical) =>
+        physical is 0x5B or 0x5C or >= 0xA0 and <= 0xA5;
+
     public static string? KeyError(string? input) => string.IsNullOrWhiteSpace(input) || Canonical(input) != null
         ? null : $"不支持的按键「{input}」，请从按键列表重新选择。";
 

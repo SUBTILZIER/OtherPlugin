@@ -1,6 +1,5 @@
 using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.Logging;
-using DrawingPoint = System.Drawing.Point;
 
 namespace AutomationStudioWpf.Runtime;
 
@@ -116,6 +115,8 @@ public sealed partial class GraphRuntimeExecutor
     private static NodeExecutionResult ExecuteFunctionReturn(
         GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
     {
+        if (context.ParallelAncestors.Count != 0)
+            return NodeExecutionResult.Fatal("线程分支不能直接返回父函数。请在「全部完成」或「执行失败」后执行「函数返回」。");
         // Read while the return step owns the evaluation scope. The caller copies
         // these results, not a second random sample, when the chain has ended.
         foreach (var input in plan.Index.GetNonExecutionInputs(node.Id))
@@ -126,6 +127,7 @@ public sealed partial class GraphRuntimeExecutor
                 context.Set(node.Id, "__return_" + input.TargetPinName, value);
         }
         context.Set(node.Id, "__returned", true);
+        context.Returned = true;
         return NodeExecutionResult.Ok(string.Empty, null);
     }
 
@@ -136,9 +138,15 @@ public sealed partial class GraphRuntimeExecutor
         GraphRuntimeNode callNode,
         RuntimeContext callerContext)
     {
-        // Legacy graphs may end without an execution wire to the return node.
-        if (!childContext.TryGetRaw(returnNode.Id, "__returned", out _))
+        // Only a genuinely unwired legacy return may be evaluated implicitly.
+        // A skipped return (or one inside a fork) does not return for the caller.
+        if (!childContext.Returned)
         {
+            if (assetPlan.Connections.Any(c => c.TargetNodeId == returnNode.Id && c.TargetPinKind == PinKind.Execution))
+            {
+                if (returnNode.Parameters.Count == 0 && callNode.OutputParameters.Count == 0) return;
+                throw new PureNodeEvaluationException($"「{callNode.Title}」本次路径未执行「函数返回」。请将所有需要返回值的路径接到返回节点。");
+            }
             childContext.BeginDataEvaluation();
             ExecuteFunctionReturn(assetPlan, returnNode, childContext);
         }
@@ -262,29 +270,10 @@ public sealed partial class GraphRuntimeExecutor
         return parameter.Type switch
         {
             GraphParameterType.Boolean => bool.TryParse(value, out bool boolean) && boolean,
-            GraphParameterType.Vector2D => TryParsePoint(value, out var point) ? point : new DrawingPoint(0, 0),
             GraphParameterType.Integer or GraphParameterType.Real =>
                 GraphParameterDefinition.TryNumber(parameter.Type, value, out var number) ? number :
                     throw new PureNodeEvaluationException($"参数「{parameter.Name}」的默认数值无效。"),
             _ => value,
         };
-    }
-
-    private static bool TryParsePoint(string value, out DrawingPoint point)
-    {
-        var parts = value
-            .Trim()
-            .Trim('(', ')')
-            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length >= 2 &&
-            double.TryParse(parts[0], out double x) &&
-            double.TryParse(parts[1], out double y))
-        {
-            point = new DrawingPoint((int)Math.Round(x), (int)Math.Round(y));
-            return true;
-        }
-
-        point = default;
-        return false;
     }
 }

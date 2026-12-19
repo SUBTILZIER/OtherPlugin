@@ -25,7 +25,9 @@ public sealed class GraphParameterDefinition : ObservableObject
     public string DefaultValue
     {
         get => _defaultValue;
-        set => SetProperty(ref _defaultValue, value.Trim());
+        // Keep the serialized value independent of property assignment order.
+        // Numeric/typed parsers trim their own inputs. Text is data, not a name.
+        set => SetProperty(ref _defaultValue, value ?? string.Empty);
     }
 
     public PinKind ToPinKind() => PinFor(Type);
@@ -68,7 +70,7 @@ public sealed class GraphParameterDefinition : ObservableObject
             throw new InvalidOperationException($"函数边界不支持{VariableBinding.TypeLabel(kind)}引脚。");
 
     internal static bool UsesVariableParser(PinKind type) =>
-        ArrayKinds.IsArray(type) || type is PinKind.Rect or PinKind.Color or PinKind.DateTime or PinKind.Image or PinKind.Window;
+        ArrayKinds.IsArray(type) || type is PinKind.Vector2D or PinKind.Rect or PinKind.Color or PinKind.DateTime or PinKind.Image or PinKind.Window;
 
     public static string Label(GraphParameterType type) => type switch
     {

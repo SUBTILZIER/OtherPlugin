@@ -225,6 +225,58 @@ public sealed class VisionWorkspaceTests
     }
 
     [TestMethod]
+    [DataRow(NodeKind.FindImage)]
+    [DataRow(NodeKind.WaitImage)]
+    [DataRow(NodeKind.WaitImageDisappear)]
+    public void ALinkedRegionNeverFallsBackToTheFullDesktop(NodeKind kind)
+    {
+        var host = new StubDevice
+        {
+            Response = kind == NodeKind.WaitImageDisappear ? """{"found":false,"score":0,"matches":[]}"""
+                : """{"found":true,"score":1,"matches":[{"centerX":7,"centerY":9}]}"""
+        };
+        string path = typeof(VisionWorkspaceTests).Assembly.Location;
+        var node = kind == NodeKind.FindImage
+            ? NodeSerializer.ToRuntimeNode(new FindImageNodeViewModel("image")
+            { ImagePath = path, SourceMode = ImageSearchSourceMode.ManualImage, SourceImagePath = path })
+            : GraphRuntimeNode.ForCommon("image","等待",kind,path,"ManualImage",path,1000,30,70,0,false);
+        using var context = new RuntimeContext();
+        var plan = new GraphExecutionPlan([node],[new("rect","value",PinKind.Rect,node.Id,WaitInputs.Region,PinKind.Rect)]);
+        var request = new NodeExecutionRequest(plan,node,context,".",host.Adapters,default);
+        INodeExecutor executor = kind == NodeKind.FindImage ? new FindImageNodeExecutor() : new CommonNodeExecutor(kind);
+        Assert.ThrowsExactly<PureNodeEvaluationException>(()=>executor.Execute(request));
+        context.Set("rect","value",new System.Drawing.Rectangle(2,4,0,3));
+        Assert.ThrowsExactly<PureNodeEvaluationException>(()=>executor.Execute(request));
+        Assert.AreEqual(0,host.Threshold);
+        var region = new System.Drawing.Rectangle(-80,9,320,140);
+        context.Set("rect","value",region);
+        Assert.IsTrue(executor.Execute(request).ContinueExecution);
+        Assert.AreEqual(region,host.Region);
+    }
+
+    [TestMethod]
+    public void RegionRoundTripsCanBePreviewedAndDoesNotReplaceLocalDefaults()
+    {
+        var g = new BlueprintGraph();
+        var create = g.Tool(NodeKind.MakeRect,"20","-18","80","90");
+        var find = (FindImageNodeViewModel)g.Add(NodeKind.FindImage);
+        find.RegionX = 42;
+        find.RegionWidth = find.RegionHeight = 10;
+        find.UseRegion = true;
+        g.Link(create,find,"value",WaitInputs.Region);
+        Assert.IsFalse(NodePickBinding.CanPick(find,PickPurpose.Region));
+        var preview = GraphRuntimeExecutor.PreviewImageInputs(g.Reload(),find.Id,default);
+        Assert.IsTrue(preview.UseFindImageRegion);
+        Assert.AreEqual(-18d,preview.FindImageRegionY);
+        Assert.AreEqual(80d,preview.FindImageRegionWidth);
+        Assert.AreEqual(42d,find.RegionX);
+        g.Canvas.ClearConnectionsForPin(find.FindPin(WaitInputs.Region)!);
+        g.Canvas.UpdatePinConnectionStates();
+        Assert.IsTrue(NodePickBinding.CanPick(find,PickPurpose.Region));
+        Assert.AreEqual(42d,GraphRuntimeExecutor.PreviewImageInputs(g.Reload(),find.Id,default).FindImageRegionX);
+    }
+
+    [TestMethod]
     public void WindowWaitResolvesTimingBeforeCallingAdapterAndValidatesFloor()
     {
         var host = new StubDevice();
@@ -426,6 +478,7 @@ public sealed class VisionWorkspaceTests
         public List<Point> Moves { get; } = [];
         public int ClickCount { get; private set; }
         public int Threshold { get; private set; }
+        public System.Drawing.Rectangle? Region { get; private set; }
         public (int Timeout, int Interval)? Poll { get; private set; }
         public TimeSpan Timeout { get; private set; }
         public void MoveTo(Point point) => Moves.Add(point);
@@ -455,7 +508,11 @@ public sealed class VisionWorkspaceTests
         public PythonScriptResult RunJsonScript(string scriptPath, object payload, TimeSpan timeout, CancellationToken ct)
         {
             Timeout = timeout;
-            Threshold = JsonSerializer.SerializeToElement(payload).GetProperty("threshold_percent").GetInt32();
+            var json = JsonSerializer.SerializeToElement(payload);
+            Threshold = json.GetProperty("threshold_percent").GetInt32();
+            if (json.TryGetProperty("use_region",out var use) && use.GetBoolean())
+                Region = new((int)json.GetProperty("region_x").GetDouble(),(int)json.GetProperty("region_y").GetDouble(),
+                    (int)json.GetProperty("region_width").GetDouble(),(int)json.GetProperty("region_height").GetDouble());
             return new(true, 0, Response, "", "");
         }
     }

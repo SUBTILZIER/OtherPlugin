@@ -49,6 +49,7 @@ internal sealed class GraphNodeSnapshot
 {
     private readonly NodeFileModel _model;
     public bool Disabled => _model.Disabled;
+    internal bool PotentialContinuousInput => ContinuousInputs.Candidate(_model);
 
     public GraphNodeSnapshot(NodeFileModel model)
     {

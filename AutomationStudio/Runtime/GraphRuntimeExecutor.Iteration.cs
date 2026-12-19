@@ -18,12 +18,15 @@ public sealed partial class GraphRuntimeExecutor
         context.EnterLoop(node.Id);
         try
         {
-            return node.NodeKind switch
+            var outcome = node.NodeKind switch
             {
                 NodeKind.ForLoop => ExecuteForLoopNode(plan, node, context, directory, assets, state, ct),
                 NodeKind.WhileLoop => ExecuteWhileLoopNode(plan, node, context, directory, assets, state, ct),
                 _ => ExecuteIndexedLoop(plan, node, context, directory, assets, state, ct)
             };
+            if (outcome.NextPinName == "exec_completed" && outcome.LoopExit is { } reason)
+                context.Set(node.Id, IterationCatalog.ConditionExit, reason == LoopExitReason.Condition);
+            return outcome;
         }
         catch (FormatException e) { return NodeExecutionResult.Fatal($"「{node.Title}」{e.Message}"); }
         finally
@@ -62,10 +65,30 @@ public sealed partial class GraphRuntimeExecutor
 
     private static bool ConsumeBreak(RuntimeContext context)
     {
-        bool stop = context.LoopSignal == NodeKind.LoopBreak;
+        bool stop = context.LoopSignal == NodeKind.LoopBreak || context.Returned;
         context.LoopSignal = null;
         return stop;
     }
+
+    private static NodeExecutionResult FinishLoop(GraphRuntimeNode loop, int completed, LoopExitReason reason)
+    {
+        // The guard is checked *before* a body. A successful check is not an
+        // executed pass and shouldn't become a synthetic execution step.
+        string cause = reason switch
+        {
+            LoopExitReason.Condition => $"第 {completed + 1} 次检查结束条件为真",
+            LoopExitReason.Break => "执行跳出循环",
+            LoopExitReason.Return => "函数返回",
+            _ when loop.NodeKind == NodeKind.ForEachLoop => "数组遍历完成",
+            _ when loop.NodeKind == NodeKind.ForRange => "范围遍历完成",
+            _ => "达到设定次数"
+        };
+        return NodeExecutionResult.Ok($"{cause} · 循环体执行 {completed} 次",
+            reason == LoopExitReason.Return ? null : "exec_completed") with { LoopExit = reason };
+    }
+
+    private static NodeExecutionResult InterruptedLoop(GraphRuntimeNode node, int completed, RuntimeContext context) =>
+        FinishLoop(node, completed, context.Returned ? LoopExitReason.Return : LoopExitReason.Break);
 
     private static (ArrayValue? Values, int First, int Step, int Count) ResolveLoop(
         GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
@@ -106,15 +129,12 @@ public sealed partial class GraphRuntimeExecutor
         if (plan.Index.GetNode(id) is not { NodeKind: NodeKind.ForEachLoop or NodeKind.ForRange } node)
             throw new InvalidOperationException("请选择范围循环或遍历数组节点。");
         using var context = CreateRuntimeContext();
-        bool defaults = false;
-        foreach (var input in plan.Index.GetNonExecutionInputs(node.Id))
-        {
-            if (input.TargetPinName == "end_condition") continue;
-            PreviewRoot(plan, input.SourceNodeId, token, context, out bool initial);
-            defaults |= initial;
-        }
+        token.ThrowIfCancellationRequested();
+        if (plan.Index.GetNonExecutionInputs(node.Id).FirstOrDefault(i => i.TargetPinName != "end_condition") is { } input)
+            PreviewRoot(plan, input.SourceNodeId, token, context);
         context.BeginDataEvaluation();
         var (array, first, step, count) = ResolveLoop(plan, node, context);
+        bool defaults = context.UsedInitialVariable;
         bool condition = plan.Index.HasInputConnection(id, "end_condition");
         if (!condition && node.ConditionValue) return "结束条件为真，执行 0 次。";
         if (count == 0) return "0 次 · 直接进入「完成」";
@@ -133,7 +153,6 @@ public sealed partial class GraphRuntimeExecutor
     {
         var (array, first, step, count) = ResolveLoop(plan, node, context);
         int completed = 0;
-        bool interrupted = false;
         context.Set(node.Id, "count", 0);
         for (int i = 0; i < count; i++)
         {
@@ -142,15 +161,14 @@ public sealed partial class GraphRuntimeExecutor
             if (ShouldExitLoop(plan, node, context, index, i == 0 ? null : (int)(index - (long)step),
                     array?[i], i == 0 ? null : array?[i - 1]))
             {
-                interrupted = true;
-                break;
+                return FinishLoop(node, completed, LoopExitReason.Condition);
             }
 
             context.Set(node.Id, "count", ++completed);
             var body = ExecuteChain(plan, node.Id, "exec_loop_body", context, directory, assets, state, ct, out _);
             if (!body.ContinueExecution) return NodeExecutionResult.Fatal(body.Message);
-            if (ConsumeBreak(context)) { interrupted = true; break; }
+            if (ConsumeBreak(context)) return InterruptedLoop(node, completed, context);
         }
-        return NodeExecutionResult.Ok($"{(interrupted ? "提前结束" : "循环完成")}：{completed} 次", "exec_completed");
+        return FinishLoop(node, completed, LoopExitReason.Exhausted);
     }
 }

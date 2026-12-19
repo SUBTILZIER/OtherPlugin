@@ -103,6 +103,8 @@ internal sealed partial class FinalCodePreviewGenerator
             NodeKind.FindImage or NodeKind.WaitImage or NodeKind.WaitImageDisappear => DescribeImageNode(plan, node, state),
             NodeKind.ShowMessage => $"show_message({ResolveStringInputExpression(plan, node, "text", node.Text ?? string.Empty, state)})",
             NodeKind.SaveScreenshot => $"save_screenshot({ResolveStringInputExpression(plan, node, "path", node.Text ?? string.Empty, state)})",
+            NodeKind.Increment or NodeKind.Decrement when node.Variable is { } counter =>
+                $"{(node.NodeKind == NodeKind.Increment ? "++" : "--")}{counter.Scope}.{counter.Name}",
             NodeKind.SetVariable when node.Variable is { } variable =>
                 $"{variable.Scope}.{variable.Name} = {ResolveValueExpression(plan, node, "input",
                     ArrayKinds.IsArray(variable.Type) || variable.Type is PinKind.Integer or PinKind.Float or PinKind.Boolean ? variable.Literal : Quote(variable.Literal), state)}",
@@ -137,7 +139,10 @@ internal sealed partial class FinalCodePreviewGenerator
         int fallback = GraphCore.WaitInputs.ThresholdOrDefault(wait ? node.Number3 : node.SimilarityThresholdPercent);
         string timing = wait ? ", " + WaitOptions(plan, node, state) : "";
         string threshold = ResolveValueExpression(plan, node, GraphCore.WaitInputs.Threshold, fallback.ToString(), state);
-        return $"{operation}(target: {target}, source: {source}{timing}, threshold_percent: {threshold})";
+        string region = plan.Index.HasInputConnection(node.Id, GraphCore.WaitInputs.Region)
+            ? ", region: " + ResolveValueExpression(plan, node, GraphCore.WaitInputs.Region, "none", state)
+            : node.UseFindImageRegion ? FormattableString.Invariant($", region: ({node.FindImageRegionX}, {node.FindImageRegionY}, {node.FindImageRegionWidth}, {node.FindImageRegionHeight})") : "";
+        return $"{operation}(target: {target}, source: {source}{timing}, threshold_percent: {threshold}{region})";
     }
 
     private static string NormalizeCompareOp(string? op) => GraphCore.ValueComparison.Resolve(op).Symbol;
@@ -188,20 +193,11 @@ internal sealed partial class FinalCodePreviewGenerator
 
     private static string Quote(string value) => $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n")}\"";
 
-    private static string FormatPoint(double x, double y) => FormattableString.Invariant($"({x:0.##}, {y:0.##})");
+    private static string FormatPoint(double x, double y) => GraphCore.PixelCoordinates.TryCreate(x, y, out var point)
+        ? RuntimeContext.FormatValue(point) : throw new InvalidOperationException(GraphCore.PixelCoordinates.Error);
 
-    private static string FormatVectorDefault(string value)
-    {
-        var parts = value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length >= 2 &&
-            double.TryParse(parts[0], out double x) &&
-            double.TryParse(parts[1], out double y))
-        {
-            return FormatPoint(x, y);
-        }
-
-        return string.IsNullOrWhiteSpace(value) ? "(0, 0)" : value;
-    }
+    private static string FormatVectorDefault(string value) => GraphCore.PixelCoordinates.TryParse(value, out var point)
+        ? RuntimeContext.FormatValue(point) : throw new InvalidOperationException(GraphCore.PixelCoordinates.Error);
 
     private static void AppendLine(StringBuilder builder, string line) => builder.AppendLine(line);
 

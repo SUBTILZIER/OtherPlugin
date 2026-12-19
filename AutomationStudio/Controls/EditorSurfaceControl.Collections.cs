@@ -167,12 +167,13 @@ public partial class EditorSurfaceControl
         var menu = NewMenu(button);
         foreach (var b in AvailableVariables())
         {
+            if (current.IsStep && b.Type is not (PinKind.Integer or PinKind.Float)) continue;
             bool compatible = current.CanChangeType || b.Type == current.Binding.Type;
             var option = Option(menu, $"{b.Name}    ·    {b.ScopeLabel} / {VariableBinding.TypeLabel(b.Type)}", () =>
             {
                 if (!CanEditVariables || ctx != SurfaceContext || _displayed != current ||
                     (current.Binding.Type != b.Type && !current.CanChangeType)) return;
-                var next = current.IsWrite && current.Binding.Type == b.Type ? b with { Literal = current.Binding.Literal } : b;
+                var next = current.NodeKind == NodeKind.SetVariable && current.Binding.Type == b.Type ? b with { Literal = current.Binding.Literal } : b;
                 ctx.CommandService.Execute("切换变量引用", () =>
                 {
                     current.Binding = next;
@@ -198,6 +199,17 @@ public partial class EditorSurfaceControl
         var graph = Session.EditorService;
         var definition = DefinitionFor(binding);
         var current = definition ?? binding;
+        if (current.Type is PinKind.Integer or PinKind.Float)
+        {
+            void Step(NodeKind kind)
+            {
+                if (ctx != SurfaceContext || !CanEditVariables) return;
+                var point = ctx.ViewportToGraph(new System.Windows.Point(GraphViewport.ActualWidth / 2, GraphViewport.ActualHeight / 2));
+                AddVariable(current, true, point, operation:kind);
+            }
+            Option(menu, "++    自增并写回", () => Step(NodeKind.Increment));
+            Option(menu, "−−    自减并写回", () => Step(NodeKind.Decrement));
+        }
         bool canManage = current.Scope != VariableScope.Script || IsMain;
         Option(menu, !canManage ? "前往主事件图编辑" : definition is null ? "将此引用定义为变量…" : "编辑变量与初始值",
             () => OpenVariableDefinition(current), canManage || Session.GraphListItems.Any(g => g.EntryRole == GraphEntryRole.MainEvent));

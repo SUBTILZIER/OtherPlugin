@@ -4,6 +4,11 @@ namespace AutomationStudioWpf.Graph;
 
 public static class NodeTraits
 {
+    internal static bool IsRandomSource(NodeKind kind) =>
+        NumericCatalog.Find(kind)?.Randomized == true ||
+        kind is NodeKind.RandomBoolean or NodeKind.ArrayRandom or NodeKind.ArrayRandomText
+            or NodeKind.ArrayRandomPoint or NodeKind.ArrayShuffle;
+
     public static bool IsPure(NodeKind kind) =>
         NodeDescriptorCatalog.TryGet(kind, out var descriptor) && descriptor.IsPure;
 

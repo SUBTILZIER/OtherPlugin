@@ -199,8 +199,8 @@ internal sealed class ScriptRunForm
             // contents rather than replacing the instances on refresh/reset.
             data.Start.CopyKey(_keys.StartHotkey);
             data.Stop.CopyKey(_keys.StopHotkey);
-            _startLabel.Text = string.IsNullOrWhiteSpace(data.Start.Key) ? "无" : data.Start.Key;
-            _stopLabel.Text = string.IsNullOrWhiteSpace(data.Stop.Key) ? "无" : data.Stop.Key;
+            _startLabel.Text = _keys.StartHotkey.DisplayKey();
+            _stopLabel.Text = _keys.StopHotkey.DisplayKey();
         }
         finally { _loading = false; }
     }

@@ -62,13 +62,18 @@ public sealed class RuntimeAdapters
 
     internal void ReleaseAllInputs()
     {
-        if (Keyboard is IExecutionScopedInputAdapter scopedKeyboard)
-            scopedKeyboard.ReleaseAllExecutions();
-        else
-            Keyboard.ReleaseAllKeys();
-
-        if (Mouse is IExecutionScopedInputAdapter scopedMouse)
-            scopedMouse.ReleaseAllExecutions();
+        try
+        {
+            if (Keyboard is IExecutionScopedInputAdapter scopedKeyboard)
+                scopedKeyboard.ReleaseAllExecutions();
+            else
+                Keyboard.ReleaseAllKeys();
+        }
+        finally
+        {
+            if (Mouse is IExecutionScopedInputAdapter scopedMouse)
+                scopedMouse.ReleaseAllExecutions();
+        }
     }
 
     private sealed class ExecutionInputScope(
@@ -89,12 +94,15 @@ public sealed class RuntimeAdapters
             {
                 if (keyboard is IExecutionScopedInputAdapter scopedKeyboard)
                     scopedKeyboard.ReleaseExecution(executionId);
-                if (mouse is IExecutionScopedInputAdapter scopedMouse)
-                    scopedMouse.ReleaseExecution(executionId);
             }
             finally
             {
-                scope.Dispose();
+                try
+                {
+                    if (mouse is IExecutionScopedInputAdapter scopedMouse)
+                        scopedMouse.ReleaseExecution(executionId);
+                }
+                finally { scope.Dispose(); }
             }
         }
     }

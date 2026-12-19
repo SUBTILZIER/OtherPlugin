@@ -225,6 +225,9 @@ internal static partial class Program
             p.Show();
             Idle(window);
             Require(p.IsVisible, $"Picker closed before pickup; anchor={anchor.IsVisible}, owner={window.IsVisible}");
+            Require(!System.Windows.Input.InputMethod.GetIsInputMethodEnabled(p.Plane) &&
+                !System.Windows.Input.InputMethod.GetIsInputMethodEnabled(p.HexBox), "Picker commands or HEX can enter IME composition");
+            Require(!Press(p.HexBox, System.Windows.Input.Key.I), "HEX editing activated the picker");
             return p;
         }
         void WaitFor(Task task, string phase)

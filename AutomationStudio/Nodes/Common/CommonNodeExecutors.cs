@@ -72,6 +72,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         var (timeoutMs, intervalMs) = ReadWaitInputs(request);
         int threshold = NumericEvaluator.ReadWhole(request.Plan, request.Node, request.Context, WaitInputs.Threshold,
             WaitInputs.ThresholdOrDefault(request.Node.Number3), 1, 100, round: true);
+        Rectangle? region = ImageInputs.Region(request.Plan,request.Node,request.Context);
         var clock = Stopwatch.StartNew();
         double bestScore = 0;
         int attempt = 0;
@@ -84,7 +85,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
             attempt++;
             long remaining = timeoutMs == 0 ? 30000 : timeoutMs - (clock.ElapsedMilliseconds);
             if (remaining <= 0) break;
-            var match = RunFindImage(request, imagePath, sourceMode, sourcePath, threshold,
+            var match = RunFindImage(request, imagePath, sourceMode, sourcePath, threshold, region,
                 TimeSpan.FromMilliseconds(Math.Min(30000, remaining)));
             request.CancellationToken.ThrowIfCancellationRequested();
             if (timeoutMs != 0 && (clock.ElapsedMilliseconds >= timeoutMs || match.TimedOut && remaining <= 30000)) break;
@@ -374,6 +375,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         ImageSearchSourceMode sourceMode,
         string sourcePath,
         int threshold,
+        Rectangle? region,
         TimeSpan timeout)
     {
         string scriptPath = Path.Combine(AppContext.BaseDirectory, "Python", "find_image.py");
@@ -385,6 +387,11 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
                 source_mode = sourceMode.ToString(),
                 source_image_path = sourcePath,
                 threshold_percent = threshold,
+                use_region = region.HasValue,
+                region_x = region?.X ?? 0,
+                region_y = region?.Y ?? 0,
+                region_width = region?.Width ?? 0,
+                region_height = region?.Height ?? 0,
             },
             timeout,
             request.CancellationToken);

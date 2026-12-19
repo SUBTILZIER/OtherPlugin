@@ -463,6 +463,18 @@ public partial class EditorSurfaceControl
         if (_editArgument is not { } arg) return SurfaceContext.InspectorController.ApplyInline(node, QuickValueBox.Text);
         if (node is NumberNodeViewModel number) return CommitQuickArgument(number, arg);
         if (node is ValueToolNodeViewModel tool) return CommitToolArgument(tool, arg);
+        if (node is FlowNodeViewModel flow)
+        {
+            if (flow.FindPin(arg)?.HasConnection != false) return NotEditable;
+            string text = QuickValueBox.Text;
+            if (flow.Fields.First(f => f.Name == arg).Number is { } spec)
+            {
+                if (!int.TryParse(text, out int n)) return "请输入 32 位整数。";
+                if (spec.Check(n) is { } error) return error;
+                text = n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            return SurfaceContext.InspectorController.ApplyExternal(flow, () => flow.SetDefault(arg,text)) ? null : NotEditable;
+        }
         if (node is not IterationNodeViewModel range || range.FindPin(arg)?.HasConnection != false) return NotEditable;
         if (!int.TryParse(QuickValueBox.Text, out int value)) return "请输入整数。";
         if (arg == "step" && value == 0) return "步长不能为 0。";

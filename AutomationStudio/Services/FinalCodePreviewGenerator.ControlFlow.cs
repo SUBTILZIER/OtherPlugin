@@ -52,6 +52,9 @@ internal sealed partial class FinalCodePreviewGenerator
                 }
                 switch (node.NodeKind)
                 {
+                    case var k when GraphCore.FlowCatalog.Find(k) is { } flow:
+                        if (!EmitFlow(plan,scopeKey,node,flow,connection.TargetPinName,builder,state,depth,stack)) return;
+                        break;
                     case NodeKind.Reroute:
                         sourcePinName = "out";
                         continue;
@@ -110,6 +113,64 @@ internal sealed partial class FinalCodePreviewGenerator
         finally { foreach (var key in entered) stack.Remove(key); }
     }
 
+    private bool EmitFlow(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node, GraphCore.FlowSpec spec,
+        string entry, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
+    {
+        var fields = spec.Defaults(node.ValueInputs);
+        string name = OutputReference(node);
+        string Argument(GraphCore.FlowField f)
+        {
+            string raw = fields[f.Name];
+            string value = f.Type == PinKind.String ? Quote(raw) : f.Type == PinKind.Boolean ? raw.ToLowerInvariant() : raw;
+            return f.Wired ? ResolveValueExpression(plan,node,f.Name,value,state) : value;
+        }
+        void Line(string value) => EmitLine(builder,state,depth,value);
+        void Sub(string key, string label)
+        {
+            EmitLine(builder,state,depth+1,label + " {");
+            EmitChain(plan,scopeKey,node,key,builder,state,depth+2,stack);
+            EmitLine(builder,state,depth+1,"}");
+        }
+        if (entry != "exec_in")
+        {
+            Line($"{name}.{entry.Replace("exec_", "")}();");
+            return false;
+        }
+        string args = string.Join(", ",spec.Settings.Select(f => $"{f.Name}: {Argument(f)}"));
+        var count = spec.Count(fields);
+        if (node.NodeKind == NodeKind.Sequence || spec.IsSwitch || node.NodeKind == NodeKind.MultiGate)
+        {
+            Line($"{name} = {spec.TypeKey}({args}) {{");
+            for (int i = 0; i < count && state.LineCount < MaxLines; i++)
+            {
+                string label = node.NodeKind switch
+                {
+                    NodeKind.SwitchString => "case " + Quote(fields[GraphCore.FlowSpec.Case(i)]),
+                    NodeKind.SwitchInteger => "case " + fields[GraphCore.FlowSpec.Case(i)],
+                    NodeKind.Sequence => $"then {i+1}",
+                    _ => $"case {i}"
+                };
+                Sub(GraphCore.FlowSpec.Path(i), label);
+            }
+            if (spec.IsSwitch) Sub("exec_default","default");
+            Line("}");
+            return node.NodeKind == NodeKind.Sequence;
+        }
+        Line($"{name} = {spec.TypeKey}({args});");
+        if (node.NodeKind == NodeKind.FlipFlop)
+        {
+            Sub("exec_a",$"if ({name}.is_a)");
+            Sub("exec_b","else");
+        }
+        else if (node.NodeKind == NodeKind.WaitUntil)
+        {
+            Sub("exec_out",$"if ({name}.result)");
+            Sub("exec_timeout","else # timeout");
+        }
+        else Sub("exec_out",$"if ({name}.passed)");
+        return false;
+    }
+
     private void EmitIf(GraphExecutionPlan plan, string scopeKey, GraphRuntimeNode node, StringBuilder builder, GenerationState state, int depth, HashSet<string> stack)
     {
         EmitLine(builder, state, depth, $"if ({ResolveValueExpression(plan, node, "condition", node.ConditionValue ? "true" : "false", state)}) {{");
@@ -136,12 +197,13 @@ internal sealed partial class FinalCodePreviewGenerator
             source = $"{output}.index in range_inclusive({string.Join(", ", bounds)})";
         }
         EmitLine(builder, state, depth, $"{output}.count = 0;");
+        EmitLine(builder, state, depth, $"{output}.condition_exit = false;");
         EmitLine(builder, state, depth, $"for ({source}) {{");
         state.Locals.Clear();
         if (node.ConditionValue || plan.Index.HasInputConnection(node.Id, "end_condition"))
         {
             string stop = ResolveValueExpression(plan, node, "end_condition", node.ConditionValue ? "true" : "false", state);
-            EmitLine(builder, state, depth + 1, $"if ({stop}) break;");
+            EmitLine(builder, state, depth + 1, $"if ({stop}) {{ {output}.condition_exit = true; break; }}");
         }
         EmitLine(builder, state, depth + 1, $"{output}.count++;");
         EmitChain(plan, scopeKey, node, "exec_loop_body", builder, state, depth + 1, stack);
@@ -153,7 +215,10 @@ internal sealed partial class FinalCodePreviewGenerator
         string endCondition = ResolveValueExpression(plan, node, "end_condition", node.ConditionValue ? "true" : "false", state);
         state.Locals.Clear(); // Loop count is sampled at entry, condition on each iteration.
         string count = ResolveValueExpression(plan, node, "loop_count", node.LoopCount.ToString(), state);
-        EmitLine(builder, state, depth, $"for ({OutputReference(node)}.index in range({count}); end_condition = {endCondition}) {{");
+        var output = OutputReference(node);
+        EmitLine(builder, state, depth, $"{output}.condition_exit = false;");
+        EmitLine(builder, state, depth, $"for ({output}.index in range({count})) {{");
+        EmitLine(builder, state, depth + 1, $"if ({endCondition}) {{ {output}.condition_exit = true; break; }}");
         EmitChain(plan, scopeKey, node, "exec_loop_body", builder, state, depth + 1, stack);
         EmitLine(builder, state, depth, "}");
     }
@@ -164,7 +229,10 @@ internal sealed partial class FinalCodePreviewGenerator
         state.Locals.Clear();
         string limit = node.WhileLoopMode == WhileLoopMode.Infinite ? "infinite" :
             ResolveValueExpression(plan, node, "max_iterations", (node.MaxIterations > 0 ? node.MaxIterations : 10000).ToString(), state);
-        EmitLine(builder, state, depth, $"while (!({condition}); max_iterations = {limit}) {{");
+        var output = OutputReference(node);
+        EmitLine(builder, state, depth, $"{output}.condition_exit = false;");
+        EmitLine(builder, state, depth, $"while (true; max_iterations = {limit}) {{");
+        EmitLine(builder, state, depth + 1, $"if ({condition}) {{ {output}.condition_exit = true; break; }}");
         EmitChain(plan, scopeKey, node, "exec_loop_body", builder, state, depth + 1, stack);
         EmitLine(builder, state, depth, "}");
     }

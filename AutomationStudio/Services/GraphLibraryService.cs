@@ -141,13 +141,19 @@ public sealed class ScriptHotkeySettings
         TriggerWindowMs = TriggerWindowMs,
     };
 
-    public override string ToString()
-    {
-        if (!IsConfigured)
-            return "未设置";
+    public string DisplayKey() => string.IsNullOrWhiteSpace(Key) ? "无" :
+        InputKind == ScriptHotkeyInputKind.Mouse ? Key switch
+        {
+            "Left" => "鼠标左键", "Right" => "鼠标右键", "Middle" => "鼠标中键",
+            "WheelForward" => "滚轮上滚", "WheelBackward" => "滚轮下滚",
+            "XButton1" => "鼠标侧键 1", "XButton2" => "鼠标侧键 2", _ => $"鼠标 {Key}"
+        } : Key switch
+        {
+            "Left" => "键盘 ←", "Right" => "键盘 →", "Up" => "键盘 ↑", "Down" => "键盘 ↓", _ => Key
+        };
 
-        return PressCount <= 1 ? Key : $"{Key} x{PressCount}";
-    }
+    public override string ToString() => !IsConfigured ? "未设置" :
+        PressCount <= 1 ? DisplayKey() : $"{DisplayKey()} x{PressCount}";
 }
 
 public sealed class ScriptRunSettings

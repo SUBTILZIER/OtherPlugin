@@ -37,7 +37,8 @@ public sealed record VariableBinding(
     public static string Default(PinKind type) => type switch
     {
         PinKind.Boolean => "False",
-        PinKind.Integer or PinKind.Float => "0",
+        PinKind.Integer => "0",
+        PinKind.Float => "0.0",
         PinKind.Vector2D => "0,0",
         PinKind.Color => "#FFFFFF",
         PinKind.Rect => "0,0,100,100",
@@ -60,12 +61,16 @@ public sealed class VariableNodeViewModel : NodeBaseViewModel
         ? _arrayHint ??= Runtime.ArrayValue.Guess(Binding.Literal) : Binding.Type;
 
     public VariableNodeViewModel(string id, NodeKind kind, VariableBinding? binding = null)
-        : base(id, kind == NodeKind.SetVariable ? "设置变量" : "读取变量")
+        : base(id, kind switch
+        {
+            NodeKind.Increment => "变量自增", NodeKind.Decrement => "变量自减",
+            NodeKind.SetVariable => "设置变量", _ => "读取变量"
+        })
     {
-        if (kind is not (NodeKind.GetVariable or NodeKind.SetVariable))
+        if (kind is not (NodeKind.GetVariable or NodeKind.SetVariable or NodeKind.Increment or NodeKind.Decrement))
             throw new ArgumentOutOfRangeException(nameof(kind));
         NodeKind = kind;
-        _binding = Normalize(binding ?? new());
+        _binding = Normalize(binding ?? (IsStep ? new("计数", Type:PinKind.Integer, Literal:"0") : new()));
         if (IsWrite)
         {
             AddInput("exec_in", "", PinKind.Execution);
@@ -76,12 +81,13 @@ public sealed class VariableNodeViewModel : NodeBaseViewModel
     }
 
     public override NodeKind NodeKind { get; }
-    public override string NodeTypeKey => IsWrite ? "variable_write" : "variable_read";
-    public bool IsWrite => NodeKind == NodeKind.SetVariable;
+    public override string NodeTypeKey => GraphCore.NodeDescriptorCatalog.Get(NodeKind).TypeKey;
+    public bool IsWrite => NodeKind != NodeKind.GetVariable;
+    public bool IsStep => NodeKind is NodeKind.Increment or NodeKind.Decrement;
     // The same geometry drives rendering, preview, marquee selection, and
     // connection routing before WPF reports the first measured pin anchors.
     public override double Width => IsWrite ? 222 : 200;
-    public override double Height => IsWrite ? 90 : 40;
+    public override double Height => IsStep ? base.Height : IsWrite ? 90 : 40;
     public string VariableLabel => string.IsNullOrWhiteSpace(Binding.Name) ? "未命名变量" : Binding.Name;
 
     internal void CenterAt(System.Windows.Point center)
@@ -92,6 +98,7 @@ public sealed class VariableNodeViewModel : NodeBaseViewModel
 
     public override System.Windows.Point GetPinAnchor(PinViewModel pin)
     {
+        if (IsStep) return base.GetPinAnchor(pin);
         if (pin.AnchorPoint != default) return pin.AnchorPoint;
         double x = pin.IsInput ? PinAnchorInset : Width - PinAnchorInset;
         double y = IsWrite ? 46 + (pin.IsExecution ? 0 : PinViewModel.PinRowHeight) : Height / 2;
@@ -122,15 +129,16 @@ public sealed class VariableNodeViewModel : NodeBaseViewModel
     public override void RefreshDescription()
     {
         string name = Binding.Name.Length > 11 ? Binding.Name[..10] + "…" : Binding.Name;
-        Description = $"{name}\n{Binding.ScopeLabel} · {VariableBinding.TypeLabel(Binding.Type)}";
+        Description = $"{name}" + (IsStep ? NodeKind == NodeKind.Increment ? "  ++" : "  --" : "")
+            + $"\n{Binding.ScopeLabel} · {VariableBinding.TypeLabel(Binding.Type)}";
     }
 
     private void MakeValuePins()
     {
         RemoveInput("input");
         RemoveOutput("value");
-        if (IsWrite) AddInput("input", "新值", _binding.Type);
-        AddOutput("value", "值", _binding.Type);
+        if (NodeKind == NodeKind.SetVariable) AddInput("input", "新值", _binding.Type);
+        AddOutput("value", IsStep ? "新值" : "值", _binding.Type);
     }
 
     private static VariableBinding Normalize(VariableBinding binding)

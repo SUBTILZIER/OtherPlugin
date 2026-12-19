@@ -14,8 +14,8 @@ public sealed class LearningCenterTests
     [TestMethod]
     public void HandbookAndCasesHaveWorkingReferences()
     {
-        Assert.HasCount(16, Handbook.Chapters);
-        Assert.HasCount(26, Lessons.All);
+        Assert.HasCount(24, Handbook.Chapters);
+        Assert.HasCount(43, Lessons.All);
         Assert.HasCount(24, typeof(Lessons).Assembly.GetManifestResourceNames().Where(n => n.StartsWith("NodeMeow.Lessons.")).ToArray());
         Assert.AreEqual(Lessons.All.Length, Lessons.All.Select(l => l.AssetId).Distinct().Count());
         Assert.AreEqual(Lessons.Groups.Length, Lessons.All.Select(l => l.Group).Distinct().Count());

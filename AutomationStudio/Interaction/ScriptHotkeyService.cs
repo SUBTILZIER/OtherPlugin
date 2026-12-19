@@ -35,6 +35,8 @@ internal sealed class ScriptHotkeyService : IDisposable
     private readonly Window _owner;
     private readonly HotkeySequence _sequence;
     private readonly Func<Key, bool>? _localCommand;
+    private readonly Func<bool>? _detachedActive;
+    private readonly HashSet<int> _claimedStops = [];
     private readonly LowLevelKeyboardProc _keyboardProc;
     private readonly LowLevelMouseProc _mouseProc;
     private readonly HashSet<int> _pressedKeys = [];
@@ -46,11 +48,13 @@ internal sealed class ScriptHotkeyService : IDisposable
     private long _modalEpoch;
     private bool _disposed;
 
-    public ScriptHotkeyService(Window owner, Action<ScriptHotkeyTrigger> onTrigger, Func<Key, bool>? localCommand = null)
+    public ScriptHotkeyService(Window owner, Action<ScriptHotkeyTrigger> onTrigger, Func<Key, bool>? localCommand = null,
+        Func<bool>? detachedActive = null)
     {
         _owner = owner;
         _sequence = new HotkeySequence(onTrigger);
         _localCommand = localCommand;
+        _detachedActive = detachedActive;
         _keyboardProc = KeyboardHookCallback;
         _mouseProc = MouseHookCallback;
         _flushTimer = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher)
@@ -136,12 +140,14 @@ internal sealed class ScriptHotkeyService : IDisposable
     }
 
     // The global hook already dispatches these keys. Do not start a second, local debug action.
-    internal bool OwnsFunctionKey(Key key)
+    internal bool OwnsEditorKey(Key key, ModifierKeys modifiers, bool debugging)
     {
-        if (_disposed || _triggerSuspendCount != 0 || _keyboardHook == IntPtr.Zero ||
-            key is < Key.F1 or > Key.F24) return false;
+        if (_disposed || _triggerSuspendCount != 0 || _keyboardHook == IntPtr.Zero) return false;
+        if (_claimedStops.Contains(KeyInterop.VirtualKeyFromKey(key))) return true;
         var address = new HotkeyAddress(ScriptHotkeyInputKind.Keyboard, key.ToString());
-        return !(ComponentDispatcher.IsThreadModal && _sequence.IsStart(address)) && _sequence.Handles(address);
+        if (!_sequence.IsStart(address)) return _sequence.Handles(address);
+        return !debugging && modifiers == ModifierKeys.None && !ComponentDispatcher.IsThreadModal &&
+            _localCommand?.Invoke(key) != true;
     }
 
     internal bool IsListeningForStart(ContentAssetViewModel saved) => !_disposed && _sequence.HasStart(saved);
@@ -173,8 +179,9 @@ internal sealed class ScriptHotkeyService : IDisposable
         var key = KeyInterop.KeyFromVirtualKey(vk);
         var address = new HotkeyAddress(ScriptHotkeyInputKind.Keyboard, key.ToString());
         // Decide before posting: the local command can close the asset page.
-        if (_sequence.IsStart(address) && _owner.IsActive &&
+        if (_sequence.IsStart(address) && (_owner.IsActive || _detachedActive?.Invoke() == true) &&
             (AnotherModifierDown(vk) || _localCommand?.Invoke(key) == true)) return;
+        if (!_sequence.IsStart(address) && _sequence.Handles(address)) _claimedStops.Add(vk);
         QueuePress(address);
     }
 
@@ -191,7 +198,10 @@ internal sealed class ScriptHotkeyService : IDisposable
                     if (message is WM_KEYDOWN or WM_SYSKEYDOWN)
                         KeyDown(info.vkCode);
                     else if (message is WM_KEYUP or WM_SYSKEYUP)
+                    {
                         _pressedKeys.Remove(info.vkCode);
+                        _claimedStops.Remove(info.vkCode);
+                    }
                 }
             }
         }
@@ -299,6 +309,7 @@ internal sealed class ScriptHotkeyService : IDisposable
 
     private void UninstallKeyboardHook()
     {
+        _claimedStops.Clear();
         if (_keyboardHook == IntPtr.Zero)
             return;
 

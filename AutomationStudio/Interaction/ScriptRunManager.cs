@@ -113,7 +113,7 @@ internal sealed class ScriptRunManager : IDisposable
 
             state = new ScriptRunState(asset);
             _running[asset.Id] = state;
-            state.RunningTask = RunManagedStateAsync(state, settings);
+            state.RunningTask = RunManagedStateAsync(state, settings, fromHotkey);
         }
 
         NotifyRunningStateChanged();
@@ -190,12 +190,12 @@ internal sealed class ScriptRunManager : IDisposable
 
     public void Dispose() => BeginShutdown();
 
-    private async Task RunManagedStateAsync(ScriptRunState state, ScriptRunSettings settings)
+    private async Task RunManagedStateAsync(ScriptRunState state, ScriptRunSettings settings, bool fromHotkey)
     {
         await state.WaitForStartAsync();
         try
         {
-            await RunLoopAsync(state.Asset, settings, state.Cancellation.Token);
+            await RunLoopAsync(state.Asset, settings, state.Cancellation.Token, fromHotkey);
         }
         catch (OperationCanceledException)
         {
@@ -259,7 +259,7 @@ internal sealed class ScriptRunManager : IDisposable
         }
     }
 
-    private async Task RunLoopAsync(ContentAssetViewModel asset, ScriptRunSettings settings, CancellationToken ct)
+    private async Task RunLoopAsync(ContentAssetViewModel asset, ScriptRunSettings settings, CancellationToken ct, bool fromHotkey)
     {
         if (settings.LoopMode == ScriptLoopMode.Duration && GetDuration(settings) <= TimeSpan.Zero)
         {
@@ -273,6 +273,16 @@ internal sealed class ScriptRunManager : IDisposable
         ct.ThrowIfCancellationRequested();
         if (readModel is null)
             return;
+
+        // Recheck the exact compiled snapshot even for a queued/restarted hotkey.
+        if (fromHotkey && ContinuousInputs.NeedsStop(settings) &&
+            ContinuousInputs.Find(readModel, asset.Id) is { } input)
+        {
+            string message = ContinuousInputs.Message(asset.Name, input);
+            Logger.Warn(message);
+            PublishStatus(message);
+            return;
+        }
 
         TimeSpan duration = GetDuration(settings);
         using var durationCancellation = settings.LoopMode == ScriptLoopMode.Duration

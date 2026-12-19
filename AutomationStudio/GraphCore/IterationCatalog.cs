@@ -5,6 +5,9 @@ namespace AutomationStudioWpf.GraphCore;
 internal static class IterationCatalog
 {
     internal const int Maximum = 1_000_000;
+    internal const string ConditionExit = "condition_exit";
+    internal static readonly PinDefinition ExitPin =
+        new(ConditionExit, "条件退出", PinKind.Boolean, PinDirection.Output);
 
     internal static IReadOnlyList<NumberInput> RangeInputs { get; } =
     [
@@ -52,6 +55,7 @@ internal static class IterationCatalog
         pins.Add(new("index", "索引", PinKind.Integer, PinDirection.Output));
         pins.Add(new("exec_completed", "完成", PinKind.Execution, PinDirection.Output));
         pins.Add(new("count", "执行次数", PinKind.Integer, PinDirection.Output));
+        pins.Add(ExitPin);
         return pins;
     }
 

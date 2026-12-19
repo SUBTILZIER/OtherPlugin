@@ -54,9 +54,29 @@ internal static partial class Program
                 return 0;
             }
             Capture(window, "FirstLaunch");
+            if (args.Contains("--loops"))
+            {
+                CheckLoopSampling(window);
+                return 0;
+            }
+            if (args.Contains("--ime"))
+            {
+                CheckCanvasIme(window);
+                return 0;
+            }
+            if (args.Contains("--blueprints"))
+            {
+                CheckBlueprints(window);
+                return 0;
+            }
             if (args.Contains("--picker"))
             {
                 CheckFrozenColor(window, window, repetitions: 12);
+                return 0;
+            }
+            if (args.Contains("--hotkey-conflicts"))
+            {
+                CheckHotkeyConflicts(window);
                 return 0;
             }
             if (args.Contains("--keyboard"))

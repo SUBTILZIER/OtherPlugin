@@ -311,7 +311,8 @@ public sealed class NodeDragSelectionController
 
     public bool HandleKeyDown(WpfKeyEventArgs e)
     {
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var key = CommandInput.ForCanvas(e, _graphViewport);
+        if (key == Key.None) return false;
         var action = Router.Resolve(key, Keyboard.Modifiers, browser: false);
         if (action.HasValue && ExecuteAction(action.Value))
         {

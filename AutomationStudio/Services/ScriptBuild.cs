@@ -91,6 +91,7 @@ internal sealed class PublishedWorkspace
     {
         var rows = assets.ToArray();
         var model = GraphWorkspaceReadModel.Create(rows);
+        bool scan = rows.Any(ContinuousInputs.Candidate);
         var scripts = new Dictionary<string, ContentAssetViewModel>(StringComparer.Ordinal);
         foreach (var group in rows.Where(a => a.Kind == ContentAssetKind.Script && !a.IsPractice).GroupBy(a => a.Id, StringComparer.Ordinal))
         {
@@ -99,7 +100,8 @@ internal sealed class PublishedWorkspace
             scripts.Add(source.Id, new ContentAssetViewModel
             {
                 Id = source.Id, Name = source.Name, Kind = source.Kind, ParentFolderId = source.ParentFolderId,
-                IsScriptEnabled = source.IsScriptEnabled, RunSettings = source.RunSettings.Clone()
+                IsScriptEnabled = source.IsScriptEnabled, RunSettings = source.RunSettings.Clone(),
+                PublishedInput = scan ? ContinuousInputs.Find(model, source.Id) : null
             });
         }
         _model = model;

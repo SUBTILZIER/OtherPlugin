@@ -252,8 +252,8 @@ internal sealed class MousePickController : IDisposable
             {
                 var guard = surface.CreateLiveGuard(_owner);
                 _guards.Add(guard);
-                guard.PreviewKeyDown += (_, e) => e.Handled = HandleKey(e.Key, e.IsRepeat);
-                guard.PreviewKeyUp += (_, e) => { if (e.Key == Key.Space) { e.Handled = true; FreezeAgain(); } };
+                guard.PreviewKeyDown += (_, e) => e.Handled = HandleKey(CommandInput.ForCapture(e), e.IsRepeat);
+                guard.PreviewKeyUp += (_, e) => { if (CommandInput.ForCapture(e) == Key.Space) { e.Handled = true; FreezeAgain(); } };
                 guard.PreviewMouseRightButtonUp += (_, e) => { e.Handled = true; Stop("已退出鼠标拾取。"); };
                 guard.Closed += (_, _) => { if (IsActive && _guards.Contains(guard)) Stop(); };
             }

@@ -40,13 +40,14 @@ internal sealed class NumericInputAnalysis(GraphExecutionPlan plan)
         if (node.NodeKind == NodeKind.Reroute)
             return plan.Index.GetInputConnection(node.Id, "in") is { } wire ? Bounds(wire.SourceNodeId) : null;
         if (NumericCatalog.Find(node.NodeKind) is null) return null;
+        if (node.NodeKind == NodeKind.IntegerToFloat) return RangeOfInput("input");
         if (node.NodeKind is NodeKind.IntegerConstant or NodeKind.FloatConstant)
             return Literal(node, "literal") is { } value && double.IsFinite(value) ? new(value, value) : null;
-        if (node.NodeKind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomSteppedInteger)
+        if (node.NodeKind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomSteppedInteger or NodeKind.StreamFloat or NodeKind.StreamInteger)
         {
             if (Literal(node, "min") is not { } lo || Literal(node, "max") is not { } hi ||
                 !double.IsFinite(lo) || !double.IsFinite(hi) || lo > hi) return null;
-            if (node.NodeKind == NodeKind.RandomFloat && hi > lo) hi = Math.BitDecrement(hi);
+            if (node.NodeKind is NodeKind.RandomFloat or NodeKind.StreamFloat && hi > lo) hi = Math.BitDecrement(hi);
             if (node.NodeKind == NodeKind.RandomSteppedInteger &&
                 Literal(node, "step") is { } step && step >= 1 && double.IsFinite(step))
                 hi = lo + Math.Floor((hi - lo) / step) * step;
@@ -101,6 +102,13 @@ internal sealed class NumericInputAnalysis(GraphExecutionPlan plan)
                 Check(WaitInputs.Timeout, "超时时间", 0);
                 Check(WaitInputs.Interval, "检测间隔", WaitInputs.MinimumInterval(node.NodeKind));
                 if (node.NodeKind != NodeKind.WaitWindow) Check(WaitInputs.Threshold, "相似度阈值", 1, 100);
+                break;
+            case NodeKind.DoN:
+                Check("limit", "放行次数", 0);
+                break;
+            case NodeKind.WaitUntil:
+                Check(WaitInputs.Timeout, "超时时间", 0);
+                Check(WaitInputs.Interval, "检测间隔", 10);
                 break;
             case NodeKind.FindImage:
                 Check(WaitInputs.Threshold, "相似度阈值", 1, 100);

@@ -18,4 +18,7 @@ public interface IMouseAdapter
     }
 
     void ExecuteScroll(ScrollWheelAction action, int speed, int intervalMs, int durationMs, CancellationToken ct);
+
+    void ScrollOnce(ScrollWheelAction action, int speed, CancellationToken ct) =>
+        ExecuteScroll(action, speed, 1, 1, ct);
 }

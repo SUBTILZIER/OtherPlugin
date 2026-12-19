@@ -58,11 +58,21 @@ public static class ArrayKinds
         _ => "[1, \"文本\", true]",
     };
 
+    // TextSplit and FindImage predate typed arrays. Their wire IDs must stay
+    // readable, but unlike a legacy JSON variable their element type is known.
+    internal static PinKind Contract(NodeKind? source, string name, PinKind stored) =>
+        (source,name,stored) switch
+        {
+            (NodeKind.FindImage, "matches", PinKind.Array) => PinKind.PointArray,
+            (NodeKind.TextSplit, "value", PinKind.Array) => PinKind.StringArray,
+            _ => stored
+        };
+    internal static PinKind Contract(PinViewModel pin) => pin.IsInput ? pin.Kind :
+        Contract(pin.Owner.NodeKind,pin.Name,pin.Kind);
+
     internal static PinKind Hint(PinViewModel output) => output.Kind == PinKind.Array ? output.Owner.NodeKind switch
     {
-        NodeKind.FindImage when output.Name == "matches" => PinKind.PointArray,
-        NodeKind.TextSplit => PinKind.StringArray,
         NodeKind.GetVariable when output.Owner is VariableNodeViewModel variable => variable.ArrayHint,
-        _ => PinKind.Array
+        _ => Contract(output)
     } : output.Kind;
 }

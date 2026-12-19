@@ -53,9 +53,13 @@ public partial class EditorSurfaceControl
         FormatError.Visibility = tool.Parsed?.Error is null ? Visibility.Collapsed : Visibility.Visible;
         ValueTools.Visibility = tool.Parsed?.Error is null ? Visibility.Visible : Visibility.Collapsed;
         ToolTestButton.IsEnabled = tool.Parsed?.Error is null;
+        string? requiresRun = Session == null ? null : NumericSourceBuilder.PreviewSources(Session.EditorService,tool).RequiresRun;
+        ToolTestButton.Visibility = requiresRun == null ? Visibility.Visible : Visibility.Collapsed;
         if (tool.Parsed is not { } pattern)
         {
-            if (!ShowLastToolResult(tool)) ShowToolResult("计算预览", "只计算当前节点及相连的数据输入，不执行脚本。");
+            if (!ShowLastToolResult(tool)) ShowToolResult("计算预览", requiresRun == null
+                ? "只计算当前节点及相连的数据输入，不执行脚本。"
+                : $"输入来自「{requiresRun}」，请试跑后查看实际取值。");
             return;
         }
         FormatInsert.IsEnabled = tool.CanAddDynamicPin;
@@ -159,7 +163,7 @@ public partial class EditorSurfaceControl
         {
             if (!NumericUpDown.TryParseFinite(value, out var numeric)) return "请输入有效数字。";
             if (number.Check(numeric) is { } error) return error;
-            value = numeric.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            value = NumberText.Literal(numeric, field.Kind);
         }
         else if (field.Kind != PinKind.String)
         {

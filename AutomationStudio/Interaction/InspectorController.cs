@@ -176,6 +176,7 @@ public sealed partial class InspectorController : IDisposable
         new CommonNodeInspectorProvider(),
         new InputNodeInspectorProvider(),
         new ControlFlowInspectorProvider(),
+        new FlowInspectorProvider(),
         new NumberInspectorProvider(),
         new ValueToolInspectorProvider(),
         new WaitInspectorProvider(),
@@ -674,6 +675,9 @@ public sealed partial class InspectorController : IDisposable
                     LoadToDoNode(toDoNode);
                     break;
 
+                case FlowNodeViewModel flow:
+                    TryLoadStructuredInspector(flow);
+                    break;
                 case ValueToolNodeViewModel valueTool:
                     TryLoadStructuredInspector(valueTool);
                     break;
@@ -765,6 +769,7 @@ public sealed partial class InspectorController : IDisposable
                 if (!IsInputPinConnected(findImage, GraphCore.WaitInputs.Threshold) &&
                     int.TryParse(_findImageThresholdTextBox.Text.Trim(), out var threshold) && threshold is >= 1 and <= 100)
                     findImage.SimilarityThresholdPercent = threshold;
+                if (IsInputPinConnected(findImage, GraphCore.WaitInputs.Region)) break;
                 findImage.UseRegion = _findImageUseRegionCheckBox.IsChecked == true;
                 if (TryFinite(_findImageRegionXTextBox.Text.Trim(), out var regionX))
                     findImage.RegionX = regionX;
@@ -784,7 +789,7 @@ public sealed partial class InspectorController : IDisposable
                 if (TryFinite(_mousePositionYTextBox.Text.Trim(), out var y))
                     mouseNode.PositionY = y;
                 if (int.TryParse(_mouseTriggerCountTextBox.Text.Trim(), out var mouseCount))
-                    mouseNode.TriggerCount = Math.Max(0, mouseCount);
+                    mouseNode.TriggerCount = mouseCount;
                 if (int.TryParse(_mouseTriggerIntervalTextBox.Text.Trim(), out var mouseInterval))
                     mouseNode.TriggerIntervalMs = Math.Max(1, mouseInterval);
                 break;
@@ -799,7 +804,7 @@ public sealed partial class InspectorController : IDisposable
                 if (_keyboardKeyComboBox.SelectedItem is WpfComboBoxItem keyItem && keyItem.Tag is string keyStr)
                     keyboardNode.Key = keyStr;
                 if (int.TryParse(_keyboardTriggerCountTextBox.Text.Trim(), out var keyboardCount))
-                    keyboardNode.TriggerCount = Math.Max(0, keyboardCount);
+                    keyboardNode.TriggerCount = keyboardCount;
                 if (int.TryParse(_keyboardTriggerIntervalTextBox.Text.Trim(), out var keyboardInterval))
                     keyboardNode.TriggerIntervalMs = Math.Max(1, keyboardInterval);
                 break;
@@ -813,7 +818,7 @@ public sealed partial class InspectorController : IDisposable
                     _ => PressReleaseMode.Click,
                 };
                 if (int.TryParse(_keyChordTriggerCountTextBox.Text.Trim(), out var keyChordCount))
-                    keyChordNode.TriggerCount = Math.Max(0, keyChordCount);
+                    keyChordNode.TriggerCount = keyChordCount;
                 if (int.TryParse(_keyChordTriggerIntervalTextBox.Text.Trim(), out var keyChordInterval))
                     keyChordNode.TriggerIntervalMs = Math.Max(1, keyChordInterval);
                 break;
@@ -843,7 +848,7 @@ public sealed partial class InspectorController : IDisposable
                 if (int.TryParse(_scrollWheelIntervalTextBox.Text.Trim(), out var interval))
                     scrollNode.ScrollInterval = Math.Max(1, interval);
                 if (int.TryParse(_scrollWheelDurationTextBox.Text.Trim(), out var duration))
-                    scrollNode.ScrollDuration = Math.Max(0, duration);
+                    scrollNode.ScrollDuration = duration;
                 break;
 
             case DelayNodeViewModel delayNode:

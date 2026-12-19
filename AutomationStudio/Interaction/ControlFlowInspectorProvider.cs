@@ -74,7 +74,7 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
                 inspector.AddField(values, "loop_count", "循环次数", InspectorFieldKind.Number,
                     loop.LoopCount.ToString(), isEnabled: !linkedCount,
                     helpText: linkedCount ? "从连线读取一次循环次数。" : "至少 1 次。索引从 0 开始。");
-                AddBooleanInput(inspector, values, loop, "end_condition", "结束条件", loop.EndConditionValue);
+                AddBooleanInput(inspector, values, loop, "end_condition", "结束条件（每轮开始前检查）", loop.EndConditionValue);
                 break;
 
             case WhileLoopNodeViewModel loop:
@@ -94,7 +94,7 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
                 inspector.AddField(values, "scroll_interval", "触发间隔 (ms)", InspectorFieldKind.Number,
                     scroll.ScrollInterval.ToString());
                 inspector.AddField(values, "scroll_duration", "持续时间 (ms)", InspectorFieldKind.Number,
-                    scroll.ScrollDuration.ToString(), helpText: "0 表示持续到脚本取消。");
+                    scroll.ScrollDuration.ToString(), helpText: "0 表示持续滚动。使用启动热键时请设置终止键或有效运行时限。");
                 break;
 
             case PrintLogNodeViewModel print:
@@ -179,7 +179,9 @@ internal sealed class ControlFlowInspectorProvider : INodeInspectorProvider
         inspector.AddField(section, pinName, label, InspectorFieldKind.Boolean,
             booleanValue: value,
             isEnabled: !connected,
-            helpText: connected ? "前置输入" : "未连接时使用此默认值");
+            helpText: GraphCore.IterationCatalog.IsLoop(node.NodeKind)
+                ? "为真时不执行该轮。「完成」也会在次数用尽或跳出时触发；可用「条件退出」区分。"
+                : connected ? "前置输入" : "未连接时使用此默认值");
     }
 
     private static bool ReadInt(InspectorViewModel inspector, string key, out int value) =>

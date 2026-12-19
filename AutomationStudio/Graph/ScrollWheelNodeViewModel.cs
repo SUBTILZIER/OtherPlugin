@@ -59,7 +59,7 @@ public sealed class ScrollWheelNodeViewModel : NodeBaseViewModel
         get => _scrollDuration;
         set
         {
-            int clamped = Math.Max(0, value);
+            int clamped = value < 0 ? 1000 : value;
             if (SetProperty(ref _scrollDuration, clamped))
                 RefreshDescription();
         }

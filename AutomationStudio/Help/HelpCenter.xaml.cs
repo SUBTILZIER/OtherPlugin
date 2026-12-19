@@ -21,6 +21,7 @@ namespace AutomationStudioWpf.Help;
 public partial class HelpCenter : Window
 {
     private readonly MainWindow _host;
+    private readonly AutomationStudioWpf.Nodes.NodeRegistry _nodes = AutomationStudioWpf.Nodes.NodeRegistry.CreateDefault();
     private readonly Stack<Action> _back = new();
     private readonly Dictionary<int, GraphFileModel> _graphs = [];
     private readonly List<(Button Item, string Section)> _nav = [];
@@ -431,11 +432,13 @@ public partial class HelpCenter : Window
         // Keep the original spatial order. Compress empty gaps, not the node labels.
         var canvas = new Canvas { Margin = new Thickness(0, 12, 0, 4) };
         var boxes = new Dictionary<string, Rect>();
+        var models = model.Nodes.ToDictionary(n => n.Id, NodeSerializer.FromFileModel);
         var minX = model.Nodes.Min(n => n.X);
         var minY = model.Nodes.Min(n => n.Y);
         foreach (var n in model.Nodes.OrderBy(n => n.X).ThenBy(n => n.Y))
         {
-            var rect = new Rect(6 + (n.X - minX) * .58, 6 + (n.Y - minY) * .48, 120, 38);
+            bool route = models[n.Id] is RerouteNodeViewModel;
+            var rect = new Rect(6 + (n.X - minX) * .58, 6 + (n.Y - minY) * .48, route ? 10 : 120, route ? 10 : 38);
             while (boxes.Values.Any(b => Rect.Inflate(b, 4, 6).IntersectsWith(rect))) rect.Y += 54;
             boxes[n.Id] = rect;
         }
@@ -444,18 +447,34 @@ public partial class HelpCenter : Window
         foreach (var wire in model.Connections)
         {
             if (!boxes.TryGetValue(wire.SourceNodeId, out var s) || !boxes.TryGetValue(wire.TargetNodeId, out var t)) continue;
-            bool exec = wire.TargetPinName == "exec_in";
-            var start = new System.Windows.Point(s.Right, s.Y + (exec ? 14 : 25));
-            var end = new System.Windows.Point(t.Left, t.Y + (exec ? 14 : 25));
+            var outlet = models[wire.SourceNodeId]?.OutputPins.FirstOrDefault(p => p.Name == wire.SourcePinName);
+            var inlet = models[wire.TargetNodeId]?.InputPins.FirstOrDefault(p => p.Name == wire.TargetPinName);
+            static double Anchor(Rect box, PinViewModel? pin)
+            {
+                if (pin == null || pin.Owner is RerouteNodeViewModel) return box.Y + box.Height / 2;
+                var pins = pin.IsInput ? pin.Owner.InputPins : pin.Owner.OutputPins;
+                return box.Y + 4 + (box.Height - 8) * (pins.IndexOf(pin) + .5) / pins.Count;
+            }
+            var start = new System.Windows.Point(s.Right, Anchor(s,outlet));
+            var end = new System.Windows.Point(t.Left, Anchor(t,inlet));
             var figure = new PathFigure { StartPoint = start };
             figure.Segments.Add(new BezierSegment(new(start.X + 32, start.Y), new(end.X - 32, end.Y), end, true));
             var path = new Path { Data = new PathGeometry([figure]), StrokeThickness = 2, IsHitTestVisible = false };
-            path.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, exec ? "EditorExecutionPinBrush" : "NodeActionBrush");
+            if (outlet is null) path.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "NodeActionBrush");
+            else path.Stroke = outlet.PinBrush;
             canvas.Children.Add(path);
         }
         foreach (var n in model.Nodes)
         {
             var r = boxes[n.Id];
+            if (models[n.Id] is RerouteNodeViewModel point)
+            {
+                var dot = new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(5), Background = point.CircleFill };
+                Canvas.SetLeft(dot,r.X);
+                Canvas.SetTop(dot,r.Y);
+                canvas.Children.Add(dot);
+                continue;
+            }
             var label = Text(NodeName(n), 13, "EditorTextBrightBrush", true);
             label.TextWrapping = TextWrapping.NoWrap;
             label.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -465,9 +484,15 @@ public partial class HelpCenter : Window
             string color = NodeDescriptorCatalog.FromTypeKey(n.NodeTypeKey) switch
             {
                 NodeKind.Start => "HeaderEntryBrush",
+                NodeKind.Delay or NodeKind.MouseClick or NodeKind.MouseMove => "HeaderActionBrush",
                 NodeKind.PrintLog => "HeaderDebugBrush",
                 NodeKind.If or NodeKind.ForRange or NodeKind.ForLoop or NodeKind.ForEachLoop => "HeaderFlowBrush",
                 NodeKind.FindImage => "HeaderImageBrush",
+                NodeKind kind when FlowCatalog.Find(kind) != null => "HeaderFlowBrush",
+                NodeKind kind when BlueprintOperator.Find(kind) != null => "HeaderLogicBrush",
+                NodeKind kind when NumericCatalog.Find(kind) != null => "HeaderMathBrush",
+                NodeKind kind when ValueToolCatalog.Find(kind) is { } value =>
+                    value.Group.StartsWith("文本/") ? "HeaderTextBrush" : "HeaderDataBrush",
                 _ => "HeaderFunctionBrush"
             };
             button.SetResourceReference(BackgroundProperty, color);
@@ -482,12 +507,12 @@ public partial class HelpCenter : Window
             Canvas.SetTop(button, r.Y);
             canvas.Children.Add(button);
         }
-        panel.Children.Add(new ScrollViewer
+        // Keep the last branch visible as well: measuring a Viewbox inside an
+        // auto-scrollable horizontal axis gave it infinite width.
+        panel.Children.Add(new Viewbox
         {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = new Viewbox { Child = canvas, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-                MinWidth = Math.Min(canvas.Width, 550), MaxHeight = 225 }
+            Child = canvas, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            MaxHeight = 225, HorizontalAlignment = HorizontalAlignment.Left
         });
         Put(Box(panel, "EditorCanvasGridBackgroundBrush"));
     }
@@ -509,9 +534,14 @@ public partial class HelpCenter : Window
             ? (p.IsExecution ? "执行" : p.KindLabel) : p.Label;
         foreach (var n in model.Nodes)
         {
-            if (NodeDescriptorCatalog.FromTypeKey(n.NodeTypeKey) is not { } kind) continue;
+            if (NodeDescriptorCatalog.FromTypeKey(n.NodeTypeKey) is not { } kind || kind == NodeKind.Reroute) continue;
             var sources = editor.Connections.Where(c => c.TargetPin.Owner.Id == n.Id)
-                .Select(c => $"{c.SourcePin.Owner.Title} / {Port(c.SourcePin)}  →  {Port(c.TargetPin)}").ToArray();
+                .Select(c =>
+                {
+                    var p = c.SourcePin.Owner is RerouteNodeViewModel
+                        ? NumericSourceBuilder.SourcePin(editor,c.TargetPin.Owner,c.TargetPin.Name) ?? c.SourcePin : c.SourcePin;
+                    return $"{p.Owner.Title} / {Port(p)}  →  {Port(c.TargetPin)}";
+                }).ToArray();
             var node = editor.Nodes.FirstOrDefault(x => x.Id == n.Id);
             Put(Row(NodeName(n), NodeGuide.Explain(kind) +
                 (sources.Length == 0 ? "" : "\n" + string.Join("\n", sources)), () => ReadNode(kind, node), "节点说明"));
@@ -608,7 +638,9 @@ public partial class HelpCenter : Window
     private static readonly (string Q, string A)[] Faq =
     [
         ("关闭全局快捷键后，还可以运行吗？", "可以。试跑一次用当前编辑内容，运行正式版本用已保存的图表和循环配置，运行器手动运行已保存版本一次。关闭开关立即停止该脚本的热键响应，保存全部后保留此设置。"),
-        ("热键设置后为何没有启动？", "点「试按」可在窗口内验证按键，不会执行脚本。开启全局快捷键响应，点「保存全部并生效」。看到「响应中」后，再按当前生效的启动键。修改快捷键时会暂停启动；请先关闭设置窗口再测试全局触发。若出现冲突，请更换占用终止键的启动设置。单按和双按也不能共用终止键。"),
+        ("热键设置后为何没有启动？", "开启全局快捷键响应，点「保存全部并生效」。看到「响应中」后，关闭设置窗口再测试。若提示冲突，点「定位脚本」查看占用方，草稿会保留。终止键独占，连按次数不同也不能共用。"),
+        ("为什么 Q 只对齐节点？", "编辑器在前台时，Q、D、Delete 等编辑快捷键优先操作画布，切到其他程序后才启动对应脚本。功能键以设置里的重叠提示为准。运行中的终止键优先，停止后请从头连按。"),
+        ("连按中间按了别的键呢？", "试按和实际监听都按键分别计数。未绑定的按键不打断连按，超过时限重新计数。试按仅检查本脚本，不执行动作。键盘方向键与鼠标左右键独立。"),
         ("怎样连续输入三个 E？", "键盘节点选择 E、点击、触发次数 3、间隔 1000 ms。先把光标放进目标输入框，再使用全局快捷键启动。按下只发送按下动作，不等于完整点击。"),
         ("最大化资产浏览器时，F5 运行谁？", "仅运行当前唯一选中的脚本。多选、空选、目录和函数库不会试跑。F7 可编译选中的函数库。"),
         ("画布上的输入为什么标红？", "输入的类型或范围不对时，保存、编译和试跑会暂停。修正后按 Enter，或按 Esc 放弃这一次输入。"),
@@ -669,8 +701,9 @@ public partial class HelpCenter : Window
                 Put(Row(l.Title, l.Goal, () => ReadLesson(l), "案例"));
                 count++;
             }
-            foreach (var n in NodePresentationCatalog.All.Where(n => Match(n.DisplayName + n.Category +
-                NodeDescriptorCatalog.Get(n.Kind).TypeKey + NodeGuide.Explain(n.Kind) + NodeGuide.Sample(n.Kind))))
+            foreach (var n in NodePresentationCatalog.All.Where(n =>
+                         _nodes.TryGetDefinition(n.Kind, out var def) && NodePaletteController.MatchesFilter(def,term) ||
+                         Match(NodeGuide.Explain(n.Kind) + " " + NodeGuide.Sample(n.Kind))))
             {
                 Put(Row(n.DisplayName, NodeGuide.Explain(n.Kind), () => ReadNode(n.Kind), "节点"));
                 count++;

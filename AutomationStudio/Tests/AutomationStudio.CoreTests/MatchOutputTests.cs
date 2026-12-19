@@ -22,7 +22,12 @@ public sealed class MatchOutputTests
         Assert.IsTrue(center.IsShownOnCard && find.FindPin("score")!.IsShownOnCard);
         Assert.IsFalse(NodeGuide.Describe(find).Outputs.Contains("坐标集"));
         find.MaxMatches = 20;
-        Assert.AreEqual(small + PinViewModel.PinRowHeight, find.Height);
+        // In manual mode the fifth row is already occupied by the connected
+        // or connectable region pin. Revealing matches must not add a blank row.
+        Assert.AreEqual(PinKind.Rect, find.FindPin("region")!.Kind);
+        Assert.AreEqual(small + (mode == ImageSearchSourceMode.ManualImage ? 0 : PinViewModel.PinRowHeight), find.Height);
+        Assert.AreEqual(NodeBaseViewModel.HeaderHeight + NodeBaseViewModel.PinAreaTopPadding +
+            Math.Max(find.InputPins.Count,find.OutputPins.Count) * PinViewModel.PinRowHeight + 12, find.Height);
         Assert.IsTrue(matches.IsShownOnCard);
         StringAssert.Contains(NodeGuide.Describe(find).Outputs, "坐标集");
         Assert.AreEqual(anchor, find.GetPinAnchor(center));

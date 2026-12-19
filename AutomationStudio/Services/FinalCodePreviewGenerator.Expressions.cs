@@ -60,6 +60,8 @@ internal sealed partial class FinalCodePreviewGenerator
                 // Shared subexpressions are evaluated once per action. Inlining
                 // both legs of a diamond duplicates random reads and grows 2^N.
                 if (state.Users(plan, sourceNode.Id) < 2) return expression + member;
+                if (NodeTraits.IsRandomSource(sourceNode.NodeKind))
+                    expression = $"sample_once_per_pass({Quote(sourceNode.Id)}, () => {expression})";
                 string name = $"v{state.Locals.Count + 1}";
                 state.Locals.Add(sourceNode.Id, name);
                 return $"({name} := {expression})" + member;
@@ -75,6 +77,23 @@ internal sealed partial class FinalCodePreviewGenerator
     {
         if (depth > MaxDepth)
             return "# depth limit";
+        if (GraphCore.BlueprintOperator.Find(node.NodeKind) is { } op)
+        {
+            string Operand(string key)
+            {
+                var raw = node.ValueInputs?.GetValueOrDefault(key);
+                string literal = op.Type switch
+                {
+                    PinKind.Boolean => raw?.ToLowerInvariant() ?? "false",
+                    PinKind.String => Quote(raw ?? ""),
+                    _ => NumberText.Literal(node.NumericInputs?.GetValueOrDefault(key) ?? 0, op.Type)
+                };
+                return ResolveValueExpression(plan, node, key, literal, state, pureStack);
+            }
+            var left = Operand("a");
+            var right = Operand("b");
+            return op.IgnoreCase ? $"{op.Key}({left}, {right})" : $"({left} {op.Symbol} {right})";
+        }
         return node.NodeKind switch
         {
             NodeKind.Compare => $"{ResolveStringInputExpression(plan, node, "left", node.Text ?? string.Empty, state, pureStack)} {NormalizeCompareOp(node.Text3)} {ResolveStringInputExpression(plan, node, "right", node.Text2 ?? string.Empty, state, pureStack)}",
@@ -126,7 +145,7 @@ internal sealed partial class FinalCodePreviewGenerator
     {
         double value = node.NumericInputs?.GetValueOrDefault(input.Name, input.Initial) ?? input.Initial;
         return input.Kind == PinKind.Boolean ? value == 1 ? "true" : "false" :
-            value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            NumberText.Literal(value, input.Kind);
     }
 
     private static IEnumerable<string> GetVariadicPinNames(GraphRuntimeNode node)

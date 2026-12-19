@@ -28,7 +28,7 @@ public abstract class InputNodeBase : NodeBaseViewModel
         get => _triggerCount;
         set
         {
-            int next = Math.Max(0, value);
+            int next = value < 0 ? 1 : value;
             if (SetProperty(ref _triggerCount, next))
                 RefreshDescription();
         }

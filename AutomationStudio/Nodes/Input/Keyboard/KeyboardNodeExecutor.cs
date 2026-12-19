@@ -24,10 +24,15 @@ public sealed class KeyboardNodeExecutor : INodeExecutor
         int interval = Math.Max(1, request.Node.TriggerIntervalMs);
         Logger.Info($"键盘：{key} {request.Node.OperationMode}，触发 {TriggerRepeatRunner.CountLabel(request.Node.TriggerCount)}，间隔 {interval}ms");
         TriggerRepeatRunner.Run(
-            request.Node.TriggerCount,
+            request,
             interval,
-            request.CancellationToken,
-            _ => request.Adapters.Keyboard.ExecuteKey(key, request.Node.OperationMode));
+            () =>
+            {
+                if (request.Node.OperationMode == PressReleaseMode.Click)
+                    request.Adapters.Keyboard.ExecuteKey(key, PressReleaseMode.Click);
+                else
+                    KeyChordNodeExecutor.ExecuteChord(request, [key], request.Node.OperationMode);
+            });
 
         request.Context.Set(request.Node.Id, "result", true);
         string action = request.Node.OperationMode switch

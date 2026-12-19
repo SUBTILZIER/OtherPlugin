@@ -17,6 +17,7 @@ public sealed partial class ContentAssetViewModel
     private string? _activeBindings;
     private string? _registrationError;
     private bool _blocked;
+    private bool _missingStop;
     private string? _publishedMode;
 
     [JsonIgnore]
@@ -61,13 +62,16 @@ public sealed partial class ContentAssetViewModel
     // Only a successful registration supplies a live key. A draft or disabled
     // binding must never appear as an active keyboard shortcut.
     internal void UpdateResponse(ScriptRunSettings? listening, string? error = null, bool blocked = false,
-        ScriptRunSettings? published = null)
+        ScriptRunSettings? published = null, string? publishedInput = null)
     {
         string? key = listening?.StartHotkey.ToString();
         string? summary = listening == null ? null : Shortcuts(listening);
         published ??= listening;
-        string? mode = published == null ? null : ModeText(published);
-        if ((_listeningKey, _activeBindings, _registrationError, _blocked, _publishedMode) == (key, summary, error, blocked, mode)) return;
+        string? mode = published == null ? null : ModeText(published, publishedInput != null);
+        bool missingStop = blocked && publishedInput != null && published != null && ContinuousInputs.NeedsStop(published);
+        if ((_listeningKey, _activeBindings, _registrationError, _blocked, _publishedMode, _missingStop) ==
+            (key, summary, error, blocked, mode, missingStop)) return;
+        _missingStop = missingStop;
         (_listeningKey, _activeBindings, _registrationError, _blocked, _publishedMode) = (key, summary, error, blocked, mode);
         NotifyRunSettingsChanged();
     }
@@ -86,21 +90,39 @@ public sealed partial class ContentAssetViewModel
     private static string Shortcuts(ScriptRunSettings settings)
     {
         static string Binding(ScriptHotkeySettings hotkey) =>
-            hotkey.PressCount > 1 ? $"{hotkey} / {hotkey.TriggerWindowMs} ms" : hotkey.Key;
+            hotkey.PressCount > 1 ? $"{hotkey} / {hotkey.TriggerWindowMs} ms" : hotkey.DisplayKey();
         string start = settings.StartHotkey.IsConfigured ? $"启动 {Binding(settings.StartHotkey)}" : "未设启动键";
         return settings.StopHotkey.IsConfigured ? $"{start}  ·  终止 {Binding(settings.StopHotkey)}" : start;
     }
 
-    private static string ModeText(ScriptRunSettings settings) => settings.LoopMode switch
+    private static string ModeText(ScriptRunSettings settings, bool continuous = false) =>
+        (continuous ? "内部持续输入 · " : "") + (settings.LoopMode switch
     {
         ScriptLoopMode.UntilStopped => "持续运行",
         ScriptLoopMode.Duration => $"{settings.DurationHours:00}:{settings.DurationMinutes:00}:{settings.DurationSeconds:00}",
         _ => $"运行 {settings.LoopCount} 次",
-    };
+    });
+
+    internal string? PublishedInput { get; init; }
 
     [JsonIgnore]
-    public string RunSummary => !ShowScriptEnableToggle ? "" :
-        RunEditError != null ? "设置有误" : ModeText(EditingSettings);
+    public string RunSummary
+    {
+        get
+        {
+            if (!ShowScriptEnableToggle) return "";
+            if (RunEditError != null) return "设置有误";
+            // Only a published analysis can prove reachability. A disconnected
+            // key or an unreachable branch is not evidence of continuous input.
+            if (PublishedInput != null) return ModeText(EditingSettings, true);
+            if (!HasUnsavedChanges && _publishedMode != null) return _publishedMode;
+            // Do not mistake the outer repeat count for a limit on actions
+            // inside the graph. Drafts have not passed reachability analysis.
+            return ContinuousInputs.Candidate(this)
+                ? "可能持续输入 · " + ModeText(EditingSettings)
+                : ModeText(EditingSettings);
+        }
+    }
 
     [JsonIgnore]
     public string SavedRunSummary => !ShowScriptEnableToggle ? "" : _publishedMode ?? "未保存";
@@ -130,7 +152,8 @@ public sealed partial class ContentAssetViewModel
         $"脚本  ·  {(ResponseKey.Length > 0 ? ResponseKey : RunSummary)}";
 
     [JsonIgnore]
-    public string ResponseLabel => !IsScriptEnabled ? "禁止响应" : _blocked ? "热键冲突" :
+    public string ResponseLabel => !IsScriptEnabled ? "禁止响应" :
+        _missingStop ? "缺终止键" : _blocked ? "热键冲突" :
         _registrationError != null ? "监听失败" : _listeningKey != null ? "响应中" :
         EditingSettings.StartHotkey.IsConfigured ? "待生效" : "未设热键";
 

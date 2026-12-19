@@ -47,6 +47,7 @@ public partial class EditorSurfaceControl : WpfUserControl
     public EditorSurfaceControl()
     {
         InitializeComponent();
+        CommandInput.Attach(GraphViewport);
         GraphZoomTransform.Changed += ZoomLevelChanged;
         GraphPanTransform.Changed += (_, _) => PositionFirstStep();
         InitializeImageTools();

@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using AutomationStudioWpf.Services;
+using AutomationStudioWpf.GraphCore;
 
 namespace AutomationStudioWpf.Interaction;
 
@@ -26,7 +27,11 @@ internal readonly record struct HotkeyAddress(ScriptHotkeyInputKind Device, stri
         return new(setting.InputKind, key.ToString());
     }
 
-    public override string ToString() => Device == ScriptHotkeyInputKind.Mouse ? $"鼠标 {Key}" : Key;
+    public override string ToString()
+    {
+        var label = new ScriptHotkeySettings { InputKind = Device, Key = Key }.DisplayKey();
+        return label == Key ? label : $"{label} ({Key})";
+    }
 }
 
 internal sealed record HotkeyBinding(ContentAssetViewModel Asset, ScriptHotkeyAction Action,
@@ -35,9 +40,13 @@ internal sealed record HotkeyBinding(ContentAssetViewModel Asset, ScriptHotkeyAc
     public string Label => $"{Asset.Name} / {(Action == ScriptHotkeyAction.Start ? "启动" : "终止")}（{Address} × {Count}）";
 }
 
-internal sealed record HotkeyIssue(ContentAssetViewModel Asset, ContentAssetViewModel? Other, string Message)
+internal sealed record HotkeyIssue(ContentAssetViewModel Asset, ContentAssetViewModel? Other, string Message,
+    HotkeyBinding? First = null, HotkeyBinding? Second = null)
 {
     public bool Involves(ContentAssetViewModel candidate) => Asset.Id == candidate.Id || Other?.Id == candidate.Id;
+    public HotkeyBinding? Opposite(string assetId) =>
+        Other == null || Other.Id == Asset.Id ? null :
+        assetId == Asset.Id ? Second : assetId == Other.Id ? First : null;
 }
 
 /// <summary>
@@ -47,6 +56,43 @@ internal sealed record HotkeyIssue(ContentAssetViewModel Asset, ContentAssetView
 /// </summary>
 internal sealed class ScriptHotkeyPlan
 {
+    // Compare only the edited row with other drafts. Running graph analysis on every
+    // keystroke would freeze the inspector on large libraries. Build remains the publish gate.
+    internal static IEnumerable<HotkeyBinding> Conflicts(IEnumerable<ContentAssetViewModel> assets,
+        string editingId, ScriptHotkeyAction action, HotkeyEdit input)
+    {
+        var key = new ScriptHotkeySettings();
+        input.CopyKey(key);
+        if (HotkeyAddress.Resolve(key) is not { } address ||
+            !int.TryParse(input.Count, out int count) || count < 1) yield break;
+        foreach (var other in assets)
+        {
+            if (other.Id == editingId || other.Kind != ContentAssetKind.Script || other.IsPractice || !other.IsScriptEnabled)
+                continue;
+            // A partially typed value in the other script's loop count should not hide its keys.
+            var draft = other.PendingRunEdit;
+            var settings = other.EditingSettings;
+            if (Match(ScriptHotkeyAction.Start, draft?.Start, settings.StartHotkey) is { } start) yield return start;
+            if (Match(ScriptHotkeyAction.Stop, draft?.Stop, settings.StopHotkey) is { } stop) yield return stop;
+
+            HotkeyBinding? Match(ScriptHotkeyAction role, HotkeyEdit? pending, ScriptHotkeySettings saved)
+            {
+                if (pending != null)
+                {
+                    saved = new ScriptHotkeySettings();
+                    pending.CopyKey(saved);
+                    if (!int.TryParse(pending.Count, out int n) || n < 1) return null;
+                    saved.PressCount = n;
+                    if (int.TryParse(pending.Milliseconds, out int ms)) saved.TriggerWindowMs = ms;
+                }
+                if (action == ScriptHotkeyAction.Start && role == ScriptHotkeyAction.Start && count != saved.PressCount)
+                    return null;
+                return HotkeyAddress.Resolve(saved) == address
+                    ? new(other, role, address, saved.PressCount, saved.TriggerWindowMs) : null;
+            }
+        }
+    }
+
     private readonly List<HotkeyIssue> _issues = [];
     private readonly Dictionary<string, string> _blocked = new(StringComparer.Ordinal);
     public IReadOnlyList<HotkeyIssue> Issues => _issues;
@@ -58,12 +104,22 @@ internal sealed class ScriptHotkeyPlan
     {
         var plan = new ScriptHotkeyPlan();
         var bindings = new List<HotkeyBinding>();
-        foreach (var asset in assets)
+        var rows = assets.ToArray();
+        GraphWorkspaceReadModel? model = null;
+        bool scan = rows.Any(ContinuousInputs.Candidate);
+        foreach (var asset in rows)
         {
             if (asset.Kind != ContentAssetKind.Script || !asset.IsScriptEnabled || asset.IsPractice) continue;
             var settings = proposed?.Invoke(asset) ?? asset.RunSettings;
             if (settings.RequiresStopHotkey)
                 plan.Block(asset, null, $"「{asset.Name}」持续运行时，请另外设置终止热键。");
+            else if (settings.StartHotkey.IsConfigured && ContinuousInputs.NeedsStop(settings))
+            {
+                string? input = asset.PublishedInput;
+                if (input == null && scan)
+                    input = ContinuousInputs.Find(model ??= GraphWorkspaceReadModel.Create(rows), asset.Id);
+                if (input != null) plan.Block(asset, null, ContinuousInputs.Message(asset.Name, input));
+            }
             Add(ScriptHotkeyAction.Start, settings.StartHotkey);
             Add(ScriptHotkeyAction.Stop, settings.StopHotkey);
 
@@ -89,7 +145,7 @@ internal sealed class ScriptHotkeyPlan
                 // Never turn a stop into a delayed single or a competing multi-press start.
                 foreach (var start in starts)
                     plan.Block(start.Asset, stops[0].Asset,
-                        $"{start.Label} 与 {stops[0].Label} 冲突。终止键须独占，连按次数不同也不能共用。");
+                        $"{start.Label} 与 {stops[0].Label} 冲突。终止键须独占，连按次数不同也不能共用。", start, stops[0]);
                 foreach (var other in stops.Skip(1))
                     plan.BlockBoth(other, stops[0], "两个终止键须使用不同按键。");
             }
@@ -108,16 +164,17 @@ internal sealed class ScriptHotkeyPlan
         return plan;
     }
 
-    private void Block(ContentAssetViewModel asset, ContentAssetViewModel? other, string message)
+    private void Block(ContentAssetViewModel asset, ContentAssetViewModel? other, string message,
+        HotkeyBinding? first = null, HotkeyBinding? second = null)
     {
-        _issues.Add(new(asset, other, message));
+        _issues.Add(new(asset, other, message, first, second));
         _blocked.TryAdd(asset.Id, message);
     }
 
     private void BlockBoth(HotkeyBinding first, HotkeyBinding second, string hint)
     {
         string message = $"{first.Label} 与 {second.Label} 冲突。{hint}";
-        Block(first.Asset, second.Asset, message);
+        Block(first.Asset, second.Asset, message, first, second);
         _blocked.TryAdd(second.Asset.Id, message);
     }
 }

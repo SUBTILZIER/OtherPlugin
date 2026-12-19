@@ -57,7 +57,7 @@ internal static class VariableDefinitions
             if (previous is null) graph.Variables.Add(next);
             else graph.Variables[graph.Variables.IndexOf(previous)] = next;
             foreach (var node in References(graph, previous ?? next).ToArray())
-                node.Binding = node.IsWrite ? next with { Literal = node.Binding.Literal } : next;
+                node.Binding = node.NodeKind == NodeKind.SetVariable ? next with { Literal = node.Binding.Literal } : next;
             graph.NotifyMetadataChanged();
         });
     }
@@ -66,11 +66,12 @@ internal static class VariableDefinitions
     {
         string fallback = VariableBinding.Default(ArrayKinds.Hint(pin));
         if (!pin.IsInput) return pin.Owner is NumberNodeViewModel { IsLiteral: true } constant ?
-            constant.Default("literal").ToString("G", System.Globalization.CultureInfo.InvariantCulture) : fallback;
+            NumberText.Literal(constant.Default("literal"),pin.Kind) : fallback;
         return pin.Owner switch
         {
             ValueToolNodeViewModel tool => tool.Default(pin.Name),
-            NumberNodeViewModel number => number.Default(pin.Name).ToString("G", System.Globalization.CultureInfo.InvariantCulture),
+            NumberNodeViewModel number => NumberText.Literal(number.Default(pin.Name),pin.Kind),
+            FlowNodeViewModel flow when pin.IsData => flow.Default(pin.Name),
             IterationNodeViewModel range when pin.Kind == PinKind.Integer => range.Bound(pin.Name).ToString(),
             IterationNodeViewModel each when pin.Name == "items" => each.Items,
             ForLoopNodeViewModel count when pin.Name == "loop_count" => count.LoopCount.ToString(),

@@ -9,6 +9,101 @@ using AutomationStudioWpf.Services;
 
 internal static partial class Program
 {
+    private static void CheckHotkeyConflicts(MainWindow window)
+    {
+        var lesson = Lessons.All.Single(l => l.Number == 7);
+        window.OpenLesson(lesson, true);
+        Idle(window);
+        var first = window.EditorSessions.Single(s => s.IsActive);
+        var a = first.ContentAsset;
+        a.IsScriptEnabled = true;
+        var edit = ScriptRunEdit.From(a.RunSettings);
+        a.SetRunEdit(edit with { Start = edit.Start with { Key = "F8" }, Stop = edit.Stop with { Key = "F9" } });
+        first.SurfaceContext!.SelectNode(first.Nodes.First());
+        window.OpenLesson(lesson, true);
+        Idle(window);
+        var second = window.EditorSessions.Single(s => s.IsActive);
+        var b = second.ContentAsset;
+        b.IsScriptEnabled = true;
+        second.SurfaceContext!.SelectNode(null);
+        Require(window.TryShowScriptPropertiesInInspector(second, second.Surface!), "Missing inspector");
+        var summary = (ScriptPropertiesSummaryControl)second.Surface!.ScriptPropertiesSummaryHost.Content;
+        summary.Refresh();
+        Idle(window);
+        var keys = new Queue<Key>([Key.F8, Key.F9]);
+        bool modal = false;
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+            new RoutedEventHandler((sender, e) =>
+            {
+                if (sender is not Window popup || popup == window || popup != e.OriginalSource) return;
+                popup.Opacity = 0;
+                popup.Dispatcher.BeginInvoke(() =>
+                {
+                    if (popup is ScriptHotkeyCaptureWindow) RouteKey(popup, keys.Dequeue());
+                    else if (popup is ScriptPropertiesWindow)
+                    {
+                        modal = true;
+                        Click(Visuals<Button>(popup).Single(x => Equals(x.Content, "定位脚本")));
+                    }
+                    if (popup.IsVisible) popup.Close();
+                });
+            }));
+        Button[] Links() => Visuals<Button>(summary).Where(x => Equals(x.Content, "定位脚本")).ToArray();
+        void Record()
+        {
+            Click(Visuals<Button>(summary).First(x => Equals(x.Content, "设置")));
+            Idle(window);
+        }
+        Record();
+        Require(Links().Length == 1 && b.PendingRunEdit?.Start.Key == "F8", "No immediate collision on capture");
+        foreach (var key in new[] { Key.Q, Key.D, Key.Delete, Key.Left, Key.Back })
+            Require(window.EditorOwnsKey(key), $"Global start must yield to local command: {key}");
+        Require(!window.EditorOwnsKey(Key.F8), "Unrelated F8 should reach its script");
+        var trial = new ScriptHotkeyCaptureWindow(window, test: new ScriptRunSettings
+        {
+            StartHotkey = new() { Key = "F8", PressCount = 2, TriggerWindowMs = 3000 }
+        });
+        // Use the routed control events before opening a modal so the capture
+        // queue of the surrounding test is not involved.
+        foreach (var key in new[] { Key.F8, Key.F11, Key.F8 })
+            trial.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, key)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        Require(trial.Outcome.Text == "匹配启动热键", "Unrelated key reset the trial but not the live trigger");
+        trial.Close();
+        Console.WriteLine("PASS local shortcuts and rehearsal with intervening unbound key");
+        Visuals<Expander>(summary).First(x => Equals(x.Header, "连续按键设置")).IsExpanded = true;
+        Idle(window);
+        var count = Visuals<TextBox>(summary).Single(x =>
+            System.Windows.Automation.AutomationProperties.GetName(x) == "启动按下次数");
+        count.Text = "2";
+        Idle(window);
+        Require(Links().Length == 0, "Single and double starts must coexist");
+        Record();
+        foreach (var theme in new[] { AppThemeMode.Light, AppThemeMode.Dark })
+        {
+            AppThemeService.Apply(new AppSettings { ThemeMode = theme });
+            Idle(window);
+            Require(Links().Length == 1 && Visuals<TextBlock>(summary).Any(x =>
+                x.Text.Contains(a.Name) && x.Text.Contains("终止键须独占")), "Stop collision not visible");
+            Links().Single().BringIntoView();
+            Idle(window);
+            Capture(window, "HotkeyConflict" + theme);
+        }
+        var draft = b.PendingRunEdit;
+        Click(Links().Single());
+        Idle(window);
+        Require(first.IsActive && first.Surface!.ScriptPropertiesSummaryHost.IsVisible &&
+            first.Nodes.All(n => !n.IsSelected) && draft == b.PendingRunEdit, "Jump missed settings or destroyed draft");
+        window.EditRunSettingsItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Idle(window);
+        Require(modal && second.IsActive && b.PendingRunEdit == draft && !b.RunSettings.StartHotkey.IsConfigured,
+            "Modal jump published a draft or opened the wrong asset");
+        Click(Visuals<Button>(summary).First(x => Equals(x.Content, "清空")));
+        Idle(window);
+        Require(Links().Length == 0 && window.Journal.Snapshot().Length == 0, "Stale collision or unexpected execution");
+        Console.WriteLine("PASS immediate draft conflicts, press counts, stop exclusivity, both themes, inspector and modal jumps, clear");
+    }
+
     // Opt in to a brief registration over the isolated log-only lesson. No physical input is sent.
     private static void CheckKeyboard(MainWindow window)
     {
@@ -25,6 +120,7 @@ internal static partial class Program
                 {
                     if (popup is ScriptHotkeyCaptureWindow probe && probe.Title == "试按快捷键")
                     {
+                        Require(!InputMethod.GetIsInputMethodEnabled(probe.Pad), "IME enabled in shortcut rehearsal");
                         RouteKey(window: popup, key: Key.F11);
                         Require(probe.Outcome.Text == "未匹配", "Unrelated key matched");
                         RouteKey(popup, Key.F5);
@@ -48,7 +144,8 @@ internal static partial class Program
                             Require(keyWindow.IsVisible && keyWindow.Result == null, "Unsupported keyboard output accepted");
                             Capture(keyWindow, "KeyboardUnsupported");
                         }
-                        RouteKey(popup, key);
+                            if (key == Key.E) Press(keyWindow.Pad, key);
+                            else RouteKey(popup, key);
                     }
                     if (popup.IsVisible) popup.Close();
                 });
@@ -180,7 +277,8 @@ internal static partial class Program
             AppThemeService.Apply(new AppSettings { ThemeMode = theme });
             Idle(window);
             combo = SelectorForKey();
-            Require(Equals(combo.SelectedValue,"E") && combo.IsTextSearchEnabled, "Selection lost on theme change");
+            Require(Equals(combo.SelectedValue,"E") && combo.IsTextSearchEnabled &&
+                !InputMethod.GetIsInputMethodEnabled(combo), "Selection or key search lost on theme change");
             combo.IsDropDownOpen = true;
             Idle(window);
             Require(combo.IsDropDownOpen, "Dropdown did not open");
