@@ -18,6 +18,7 @@ from PIL import ImageGrab
 _CACHE = OrderedDict()
 _CACHE_LIMIT = 64 * 1024 * 1024
 _MAX_PIXELS = 48_000_000
+_VISIBLE_ALPHA = 128
 _SCALES = (1.0, 0.8, 1.25, 1.5, 0.75, 0.9, 1.1, 2.0)
 
 
@@ -218,6 +219,91 @@ def _exact_positions(screen, target, mask, limit, *, excluded=()):
     return positions
 
 
+def _axis_weights(pos, source, length):
+    """Integer support of INTER_LINEAR (pixel centres) or INTER_AREA (boxes).
+    We only need it where visible and excluded source pixels mix."""
+    if length >= source:
+        den = 2 * length
+        first, rem = np.divmod((2*pos + 1) * source - length, den)
+        return den, ((np.maximum(first, 0), den-rem), (np.minimum(first+1, source-1), rem))
+    begin, end = pos*source, (pos+1)*source
+    first = begin // length
+    terms = []
+    for i in range((source+length-1)//length + 1):
+        index = first+i
+        mass = np.minimum(end, (index+1)*length) - np.maximum(begin, index*length)
+        terms.append((np.minimum(index, source-1), np.maximum(0, mass)))
+    return source, terms
+
+
+def _scale_template(template, mask, size, interpolation):
+    """Input RGB is zero outside the binary mask. Normalize mixed edges
+    by visible coverage and retain the usual uint8 resize in the interior."""
+    target = cv2.resize(template, size, interpolation=interpolation)
+    if mask is None:
+        return target, None
+
+    if cv2.countNonZero(mask) == mask.size:
+        return target, np.full(size[::-1], 255, np.uint8)
+
+    # Resample the discarded coverage. Exactly zero means the original
+    # uint8 interpolation is valid and must not be rounded a second time.
+    omitted = cv2.resize(cv2.bitwise_not(mask).astype(np.float32), size, interpolation=interpolation)
+    cutoff = 255 - _VISIBLE_ALPHA
+    support = np.uint8(omitted <= cutoff) * 255
+    # This guard chooses exact arithmetic near float32 rounding boundaries.
+    # It never relaxes the alpha or similarity threshold.
+    guard = 0.001
+    mixed = (omitted > 0) & (omitted <= cutoff + guard)
+    count = np.count_nonzero(mixed)
+    if not count:
+        return target, support
+
+    # Avoid millions of scalar gathers on densely perforated masks. Only
+    # channel half-ties and uncertain coverage need the integer path below.
+    if count > max(2048, mixed.size//16):
+        exact = cv2.inRange(omitted, cutoff-guard, cutoff+guard) != 0
+        coverage = np.subtract(255, omitted, out=omitted)
+        np.maximum(coverage, 1, out=coverage)  # zero-weight cells are ignored
+        for channel in range(3):
+            color = cv2.resize(template[:, :, channel].astype(np.float32), size, interpolation=interpolation)
+            cv2.divide(color, coverage, scale=255, dst=color)
+            rounded = cv2.convertScaleAbs(color)
+            np.copyto(target[:, :, channel], rounded, where=mixed)
+            color -= rounded
+            np.abs(color, out=color)
+            exact |= color >= .5 - guard
+            del color, rounded
+        mixed &= exact
+        del coverage, exact
+    del omitted
+
+    # Keep gathers bounded even on the largest supported template.
+    mixed = mixed.ravel()
+    support = support.ravel()
+    w, h = size
+    sh, sw = mask.shape
+    for start in range(0, mixed.size, 65536):
+        cells = np.flatnonzero(mixed[start:start+65536]) + start
+        if not len(cells):
+            continue
+        ys, xs = np.divmod(cells, w)
+        dx, cols = _axis_weights(xs, sw, w)
+        dy, rows = _axis_weights(ys, sh, h)
+        weight = np.zeros(len(cells), dtype=np.int64)
+        colors = np.zeros((len(cells), 3), dtype=np.int64)
+        for y, wy in rows:
+            for x, wx in cols:
+                mass = wy * wx * (mask[y, x] != 0)
+                weight += mass
+                colors += template[y, x] * mass[:, None]
+        active = 255*weight >= _VISIBLE_ALPHA*dx*dy
+        support[cells] = np.uint8(active)*255
+        partial = active & (weight < dx*dy)
+        target[ys[partial], xs[partial]] = np.rint(colors[partial] / weight[partial, None])
+    return target, support.reshape(h, w)
+
+
 def find_template(screen, template, threshold, offset_x=0, offset_y=0, *,
                   algorithm="auto", multi_scale=False, max_matches=1):
     if screen is None or template is None or screen.size == 0 or template.size == 0:
@@ -231,14 +317,20 @@ def find_template(screen, template, threshold, offset_x=0, offset_y=0, *,
     if template.shape[2] == 4:
         alpha = template[:, :, 3]
         if np.any(alpha < 255):
-            mask = np.uint8(alpha >= 128) * 255
+            mask = np.uint8(alpha >= _VISIBLE_ALPHA) * 255
             if not np.any(mask):
                 raise ValueError("模板没有可识别的不透明像素。")
-        template = np.ascontiguousarray(template[:, :, :3])
+        # Zero excluded RGB before resampling. Work on a new array, never
+        # change a template in the worker's decoded-image cache.
+        template = (cv2.copyTo(template[:, :, :3], mask) if mask is not None else
+                    np.ascontiguousarray(template[:, :, :3]))
     low_information = cv2.meanStdDev(template, mask=mask)[1].max() < 3.0
     method = "color" if mask is not None or low_information or algorithm == "color" else "structure"
 
+    empty_mask = False
+
     def variants(only=None):
+        nonlocal empty_mask
         tested = set()
         for scale in (_SCALES if multi_scale else (1.0,)):
             if only is not None and scale != only:
@@ -250,11 +342,11 @@ def find_template(screen, template, threshold, offset_x=0, offset_y=0, *,
             tested.add((w, h))
             target, active_mask = template, mask
             if scale != 1.0:
-                target = cv2.resize(template, (w, h), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
-                if mask is not None:
-                    active_mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST)
-                    if not cv2.countNonZero(active_mask):
-                        continue
+                target, active_mask = _scale_template(template, mask, (w, h),
+                                                      cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+                if active_mask is not None and not cv2.countNonZero(active_mask):
+                    empty_mask = True
+                    continue
                 if method == "structure" and cv2.meanStdDev(target)[1].max() < 3.0:
                     continue
             yield scale, w, h, target, active_mask
@@ -352,6 +444,8 @@ def find_template(screen, template, threshold, offset_x=0, offset_y=0, *,
             batches[scale].pop(0)
 
     if not matches:
+        if empty_mask and not batches:
+            raise ValueError("模板缩放后没有可识别的不透明像素，请扩大查找范围或更换模板。")
         result = _empty("below_threshold" if batches else "template_larger_than_region", best)
     else:
         matches.sort(key=lambda row: -row["score"])

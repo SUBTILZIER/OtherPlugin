@@ -20,6 +20,12 @@ internal sealed class GraphExecutionIndex
     private readonly Dictionary<NodeTitleNumberKey, List<GraphRuntimeNode>> _nodesByTitleAndNumber = [];
     private readonly Dictionary<NodeKind, GraphRuntimeNode> _firstNodeByKind = [];
     private readonly Dictionary<string, GraphRuntimeNode> _customEventsById = new(StringComparer.Ordinal);
+    internal readonly record struct JumpFilter(string? Title, string? Number)
+    {
+        internal bool Exact => Title != null && Number != null;
+    }
+    private readonly Dictionary<string, JumpFilter> _jumpKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<JumpFilter, GraphRuntimeNode[]> _jumpTargets = [];
     private readonly Dictionary<ConnectionKey, GraphRuntimeConnection> _executionBySource = [];
     // A chain can re-enter through a merge, a ToDo jump, or a selected debug entry.
     private readonly HashSet<string> _joins = new(StringComparer.Ordinal);
@@ -79,23 +85,47 @@ internal sealed class GraphExecutionIndex
 
         // A jump is also an incoming execution edge. Register even the first
         // ordinary visit, since a later Sequence path can jump back to it.
+        GraphRuntimeNode[]? legal = null;
+        ILookup<string, GraphRuntimeNode>? titles = null, numbers = null;
         foreach (var jump in nodes.Where(n => n.NodeKind == NodeKind.ToDo))
         {
-            if (StaticJump(jump) is not { } key)
+            var key = ReadJump(jump);
+            _jumpKeys[jump.Id] = key;
+            if (_jumpTargets.ContainsKey(key)) continue;
+            GraphRuntimeNode[] candidates;
+            if (key is { Title: { } title, Number: { } number })
+                candidates = FindNodesByTitleAndNumber(title, number)
+                    .Where(n => NodeTraits.IsToDoTarget(n.NodeKind)).ToArray();
+            else
             {
-                // Never evaluate a dynamic title/number just to index a plan.
-                foreach (var candidate in nodes)
-                    if (NodeTraits.IsToDoTarget(candidate.NodeKind)) _joins.Add(candidate.Id);
-                break;
+                // Do not discard the known half of a wired jump. The same
+                // exact, ordinal matching is used by the runtime lookup.
+                legal ??= nodes.Where(n => NodeTraits.IsToDoTarget(n.NodeKind) &&
+                    !string.IsNullOrWhiteSpace(n.NodeNumber)).ToArray();
+                candidates = key switch
+                {
+                    { Title: { } t } => (titles ??= legal.ToLookup(n => n.Title, StringComparer.Ordinal))[t].ToArray(),
+                    { Number: { } i } => (numbers ??= legal.ToLookup(n => n.NodeNumber, StringComparer.Ordinal))[i].ToArray(),
+                    _ => legal
+                };
             }
-            foreach (var target in FindNodesByTitleAndNumber(key.Title, key.NodeNumber))
-                _joins.Add(target.Id);
+            _jumpTargets.Add(key, candidates);
+            foreach (var target in candidates) _joins.Add(target.Id);
         }
     }
+
+    internal JumpFilter FilterFor(GraphRuntimeNode jump) => _jumpKeys[jump.Id];
+    internal IReadOnlyList<GraphRuntimeNode> PossibleTargets(GraphRuntimeNode jump) => _jumpTargets[FilterFor(jump)];
 
     // Null means dynamic, not missing. Only fold text literals and transparent
     // reroutes; never consume a variable, random stream or device during F7.
     internal (string Title, string NodeNumber)? StaticJump(GraphRuntimeNode jump)
+    {
+        var key = FilterFor(jump);
+        return key is { Title: { } title, Number: { } number } ? (title, number) : null;
+    }
+
+    private JumpFilter ReadJump(GraphRuntimeNode jump)
     {
         string? Read(string pin, string fallback)
         {
@@ -119,11 +149,10 @@ internal sealed class GraphExecutionIndex
         }
         var title = Read("target_title", jump.TargetNodeTitle);
         var number = Read("target_number", jump.TargetNodeNumber);
-        if (title == null || number == null) return null;
-        if ((title.Length == 0 || number.Length == 0) && !HasInputConnection(jump.Id, "target_title") &&
+        if ((title?.Length == 0 || number?.Length == 0) && !HasInputConnection(jump.Id, "target_title") &&
             !HasInputConnection(jump.Id, "target_number") && jump.TargetNodeId is { } id && GetNode(id) is { } target)
-            return (target.Title, target.NodeNumber);
-        return (title, number);
+            return new(target.Title, target.NodeNumber);
+        return new(title, number);
     }
 
     public GraphRuntimeNode? FirstNode(NodeKind kind) =>

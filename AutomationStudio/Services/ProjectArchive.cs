@@ -34,18 +34,7 @@ internal static class ProjectArchive
             throw new InvalidOperationException("请选择需要导出的脚本。");
         var index = GraphWorkspaceReadModel.Create(assets).DependencyIndex;
         var edges = index.CallEdges.ToLookup(e => e.SourceGraphId);
-        var pending = new Queue<string>(script.EventGraphs.Concat(script.Functions).Select(g => g.Id));
-        var graphs = new HashSet<string>(StringComparer.Ordinal);
-        while (pending.TryDequeue(out string? graph))
-        {
-            if (!graphs.Add(graph)) continue;
-            foreach (var edge in edges[graph])
-            {
-                if (string.IsNullOrEmpty(edge.TargetGraphId))
-                    throw new InvalidDataException($"存在未解析的调用：{edge.TargetId}，请先编译。");
-                pending.Enqueue(edge.TargetGraphId);
-            }
-        }
+        var graphs = GraphResources.ReferencedGraphs(script, edges, requireResolved: true);
         var root = GraphLibraryMapper.ToContentAssetModel(script);
         root.RunSettings = script.SettingsForTransfer();
         var models = new List<ContentAssetModel> { root };
@@ -63,6 +52,7 @@ internal static class ProjectArchive
         }
         var manifest = new ProjectManifest(Format, script.Id, models);
         PrepareManifest(manifest);
+        GraphResources.BindImageReads(root, manifest.Graphs);
         return manifest;
     }
 
@@ -70,6 +60,7 @@ internal static class ProjectArchive
     {
         var manifest = JsonSerializer.Deserialize<ProjectManifest>(JsonSerializer.SerializeToUtf8Bytes(project, Json), Json)!;
         PrepareManifest(manifest);
+        GraphResources.BindImageReads(manifest.Assets[0], manifest.Graphs);
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var mapped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         long size = 0;
@@ -164,6 +155,13 @@ internal static class ProjectArchive
             references.Add(reference.Path);
         }
         if (!references.SetEquals(images.Keys)) throw new InvalidDataException("项目包含缺失、多余或外部引用的图片。");
+        // Validate old packages against their original reference set first.
+        // Only then drop superseded GET backups which nothing else uses.
+        if (GraphResources.BindImageReads(manifest.Assets[0], manifest.Graphs))
+        {
+            references = manifest.References().Select(r => r.Path).ToHashSet(StringComparer.Ordinal);
+            foreach (string unused in images.Keys.Where(k => !references.Contains(k)).ToArray()) images.Remove(unused);
+        }
         return new(manifest, images);
     }
 

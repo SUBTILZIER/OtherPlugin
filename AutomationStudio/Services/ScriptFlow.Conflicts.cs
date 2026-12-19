@@ -10,8 +10,6 @@ internal static partial class ScriptFlow
     private sealed partial class PathAnalysis
     {
         private readonly Dictionary<string, int> _entries = new(StringComparer.Ordinal);
-        private readonly Dictionary<GraphExecutionPlan, ILookup<string, GraphRuntimeConnection>> _routes =
-            new(ReferenceEqualityComparer.Instance);
 
         private BigInteger EntryBit(string id)
         {
@@ -43,8 +41,7 @@ internal static partial class ScriptFlow
             if (a.Count == 0) return false;
             var b = right.Where(Previous).ToHashSet(StringComparer.Ordinal);
             if (b.Count == 0) return false;
-            if (!_routes.TryGetValue(plan, out var routes))
-                _routes.Add(plan, routes = IterationValidation.ExecutionRoutes(plan).ToLookup(e => e.SourceNodeId));
+            var routes = _slices[plan].Next;
             return Reaches(a, b) || Reaches(b, a);
 
             bool Reaches(HashSet<string> from, HashSet<string> targets)
@@ -57,7 +54,8 @@ internal static partial class ScriptFlow
                     Charge();
                     if (targets.Contains(id)) return true;
                     if (plan.Index.GetNode(id) is { NodeKind: NodeKind.ToDo, Disabled: false } jump &&
-                        plan.Index.StaticJump(jump) == null) return true;
+                        !plan.Index.FilterFor(jump).Exact)
+                        foreach (var candidate in plan.Index.PossibleTargets(jump)) stack.Push(candidate.Id);
                     foreach (var edge in routes[id])
                         if (!plan.Index.IsJoin(edge.TargetNodeId) || Previous(edge.TargetNodeId))
                             stack.Push(edge.TargetNodeId);

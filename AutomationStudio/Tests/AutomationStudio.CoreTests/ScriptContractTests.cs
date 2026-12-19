@@ -91,6 +91,36 @@ public sealed class ScriptContractTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ADecisionWithNoNonRecursiveRouteIsNotAnExit(bool beforeCall)
+    {
+        var g = new BlueprintGraph();
+        var entry = new CustomEventNodeViewModel("event") { Title = "worker" };
+        g.Canvas.AddNode(entry);
+        NodeBaseViewModel Call()
+        {
+            var call = g.Factory.CreateCustomEventCallNode(entry.CustomEventId, entry.Title, [], 0, 0);
+            g.Canvas.AddNode(call);
+            return call;
+        }
+        var first = Call();
+        var recursive = Call();
+        var test = g.Add(If);
+        var variable = new VariableBinding("flag", Type: PinKind.Boolean, Literal: "False");
+        VariableDefinitions.Save(g.Canvas, null, variable);
+        var read = (VariableNodeViewModel)g.Add(GetVariable);
+        read.Binding = variable;
+        g.Link(read, test, "value", "condition");
+        var before = g.Print(g.Start, "before");
+        g.Link(before, beforeCall ? test : first);
+        g.Link(entry, beforeCall ? recursive : test);
+        g.Link(test, beforeCall ? first : recursive, "exec_true");
+        g.Link(test, beforeCall ? first : recursive, "exec_false");
+        Verify(Script(g), "递归调用", recursive.Id);
+    }
+
+    [TestMethod]
     [DataRow(1, true)]
     [DataRow(2, true)]
     [DataRow(5, true)]

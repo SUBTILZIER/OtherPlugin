@@ -13,6 +13,56 @@ internal static class GraphResources
     private static bool IsManual(string? mode) =>
         ImageSearchSources.Parse(mode) == ImageSearchSourceMode.ManualImage;
 
+    // Both the resource checker and the packager include dormant/disabled
+    // calls, as their stored dependencies can become active during editing.
+    internal static HashSet<string> ReferencedGraphs(ContentAssetViewModel script,
+        ILookup<string, GraphCallEdge> edges, bool requireResolved)
+    {
+        var pending = new Queue<string>(script.EventGraphs.Concat(script.Functions).Select(g => g.Id));
+        var graphs = new HashSet<string>(StringComparer.Ordinal);
+        while (pending.TryDequeue(out string? graph))
+        {
+            if (!graphs.Add(graph)) continue;
+            foreach (var edge in edges[graph])
+            {
+                if (!string.IsNullOrEmpty(edge.TargetGraphId)) pending.Enqueue(edge.TargetGraphId);
+                else if (requireResolved)
+                    throw new InvalidDataException($"存在未解析的调用：{edge.TargetId}，请先编译。");
+            }
+        }
+        return graphs;
+    }
+
+    private static VariableBinding? ImageDeclaration(GraphFileModel graph, GraphFileModel? main, VariableBinding read)
+    {
+        var declaration = read.Scope == VariableScope.Script && main?.Variables is { } script
+            ? VariableDefinitions.Find(script, read) : null;
+        if (declaration == null && graph.Variables is { } own)
+            declaration = VariableDefinitions.Find(own, read);
+        return declaration?.Type == read.Type ? declaration : null;
+    }
+
+    // GET retains its original default so a copied subgraph with no declaration
+    // still works. Inside a script the live slot wins, even if its image is empty.
+    // Only rewrite detached project DTOs, never the editor or a SET input.
+    internal static bool BindImageReads(ContentAssetModel root, IEnumerable<GraphLibraryItem> graphs)
+    {
+        var main = root.EventGraphs.FirstOrDefault(g => (g.EntryRole ?? g.Graph.EntryRole) == GraphEntryRole.MainEvent)
+            ?? root.EventGraphs.FirstOrDefault();
+        bool changed = false;
+        foreach (var item in graphs)
+        foreach (var node in item.Graph.Nodes)
+        {
+            if (node.Variable is not { Type: PinKind.Image or PinKind.ImageArray } read ||
+                NodeDescriptorCatalog.FromTypeKey(node.NodeTypeKey) != NodeKind.GetVariable) continue;
+            var definition = ImageDeclaration(item.Graph, main?.Graph, read);
+            if (definition == null || definition.Literal == read.Literal) continue;
+            node.Variable = read with { Literal = definition.Literal };
+            changed = true;
+        }
+        return changed;
+    }
+
     // Only call on a detached project DTO. An inactive mode has no source
     // input. A connected manual input, however, still owns its editable default.
     internal static void ClearInactiveProjectSources(GraphFileModel graph)
@@ -34,6 +84,10 @@ internal static class GraphResources
     // Enumerate only fields whose semantics are images, never arbitrary text,
     // program paths, or files created by a running script.
     internal static IEnumerable<ImageReference> Images(GraphFileModel graph, bool includeWiredDefaults = false)
+        => EnumerateImages(graph, includeWiredDefaults, includeInactiveSources: false);
+
+    private static IEnumerable<ImageReference> EnumerateImages(GraphFileModel graph, bool includeWiredDefaults,
+        bool includeInactiveSources, Func<VariableBinding, bool>? declared = null)
     {
         if (graph.Variables is { } declarations)
         {
@@ -62,12 +116,13 @@ internal static class GraphResources
                         path => { if (find) n.ImagePath = path; else n.Text = path; }, targetWired);
                 bool sourceWired = connected.Contains((n.Id, "source_image_path"));
                 string source = (find ? n.SourceImagePath : n.Text3) ?? "";
-                if (IsManual(find ? n.ImageSearchSourceMode : n.Text2) &&
+                if ((IsManual(find ? n.ImageSearchSourceMode : n.Text2) || includeInactiveSources) &&
                     (!sourceWired || includeWiredDefaults && !string.IsNullOrWhiteSpace(source)))
                     yield return new(n, "源图片", source,
                         path => { if (find) n.SourceImagePath = path; else n.Text3 = path; }, sourceWired);
             }
-            if (n.Variable is { Type: PinKind.Image or PinKind.ImageArray, Literal.Length: > 0 } v)
+            if (n.Variable is { Type: PinKind.Image or PinKind.ImageArray, Literal.Length: > 0 } v &&
+                (kind != NodeKind.GetVariable || declared?.Invoke(v) != true))
                 foreach (var image in ImageValues(n, "图片变量", v.Type, v.Literal, path => n.Variable = v with { Literal = path }))
                     yield return image;
 
@@ -119,7 +174,10 @@ internal static class GraphResources
     internal static void ResolveImportedPaths(GraphFileModel graph, string source)
     {
         string folder = Path.GetDirectoryName(Path.GetFullPath(source))!;
-        foreach (var item in Images(graph))
+        // Importing or saving under another name loses the original JSON's
+        // directory. Resolve editable backups as well, even if a wire or the
+        // current source mode temporarily hides them.
+        foreach (var item in EnumerateImages(graph, includeWiredDefaults: true, includeInactiveSources: true))
             if (!string.IsNullOrWhiteSpace(item.Path) && !Path.IsPathRooted(item.Path) &&
                 !item.Path.StartsWith(ImageAssetStore.Prefix, StringComparison.OrdinalIgnoreCase))
                 item.Replace(Path.GetFullPath(item.Path, folder));
@@ -142,19 +200,39 @@ internal static class GraphResources
         return file.FullName;
     }
 
-    internal static List<GraphValidationIssue> Inspect(IEnumerable<ContentAssetViewModel> assets, string directory)
+    internal static List<GraphValidationIssue> Inspect(IEnumerable<ContentAssetViewModel> assets, string directory) =>
+        InspectSnapshots(assets.ToArray(), directory).Issues;
+
+    internal static (int Count, List<GraphValidationIssue> Issues) InspectSnapshots(
+        IReadOnlyCollection<ContentAssetViewModel> assets, string directory)
     {
+        int count = 0;
         var issues = new List<GraphValidationIssue>();
+        var inherited = SharedDeclarations(assets);
         foreach (var asset in assets)
-        foreach (var item in asset.EventGraphs.Concat(asset.Functions))
         {
-            foreach (var reference in Images(item.Graph))
-                Check(reference.Node, reference.Label, reference.Path, true);
+            var main = asset.EventGraphs.FirstOrDefault(g => g.EntryRole == GraphEntryRole.MainEvent)?.Graph;
+            foreach (var item in asset.EventGraphs.Concat(asset.Functions)) InspectGraph(asset, item, main);
+        }
+        return (count, issues);
+
+        void InspectGraph(ContentAssetViewModel asset, GraphListItemViewModel item, GraphFileModel? main)
+        {
+            // The declaration is checked separately. A shared library's GET
+            // still needs its fallback if even one caller supplies no value.
+            bool Declared(VariableBinding read) => ImageDeclaration(item.Graph, main, read) != null ||
+                inherited.TryGetValue(item.Id, out var callers) && callers.All(root =>
+                    ImageDeclaration(item.Graph, root, read) != null);
+            foreach (var reference in EnumerateImages(item.Graph, true, false, Declared))
+            {
+                count++;
+                Check(reference.Node, reference.Label, reference.Path, true, reference.WiredDefault);
+            }
             foreach (var program in item.Graph.Nodes.Where(n => n.NodeTypeKey == "start_program" &&
                 !string.IsNullOrWhiteSpace(n.ProgramPath)))
                 Check(program, "外部程序", program.ProgramPath!, false);
 
-            void Check(NodeFileModel node, string label, string value, bool image)
+            void Check(NodeFileModel node, string label, string value, bool image, bool backup = false)
             {
                 try
                 {
@@ -171,12 +249,35 @@ internal static class GraphResources
                 catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
                     NotSupportedException or UnauthorizedAccessException or System.Security.SecurityException)
                 {
-                    issues.Add(new(node.Disabled ? GraphValidationSeverity.Warning : GraphValidationSeverity.Error,
+                    if (backup) label += "（已连线备用图，打包时需要）";
+                    issues.Add(new(node.Disabled || backup ? GraphValidationSeverity.Warning : GraphValidationSeverity.Error,
                         $"{node.Title} · {label}：{ex.Message}")
                         { AssetId = asset.Id, GraphId = item.Id, NodeId = node.Id });
                 }
             }
         }
-        return issues;
+    }
+
+    private static Dictionary<string, List<GraphFileModel?>> SharedDeclarations(IReadOnlyCollection<ContentAssetViewModel> assets)
+    {
+        var result = new Dictionary<string, List<GraphFileModel?>>(StringComparer.Ordinal);
+        var readers = assets.Where(a => a.Kind == ContentAssetKind.FunctionLibrary)
+            .SelectMany(a => a.Functions).Where(g => g.Graph.Nodes.Any(n => n.Variable is
+                { Scope: VariableScope.Script, Type: PinKind.Image or PinKind.ImageArray } &&
+                NodeDescriptorCatalog.FromTypeKey(n.NodeTypeKey) == NodeKind.GetVariable))
+            .Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
+        if (readers.Count == 0) return result;
+        var edges = GraphWorkspaceReadModel.Create(assets).DependencyIndex.CallEdges.ToLookup(e => e.SourceGraphId);
+        foreach (var script in assets.Where(a => a.Kind == ContentAssetKind.Script))
+        {
+            var main = script.EventGraphs.FirstOrDefault(g => g.EntryRole == GraphEntryRole.MainEvent)?.Graph;
+            foreach (string id in ReferencedGraphs(script, edges, requireResolved: false))
+            {
+                if (!readers.Contains(id)) continue;
+                if (!result.TryGetValue(id, out var callers)) result.Add(id, callers = []);
+                callers.Add(main);
+            }
+        }
+        return result;
     }
 }

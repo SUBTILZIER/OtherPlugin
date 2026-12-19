@@ -176,6 +176,7 @@ public sealed class GraphEditorService
         else if (readResult.RepairError is not null)
             StatusChanged?.Invoke($"图谱已从备份读取，但原路径修复失败；请使用另存为：{readResult.RepairError.Message}");
 
+        GraphResources.ResolveImportedPaths(readResult.Value, path);
         LoadFromModel(readResult.Value);
         CurrentGraphPath = path;
         StatusChanged?.Invoke($"图谱已加载：{Path.GetFileName(path)}");

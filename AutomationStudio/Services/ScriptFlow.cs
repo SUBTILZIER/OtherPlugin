@@ -30,7 +30,7 @@ internal static partial class ScriptFlow
         PathAnalysis.LoopCount(plan, node, out _, out _);
 
     internal static int? KnownGateLimit(GraphExecutionPlan plan, GraphRuntimeNode node) =>
-        Whole(plan, node, "limit", 3);
+        Whole(plan, node, "limit", 3) is int limit && limit >= 0 ? limit : null;
 
     // A later command re-enters a shared gate and invalidates values from its
     // previous invocation. Stop at the first consumer; a possible success, or
@@ -101,13 +101,8 @@ internal static partial class ScriptFlow
         return null;
     }
 
-    private static double? Number(GraphExecutionPlan plan, GraphRuntimeNode node, string pin)
-    {
-        if (plan.Index.HasInputConnection(node.Id, pin) &&
-            Source(plan, node, pin)?.NodeKind is not (NodeKind.IntegerConstant or NodeKind.FloatConstant))
-            return null;
-        return new NumericInputAnalysis(plan).Literal(node, pin);
-    }
+    private static double? Number(GraphExecutionPlan plan, GraphRuntimeNode node, string pin) =>
+        new NumericInputAnalysis(plan).FixedInput(node, pin);
 
     private static string? Text(GraphExecutionPlan plan, GraphRuntimeNode node, string pin, string fallback)
     {

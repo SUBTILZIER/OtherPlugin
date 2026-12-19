@@ -56,7 +56,9 @@ internal static class ContinuousInputs
                 (facts & (Effects.Sends | Effects.InfiniteLoop)) == (Effects.Sends | Effects.InfiniteLoop) ||
                 (facts & (Effects.Holds | Effects.Waits)) == (Effects.Holds | Effects.Waits)) return true;
         }
-        return false;
+        // A finite gesture can repeat indefinitely via an ordinary execution
+        // wire (including a jump or a called graph), without a While node.
+        return (facts & Effects.Sends) != 0 && model.ConfiguredPlan(assetId).MayReenter;
     }
 
     internal static bool NeedsStop(ScriptRunSettings settings) =>

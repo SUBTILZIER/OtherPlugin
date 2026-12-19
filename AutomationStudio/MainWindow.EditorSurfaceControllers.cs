@@ -45,8 +45,7 @@ public partial class MainWindow
     private void InitializeControllers()
     {
         RebuildEditorControllers();
-        _scriptHotkeyService = new ScriptHotkeyService(this, HandleScriptHotkey, EditorOwnsKey,
-            () => _activeEditorSession?.DetachedWindow?.IsActive == true);
+        _scriptHotkeyService = new ScriptHotkeyService(this, HandleScriptHotkey, EditorOwnsKey);
         _mousePickController = new MousePickController(this, SetStatus, _scriptHotkeyService.SuspendTriggers);
         PreviewKeyUp += (_, e) =>
         {

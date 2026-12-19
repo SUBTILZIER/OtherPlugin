@@ -57,8 +57,7 @@ public sealed class RuntimeContext : IDisposable
     internal bool UsedInitialVariable { get; set; }
 
     internal RuntimeVariables Variables { get; private init; } = new();
-    internal HashSet<string> ActiveLoops { get; } = new(StringComparer.Ordinal);
-    internal HashSet<string> ActiveSequences { get; } = new(StringComparer.Ordinal);
+    internal FlowFrames Frames { get; } = new();
     // A port has one owner per invocation. Forks run independently, but the
     // next visit to that port in a loop resumes its own gates after the join.
     private sealed class FlowScope(int depth = 0, string? fork = null, FlowScope? parent = null)
@@ -110,7 +109,7 @@ public sealed class RuntimeContext : IDisposable
                 {
                     source = (c._flow.Depth, new RandomStreams.Source(c._flow,
                         c.Variables.LastWriter(variable), variable.Name, variable.Scope == VariableScope.Script,
-                        c._flow.Width(plan)));
+                        c._flow.Width(plan), WroteDifferentValue: !c.Variables.SameValue(parent.Variables, variable, compareWriter: false)));
                     break;
                 }
         }
@@ -129,7 +128,8 @@ public sealed class RuntimeContext : IDisposable
                     // the worker that happened to resolve that port first.
                     var origin = node.Variable is { } slot && wire.SourcePinName == "value"
                         ? new RandomStreams.Source(c._flow, node.Id, slot.Name,
-                            slot.Scope == VariableScope.Script, c._flow.Width(plan))
+                            slot.Scope == VariableScope.Script, c._flow.Width(plan),
+                            WroteDifferentValue: !c.Variables.SameValue(parent.Variables, slot, compareWriter: false))
                         : new RandomStreams.Source(c._flow, node.Id, wire.SourcePinName, false,
                             c._flow.Width(plan), node.NodeKind);
                     source = (c._flow.Depth, origin);
@@ -453,7 +453,8 @@ public sealed class RuntimeContext : IDisposable
     internal RuntimeContext Fork(IReadOnlyDictionary<string, object> snapshot, string? node = null, string? port = null,
         ExecutionHolds? branchHolds = null)
     {
-        var fork = new RuntimeContext(_streams, node != null && port != null ? _flow.Branch(node, port) : new FlowScope(), this)
+        var fork = new RuntimeContext(node != null && port != null ? _streams.Fork() : _streams,
+            node != null && port != null ? _flow.Branch(node, port) : new FlowScope(), this)
         {
             PureNodeResolver = PureNodeResolver,
             Variables = Variables.Fork(),

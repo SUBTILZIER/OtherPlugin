@@ -46,6 +46,8 @@ internal sealed class ScriptHotkeyService : IDisposable
     private int _triggerSuspendCount;
     private long _inputEpoch;
     private long _startEpoch;
+    private long _typingEpoch;
+    private readonly HashSet<Window> _editors = [];
     private Window? _activeTool;
     private bool _disposed;
 
@@ -63,8 +65,41 @@ internal sealed class ScriptHotkeyService : IDisposable
             Interval = TimeSpan.FromMilliseconds(80),
         };
         _flushTimer.Tick += (_, _) => FlushReadyPresses();
+        TrackEditor(owner);
         ComponentDispatcher.EnterThreadModal += CancelQueuedStarts;
     }
+
+    // A detached editor can receive focus while execution has frozen the
+    // selected session. Follow actual window focus, not the active tab.
+    internal void TrackEditor(Window window)
+    {
+        if (!_editors.Add(window)) return;
+        window.AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(EditorFocus), true);
+        window.Closed += UntrackEditor;
+    }
+
+    private void UntrackEditor(object? sender, EventArgs args)
+    {
+        if (sender is not Window window || !_editors.Remove(window)) return;
+        window.RemoveHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(EditorFocus));
+        window.Closed -= UntrackEditor;
+    }
+
+    private static bool TypingKey(HotkeyAddress key) =>
+        key.Device == ScriptHotkeyInputKind.Keyboard && Enum.TryParse<Key>(key.Key, out var value) &&
+        CommandInput.TextKey(value);
+
+    private void EditorFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_disposed || !CommandInput.IsTextEntry(e.NewFocus)) return;
+        // A single tap may still be waiting for a possible double. Never
+        // let a queued start, or its taps, cross into a text-edit session.
+        _typingEpoch++;
+        _sequence.CancelStarts(TypingKey);
+        if (!_sequence.HasPending) _flushTimer.Stop();
+    }
+
+    private bool EditorActive => _editors.Any(window => window.IsActive) || _detachedActive?.Invoke() == true;
 
     // Owner dialogs have their own shortcuts. A key used to edit a shortcut
     // must not also start a script, even if the dialog closes before dispatch.
@@ -101,7 +136,7 @@ internal sealed class ScriptHotkeyService : IDisposable
 
     public ScriptHotkeyRefreshResult Refresh(
         IEnumerable<ContentAssetViewModel> assets,
-        Func<ContentAssetViewModel, bool> isStopHotkeyActive, bool runningChange = false)
+        Func<ContentAssetViewModel, object?> stopTarget, bool runningChange = false)
     {
         if (_disposed || _owner.Dispatcher.HasShutdownStarted || _owner.Dispatcher.HasShutdownFinished)
             return new ScriptHotkeyRefreshResult([], HookInstallResult.None);
@@ -111,14 +146,14 @@ internal sealed class ScriptHotkeyService : IDisposable
         // Arm both devices before dispatching a start. A mouse stop must be ready
         // even when the start key is on the keyboard (and vice versa).
         var needed = plan.Bindings.Where(b => b.Action == ScriptHotkeyAction.Start ||
-            b.Asset.RunSettings.StartHotkey.IsConfigured || isStopHotkeyActive(b.Asset)).ToArray();
+            b.Asset.RunSettings.StartHotkey.IsConfigured || stopTarget(b.Asset) != null).ToArray();
         var hooks = InstallHooks(needed.Any(b => b.Address.Device == ScriptHotkeyInputKind.Keyboard),
             needed.Any(b => b.Address.Device == ScriptHotkeyInputKind.Mouse));
         bool Available(HotkeyBinding b) => b.Address.Device == ScriptHotkeyInputKind.Keyboard
             ? hooks.Keyboard.Installed : hooks.Mouse.Installed;
         var unavailable = needed.Where(b => !Available(b)).Select(b => b.Asset.Id).ToHashSet();
-        _sequence.Replace(needed.Where(b => Available(b) &&
-            (b.Action == ScriptHotkeyAction.Stop || !unavailable.Contains(b.Asset.Id))), isStopHotkeyActive, runningChange);
+        _sequence.ReplaceWithOwners(needed.Where(b => Available(b) &&
+            (b.Action == ScriptHotkeyAction.Stop || !unavailable.Contains(b.Asset.Id))), stopTarget, runningChange);
         if (!_sequence.HasPending) _flushTimer.Stop();
         return new ScriptHotkeyRefreshResult(plan.Issues.Select(i => i.Message).ToArray(), hooks) { Plan = plan };
     }
@@ -152,6 +187,7 @@ internal sealed class ScriptHotkeyService : IDisposable
             return;
 
         _disposed = true;
+        foreach (var window in _editors.ToArray()) UntrackEditor(window, EventArgs.Empty);
         _flushTimer.Stop();
         _sequence.Cancel();
         UninstallHooks();
@@ -182,9 +218,11 @@ internal sealed class ScriptHotkeyService : IDisposable
         bool start = _sequence.IsStart(key);
         if (start && SuppressStarts) return;
         long epoch = _startEpoch;
+        long typing = _typingEpoch;
         PostToOwner(() =>
         {
             if (_triggerSuspendCount > 0 || start && (epoch != _startEpoch || SuppressStarts)) return;
+            if (start && typing != _typingEpoch && TypingKey(key)) return;
             _sequence.Press(key, now);
             if (!_disposed && _sequence.HasPending && !_flushTimer.IsEnabled) _flushTimer.Start();
         });
@@ -206,7 +244,7 @@ internal sealed class ScriptHotkeyService : IDisposable
         // Decide before posting: the local command can close the asset page.
         bool start = _sequence.IsStart(address);
         if (start && (AnotherModifierDown(vk) ||
-            ((_owner.IsActive || _detachedActive?.Invoke() == true) && _localCommand?.Invoke(key) == true))) return;
+            (EditorActive && _localCommand?.Invoke(key) == true))) return;
         long now = Environment.TickCount64;
         if (!start && _sequence.Handles(address, now)) _claimedStops.Add(vk);
         QueuePress(address, now);

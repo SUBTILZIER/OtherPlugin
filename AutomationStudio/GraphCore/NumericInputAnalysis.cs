@@ -15,6 +15,52 @@ internal sealed class NumericInputAnalysis(GraphExecutionPlan plan)
 
     private readonly Dictionary<string, Interval?> _known = new(StringComparer.Ordinal);
     private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double?> _fixed = new(StringComparer.Ordinal);
+
+    // Control flow requires proof of both availability and the exact number.
+    // An interval used by range diagnostics alone doesn't supply that proof.
+    internal double? FixedInput(GraphRuntimeNode node, string key)
+    {
+        if (plan.Index.GetInputConnection(node.Id, key) is not { } wire) return Literal(node, key);
+        if (plan.Index.GetNode(wire.SourceNodeId) is not { Disabled: false } source ||
+            !PinCompatibility.Accepts(wire.SourcePinKind, wire.TargetPinKind)) return null;
+        if (source.NodeKind == NodeKind.Reroute)
+        {
+            if (wire.SourcePinName != "out" || source.RoutedKind != wire.SourcePinKind ||
+                !plan.Index.HasInputConnection(source.Id, "in")) return null;
+        }
+        else if (wire.SourcePinName != "value" || NumericCatalog.Find(source.NodeKind)?.Output != wire.SourcePinKind)
+            return null;
+
+        if (_fixed.TryGetValue(source.Id, out var cached)) return cached;
+        if (_visiting.Count >= 128 || !_visiting.Add(source.Id)) return null;
+        try { return _fixed[source.Id] = EvaluateFixed(source); }
+        finally { _visiting.Remove(source.Id); }
+    }
+
+    private double? EvaluateFixed(GraphRuntimeNode node)
+    {
+        if (node.NodeKind == NodeKind.Reroute) return FixedInput(node, "in");
+        if (NumericCatalog.Find(node.NodeKind) is not { Output: PinKind.Integer or PinKind.Float } spec) return null;
+        // Match the runtime's lazy Select. Never inspect an unchosen input.
+        if (node.NodeKind is NodeKind.SelectInteger or NodeKind.SelectFloat)
+        {
+            if (plan.Index.HasInputConnection(node.Id, "condition") ||
+                Literal(node, "condition") is not double flag || flag is not (0 or 1)) return null;
+            var selected = spec.Arguments[flag == 1 ? 1 : 2];
+            return FixedInput(node, selected.Name) is double value && selected.Check(value) == null ? value : null;
+        }
+        Span<double> args = stackalloc double[Math.Max(3, spec.Arguments.Length)];
+        args.Clear();
+        for (int i = 0; i < spec.Arguments.Length; ++i)
+        {
+            var arg = spec.Arguments[i];
+            if (!arg.Connectable && plan.Index.HasInputConnection(node.Id, arg.Name)) return null;
+            if (FixedInput(node, arg.Name) is not double value || arg.Check(value) != null) return null;
+            args[i] = value;
+        }
+        return NumericEvaluator.FixedResult(node, spec, args);
+    }
 
     public double? Literal(GraphRuntimeNode node, string key)
     {
@@ -117,9 +163,10 @@ internal sealed class NumericInputAnalysis(GraphExecutionPlan plan)
 
         void Check(string pin, string label, int minimum, int maximum = int.MaxValue)
         {
-            if (plan.Index.GetInputConnection(node.Id, pin) is not { } wire ||
-                Bounds(wire.SourceNodeId) is not { } range ||
-                range.Minimum >= minimum && range.Maximum <= maximum) return;
+            if (plan.Index.GetInputConnection(node.Id, pin) is not { } wire) return;
+            Interval? known = Bounds(wire.SourceNodeId);
+            if (known == null && FixedInput(node, pin) is double exact) known = new(exact, exact);
+            if (known is not { } range || range.Minimum >= minimum && range.Maximum <= maximum) return;
             bool invalid = range.Maximum < minimum || range.Minimum > maximum;
             string message = $"「{node.Title}」{label}的来源为 {range}，" +
                 (invalid ? "超出" : "可能超出") + $"有效范围 {minimum}～{maximum}。请检查上游或使用「限制范围」。";

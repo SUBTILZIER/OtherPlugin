@@ -97,6 +97,7 @@ public sealed partial class ControlFlowParityTests
         var journal = new ExecutionJournal();
         var result = new Probe().Executor(journal).Execute(g.Reload(), ".");
         Assert.AreEqual(!recursive, result.Success);
+        if (recursive) Assert.IsEmpty(journal.Snapshot(), "Detect a return cycle before running the target.");
         if (recursive) StringAssert.Contains(result.Message, "返回跳转环路");
         Assert.AreEqual(recursive ? 0 : 1, journal.Snapshot().Count(row => row.Message == "已输出：arrived"));
     }

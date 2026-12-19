@@ -34,9 +34,9 @@ internal static class NumericEvaluator
             var key = new RandomSamples.Input(values[0], values[1], values[2]);
             int? seed = node.NodeKind is NodeKind.StreamInteger or NodeKind.StreamFloat or NodeKind.StreamBoolean or NodeKind.StreamChance
                 ? (int)values[spec.Arguments.Length - 1] : null;
-            value = context.Samples.Draw(node.Id, key, seed, rng => Compute(node, [key.A, key.B, key.C], rng));
+            value = context.Samples.Draw(node.Id, key, seed, rng => Draw(node, key, rng));
         }
-        else value = Compute(node, values, Random.Shared);
+        else value = Compute(node, values);
         if (BlueprintOperator.Find(node.NodeKind) is { } op)
             context.Observation?.Compared(node, op,
                 op.Type == PinKind.Integer ? (object)(int)values[0] : values[0],
@@ -55,13 +55,56 @@ internal static class NumericEvaluator
         return number;
     }
 
-    private static object Compute(GraphRuntimeNode node, ReadOnlySpan<double> values, Random random)
+    private static object Draw(GraphRuntimeNode node, RandomSamples.Input key, Random random)
+    {
+        double a = key.A, b = key.B, c = key.C;
+        if (node.NodeKind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomSteppedInteger or
+            NodeKind.StreamInteger or NodeKind.StreamFloat && a > b)
+            throw Error(node, "最小值应小于或等于最大值。");
+        return node.NodeKind switch
+        {
+            // Use an Int64 exclusive bound to keep Int32.MaxValue reachable.
+            NodeKind.RandomInteger or NodeKind.StreamInteger => a == b ? (int)a : (int)random.NextInt64((long)a, (long)b + 1),
+            NodeKind.RandomFloat or NodeKind.StreamFloat => a == b ? a : RandomBetween(a, b, random.NextDouble()),
+            NodeKind.StreamBoolean => random.Next(2) == 1,
+            NodeKind.RandomSteppedInteger => (int)((long)a + (long)c * random.NextInt64(((long)b - (long)a) / (long)c + 1)),
+            NodeKind.RandomChance or NodeKind.StreamChance => random.NextDouble() * 100 < a,
+            _ => throw Error(node, "未注册的随机运算。")
+        };
+    }
+
+    // Called with validated, proven operands only. Compilation cannot reach
+    // Draw or advance any stream; deterministic operators share runtime math.
+    internal static double? FixedResult(GraphRuntimeNode node, NumberSpec spec, ReadOnlySpan<double> values)
+    {
+        if (spec.Randomized)
+        {
+            double lo = values[0], hi = values[1];
+            return node.NodeKind switch
+            {
+                NodeKind.RandomInteger or NodeKind.StreamInteger or NodeKind.RandomFloat or NodeKind.StreamFloat
+                    when lo == hi => lo,
+                NodeKind.RandomSteppedInteger when lo <= hi && hi - lo < values[2] => lo,
+                _ => null
+            };
+        }
+        try
+        {
+            return Compute(node, values) switch { int i => i, double d => d, _ => null };
+        }
+        catch (Exception error) when (error is PureNodeEvaluationException or ArithmeticException or ArgumentException or FormatException)
+        {
+            // Invalid arithmetic is never a proof of a constant (especially zero).
+            return null;
+        }
+    }
+
+    private static object Compute(GraphRuntimeNode node, ReadOnlySpan<double> values)
     {
         double a = values[0], b = values[1], c = values[2];
         if (BlueprintOperator.Find(node.NodeKind) is { } op)
             return op.Test(op.Type == PinKind.Integer ? ((int)a).CompareTo((int)b) : a.CompareTo(b));
-        if (node.NodeKind is NodeKind.RandomInteger or NodeKind.RandomFloat or NodeKind.RandomSteppedInteger or NodeKind.StreamInteger or NodeKind.StreamFloat && a > b ||
-            node.NodeKind is NodeKind.MathClamp or NodeKind.IntegerClamp or NodeKind.IntegerWrap or NodeKind.InRange or NodeKind.FloatNotInRange or NodeKind.IntegerInRange or NodeKind.IntegerNotInRange && b > c)
+        if (node.NodeKind is NodeKind.MathClamp or NodeKind.IntegerClamp or NodeKind.IntegerWrap or NodeKind.InRange or NodeKind.FloatNotInRange or NodeKind.IntegerInRange or NodeKind.IntegerNotInRange && b > c)
             throw Error(node, "最小值应小于或等于最大值。");
         if (node.NodeKind is NodeKind.MathDivide or NodeKind.MathModulo or NodeKind.MathRemainder or NodeKind.IntegerDivide or NodeKind.IntegerMultiple && b == 0)
             throw Error(node, "除数不可为 0。");
@@ -82,12 +125,6 @@ internal static class NumericEvaluator
 
         object result = node.NodeKind switch
         {
-            // Use an Int64 exclusive bound to keep Int32.MaxValue reachable.
-            NodeKind.RandomInteger or NodeKind.StreamInteger => a == b ? (int)a : (int)random.NextInt64((long)a, (long)b + 1),
-            NodeKind.RandomFloat or NodeKind.StreamFloat => a == b ? a : RandomBetween(a, b, random.NextDouble()),
-            NodeKind.StreamBoolean => random.Next(2) == 1,
-            NodeKind.RandomSteppedInteger => (int)((long)a + (long)c * random.NextInt64(((long)b - (long)a) / (long)c + 1)),
-            NodeKind.RandomChance or NodeKind.StreamChance => random.NextDouble() * 100 < a,
             NodeKind.IntegerConstant => (int)a,
             NodeKind.FloatConstant => a,
             NodeKind.IntegerToFloat => a,

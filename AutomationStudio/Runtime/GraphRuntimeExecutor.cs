@@ -14,7 +14,6 @@ namespace AutomationStudioWpf.Runtime;
 /// </summary>
 public sealed partial class GraphRuntimeExecutor
 {
-    private const int MaxNestedToDoReturnJumps = 256;
 
     private readonly RuntimeAdapters _adapters;
     private readonly NodeRegistry _nodeRegistry;
@@ -81,6 +80,9 @@ public sealed partial class GraphRuntimeExecutor
             return GraphExecutionResult.Fatal("执行失败：图中没有开始节点。");
         }
 
+        if (debug?.Launch.NodeId == null &&
+            Services.ScriptFlow.CheckUnprepared(plan, assets) is { Severity: GraphCore.GraphValidationSeverity.Error } error)
+            return GraphExecutionResult.Fatal(error.Message);
         try { context.Variables.Initialize(plan.Variables); }
         catch (FormatException e) { return GraphExecutionResult.Fatal(e.Message); }
         var state = new RuntimeExecutionState { Trace = Journal?.Begin(plan.GraphId), Debug = debug };
@@ -157,7 +159,8 @@ public sealed partial class GraphRuntimeExecutor
             return GraphExecutionResult.Fatal("流程嵌套过深，已在进入子流程前停止。");
         GraphRuntimeNode? currentNode = firstNode;
         int stepCount = 0;
-        Dictionary<string, long>? visits = null;
+        Dictionary<string, (long Boundary, long Input)>? visits = null;
+        Dictionary<string, int>? occurrences = null;
         using var path = new RuntimeContext.ExecutionPath(context);
 
         while (currentNode is not null)
@@ -181,15 +184,21 @@ public sealed partial class GraphRuntimeExecutor
             if (plan.Index.CanReenter(currentNode.Id) || state.Debug?.Launch.NodeId == currentNode.Id)
             {
                 visits ??= new(StringComparer.Ordinal);
-                if (visits.TryGetValue(currentNode.Id, out long prior))
+                if (visits.TryGetValue(currentNode.Id, out var prior))
                 {
-                    context.DiscardSince(prior);
+                    if (context.Holds.InputVersion != prior.Input || context.Holds.HoldingInput)
+                    {
+                        occurrences ??= new(StringComparer.Ordinal);
+                        int count = occurrences[currentNode.Id] = 1 + occurrences.GetValueOrDefault(currentNode.Id, 1);
+                        context.Holds.CheckRepeatedGesture(plan, currentNode, count);
+                    }
+                    context.DiscardSince(prior.Boundary);
                     // Forget inner joins, otherwise they could erase freshly
                     // produced values from the beginning of this new pass.
                     foreach (var pair in visits)
-                        if (pair.Value >= prior) visits.Remove(pair.Key);
+                        if (pair.Value.Boundary >= prior.Boundary) visits.Remove(pair.Key);
                 }
-                visits[currentNode.Id] = context.MarkOutputBoundary();
+                visits[currentNode.Id] = (context.MarkOutputBoundary(), context.Holds.InputVersion);
             }
 
             if (plan.Index.IsJoin(currentNode.Id) || currentNode.NodeKind == NodeKind.MultiThread)
@@ -252,19 +261,11 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeExecutionState state,
         CancellationToken ct)
     {
-        if (state.ActiveToDoReturnJumps.Count >= MaxNestedToDoReturnJumps)
+        var jumpKey = new ReturnJump(plan.Index, sourceNode.Id, jumpTarget.Id);
+        if (jumpKey.Enter(state.ActiveToDoReturnJumps) is { } problem)
         {
-            string tooDeepMessage = $"执行失败：ToDo 返回跳转嵌套超过安全上限 {MaxNestedToDoReturnJumps}，已停止。";
-            Logger.Error(tooDeepMessage);
-            return GraphExecutionResult.Fatal(tooDeepMessage);
-        }
-
-        string jumpKey = MakeToDoReturnJumpKey(plan, sourceNode.Id, jumpTarget.Id);
-        if (!state.ActiveToDoReturnJumps.Add(jumpKey))
-        {
-            string loopMessage = $"执行失败：检测到 ToDo 返回跳转环路：{sourceNode.Title} -> {jumpTarget.Title} {jumpTarget.NodeNumber}。";
-            Logger.Error(loopMessage);
-            return GraphExecutionResult.Fatal(loopMessage);
+            Logger.Error(problem);
+            return GraphExecutionResult.Fatal(problem);
         }
 
         long start = context.BeginReturnTarget(jumpTarget.Id);
@@ -569,9 +570,6 @@ public sealed partial class GraphRuntimeExecutor
             : plan.Index.GetNode(connection.TargetNodeId);
     }
 
-    private static string MakeToDoReturnJumpKey(GraphExecutionPlan plan, string sourceNodeId, string targetNodeId) =>
-        $"{RuntimeHelpers.GetHashCode(plan)}:{sourceNodeId}->{targetNodeId}";
-
     private static RuntimeContext CreateRuntimeContext()
     {
         return new RuntimeContext
@@ -726,14 +724,13 @@ public sealed partial class GraphRuntimeExecutor
         public ManualDebugSession? Debug { get; init; }
         public HashSet<CallId> CallStack { get; } = [];
 
-        public HashSet<string> ActiveToDoReturnJumps { get; } = new(StringComparer.Ordinal);
+        public HashSet<ReturnJump> ActiveToDoReturnJumps { get; } = [];
 
         public RuntimeExecutionState CreateBranchState()
         {
             var state = new RuntimeExecutionState { Trace = Trace, Debug = Debug };
             state.CallStack.UnionWith(CallStack);
-            foreach (string key in ActiveToDoReturnJumps)
-                state.ActiveToDoReturnJumps.Add(key);
+            state.ActiveToDoReturnJumps.UnionWith(ActiveToDoReturnJumps);
             return state;
         }
     }

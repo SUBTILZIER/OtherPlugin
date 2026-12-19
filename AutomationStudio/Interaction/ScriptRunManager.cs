@@ -34,10 +34,15 @@ internal sealed class ScriptRunManager : IDisposable
         }
     }
 
-    public bool IsHotkeyRunActive(ContentAssetViewModel asset)
+    public bool IsHotkeyRunActive(ContentAssetViewModel asset) => StopTarget(asset) != null;
+
+    // A restart owns the stop gesture as soon as it is accepted, even
+    // while the previous execution is unwinding. The same ticket remains
+    // valid after admission; rejected duplicate starts do not replace it.
+    internal object? StopTarget(ContentAssetViewModel asset)
     {
         lock (_stateGate)
-            return _running.ContainsKey(asset.Id) || _pendingStarts.ContainsKey(asset.Id);
+            return _pendingStarts.GetValueOrDefault(asset.Id) ?? _running.GetValueOrDefault(asset.Id)?.Ticket;
     }
 
     public ScriptRunManager(
@@ -117,7 +122,7 @@ internal sealed class ScriptRunManager : IDisposable
             _pendingStarts.Remove(asset.Id);
             if (_disposed || RuntimeShutdownGate.IsShutdownStarted) return;
 
-            state = new ScriptRunState(asset);
+            state = new ScriptRunState(asset, ticket);
             _running[asset.Id] = state;
             state.RunningTask = RunManagedStateAsync(state, settings, fromHotkey);
         }
@@ -280,6 +285,19 @@ internal sealed class ScriptRunManager : IDisposable
         if (readModel is null)
             return;
 
+        // A queued restart can obtain a different revision from the one that
+        // registered the hotkey. An unavailable plan is not a safe empty plan.
+        if (readModel.DependencyIndex.GetMainEvent(asset.Id) != null &&
+            readModel.ConfiguredPlan(asset.Id) is { Success: false } invalid)
+        {
+            string detail = invalid.Issues.FirstOrDefault(i => i.Severity == GraphValidationSeverity.Error)?.Message
+                ?? "运行计划不可用。";
+            string failure = $"脚本未启动：{asset.Name}：{detail}";
+            Logger.Error(failure);
+            PublishStatus(failure);
+            return;
+        }
+
         // Recheck the exact compiled snapshot even for a queued/restarted hotkey.
         bool needsProtection = fromHotkey && ContinuousInputs.NeedsStop(settings);
         Runtime.LoopBounds? proof = null;
@@ -382,13 +400,14 @@ internal sealed class ScriptRunManager : IDisposable
     private static TimeSpan GetDuration(ScriptRunSettings settings) =>
         new(settings.DurationHours, settings.DurationMinutes, settings.DurationSeconds);
 
-    private sealed class ScriptRunState(ContentAssetViewModel asset) : IDisposable
+    private sealed class ScriptRunState(ContentAssetViewModel asset, object ticket) : IDisposable
     {
         private readonly object _cancellationGate = new();
         private readonly TaskCompletionSource _startSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool _disposed;
 
         public ContentAssetViewModel Asset { get; } = asset;
+        public object Ticket { get; } = ticket;
 
         public CancellationTokenSource Cancellation { get; } = new();
 

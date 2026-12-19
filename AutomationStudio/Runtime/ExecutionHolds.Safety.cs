@@ -24,6 +24,13 @@ internal sealed partial class ExecutionHolds
     internal void RejectUnboundedInput(string title) =>
         _state.Guard?.Reject(title, "将持续发送输入或保持按下");
 
+    internal void CheckRepeatedGesture(GraphExecutionPlan plan, GraphRuntimeNode node, int occurrence)
+    {
+        if (_state.Guard != null &&
+            _state.LoopBounds?.Value?.PermitsEntry(plan, node.Id, occurrence) != true)
+            _state.Guard.Reject(node.Title, "的执行连线重复进入，无法确认输入会停止");
+    }
+
     // A waiter can start before or after another worker leaves a hold for
     // the join. Observe both orders under the same lock as ownership changes.
     // A live sibling doing a bounded press/release is not a stuck input.

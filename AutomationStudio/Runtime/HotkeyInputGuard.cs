@@ -7,6 +7,8 @@ internal sealed class LoopBounds(GraphExecutionPlan main, RuntimeAssetLibrary as
 {
     private readonly Dictionary<GraphExecutionPlan, Dictionary<string, long>> _limits =
         new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<GraphExecutionPlan, Dictionary<string, int>> _chains =
+        new(ReferenceEqualityComparer.Instance);
 
     internal bool Matches(GraphExecutionPlan plan, RuntimeAssetLibrary library) =>
         ReferenceEquals(plan, main) && ReferenceEquals(library, assets);
@@ -20,6 +22,25 @@ internal sealed class LoopBounds(GraphExecutionPlan main, RuntimeAssetLibrary as
 
     internal bool Permits(GraphExecutionPlan plan, string node, int completed) =>
         _limits.TryGetValue(plan, out var nodes) && completed < nodes.GetValueOrDefault(node);
+
+    // The visit count is local to one execution chain. A bounded path cannot
+    // enter an input-bearing site more times than its distinct states in the
+    // proof. Non-terminating input components invalidate the entire proof.
+    internal void RecordChain(GraphExecutionPlan plan, IEnumerable<string> ids)
+    {
+        var visits = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (string id in ids)
+        {
+            if (!plan.Index.CanReenter(id)) continue;
+            int total = visits[id] = 1 + visits.GetValueOrDefault(id);
+            if (total < 2) continue;
+            if (!_chains.TryGetValue(plan, out var sites)) _chains.Add(plan, sites = new(StringComparer.Ordinal));
+            sites[id] = Math.Max(sites.GetValueOrDefault(id), total);
+        }
+    }
+
+    internal bool PermitsEntry(GraphExecutionPlan plan, string node, int occurrence) =>
+        _chains.TryGetValue(plan, out var sites) && occurrence <= sites.GetValueOrDefault(node);
 }
 
 // One policy per configured invocation. ExecutionContext carries it through the

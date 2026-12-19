@@ -10,6 +10,19 @@ namespace AutomationStudioWpf.Interaction;
 /// the canvas. IsInputMethodEnabled applies to the actual focus target.</summary>
 internal static class CommandInput
 {
+    // Includes the editor inside an editable combo, a popup's highlighted
+    // ComboBoxItem and rich text descendants. Function keys are commands,
+    // not text, and retain the explicit shortcut policy.
+    internal static bool TextKey(Key key) => key is < Key.F1 or > Key.F24;
+
+    internal static bool IsTextEntry(IInputElement? target)
+    {
+        for (var current = target as DependencyObject; current != null; current = VisualTreeUtility.GetParent(current))
+            if (current is System.Windows.Controls.Primitives.TextBoxBase or System.Windows.Controls.PasswordBox or
+                System.Windows.Controls.ComboBox or System.Windows.Controls.ComboBoxItem) return true;
+        return false;
+    }
+
     internal static void Attach(UIElement surface)
     {
         InputMethod.SetIsInputMethodEnabled(surface, false);

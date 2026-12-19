@@ -81,8 +81,7 @@ public sealed partial class GraphRuntimeExecutor
     private NodeExecutionResult ExecuteSequence(GraphExecutionPlan plan, GraphRuntimeNode node, int paths,
         RuntimeContext context, string directory, RuntimeAssetLibrary assets, RuntimeExecutionState state, CancellationToken token)
     {
-        if (context.ActiveSequences.Count >= 64 || !context.ActiveSequences.Add(node.Id))
-            return NodeExecutionResult.Fatal("顺序执行重复进入或嵌套超过 64 层，请勿将步骤接回同一节点。");
+        if (context.Frames.Enter(node) is { } problem) return NodeExecutionResult.Fatal(problem);
         try
         {
             int executed = 0;
@@ -97,7 +96,7 @@ public sealed partial class GraphRuntimeExecutor
             }
             return NodeExecutionResult.Ok($"依次执行 {executed} 路");
         }
-        finally { context.ActiveSequences.Remove(node.Id); }
+        finally { context.Frames.Leave(node); }
     }
 
     private static NodeExecutionResult WaitUntil(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context,

@@ -28,13 +28,13 @@ internal sealed class RuntimeVariables
 
     // Fork snapshots share immutable slots. Only compare the variable that
     // was actually read; a write to an unrelated variable is not a new input.
-    internal bool SameValue(RuntimeVariables snapshot, VariableBinding variable)
+    internal bool SameValue(RuntimeVariables snapshot, VariableBinding variable, bool compareWriter = true)
     {
         var current = Frame(variable).GetValueOrDefault(variable.Name);
         var original = snapshot.Frame(variable).GetValueOrDefault(variable.Name);
         if (ReferenceEquals(current, original)) return true;
         if (current == null || original == null || current.Kind != original.Kind ||
-            current.Writer != original.Writer) return false;
+            compareWriter && current.Writer != original.Writer) return false;
         return RuntimeValueIdentity.Same(current.Value, original.Value);
     }
 

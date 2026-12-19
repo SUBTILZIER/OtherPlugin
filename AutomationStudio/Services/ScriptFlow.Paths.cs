@@ -18,6 +18,8 @@ internal static partial class ScriptFlow
         // graph. This pass never mistakes an input policy for a compile error.
         private bool CheckingStructure => bounds == null;
         private readonly HashSet<CallId> _calls = [];
+        private readonly Dictionary<CallId, GraphValidationIssue> _recurrences = [];
+        private readonly HashSet<ReturnJump> _jumps = [];
         internal GraphValidationIssue? StructuralIssue { get; private set; }
 
         private readonly record struct GateId(int Scope, string Id);
@@ -64,8 +66,7 @@ internal static partial class ScriptFlow
         // a mandatory up, nor may an ambiguous re-press be silently discarded.
         private readonly record struct State(Gates Gates, BigInteger Held, BigInteger Pressed,
             bool Sent = false, FlowSignal Signal = FlowSignal.Normal, BigInteger Written = default,
-            bool Conditional = false, BigInteger Entries = default, bool GatePassed = false);
-        private State Possible(State state) => CheckingStructure ? state with { Conditional = true } : state;
+            BigInteger Entries = default, bool GatePassed = false);
         private readonly record struct Visit(string Id, string Port, State State);
         // Worker outputs are transactional, but gates remember every visit.
         // A sibling can fail immediately before or after any gate transition.
@@ -78,8 +79,9 @@ internal static partial class ScriptFlow
             internal readonly int RootDepth = rootDepth;
         }
 
-        private readonly record struct Frame(GraphExecutionPlan Plan, int Scope = 0, int Depth = 0,
-            string? Stop = null, WorkerHistory? History = null, IndexCursor? Indices = null);
+        private readonly record struct Frame(GraphExecutionPlan Plan, FlowFrames Blocks, int Scope = 0, int Depth = 0,
+            string? Stop = null, WorkerHistory? History = null, IndexCursor? Indices = null,
+            ImmutableHashSet<string>? Forks = null);
         private readonly Dictionary<string, int> _locals = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<(int Parent, string Id, int Worker), int> _workers = [];
         private int _remaining = 100_000;
@@ -138,15 +140,18 @@ internal static partial class ScriptFlow
 
         private void Charge()
         {
-            if (--_remaining < 0) throw new UnsafePath("路径过多，未能证明输入有界");
+            if (--_remaining < 0) throw new UnsafePath(CheckingStructure
+                ? "执行路径过多，尚未排除回接或递归，请简化分支或拆分图表"
+                : "路径过多，未能证明输入有界");
         }
 
         internal string? Inspect(GraphExecutionPlan main, string start)
         {
             try
             {
+                if (read == null && !TraceReachable(main, start) && !CheckingStructure) return null;
                 if (FlowSemantics.Edge(main, start, FlowSemantics.Out) is { } entry)
-                    Run(new(main), new(entry.TargetNodeId, entry.TargetPinName, new(Gates.Empty, 0, 0)));
+                    Run(new(main, new FlowFrames()), new(entry.TargetNodeId, entry.TargetPinName, new(Gates.Empty, 0, 0)));
                 return null;
             }
             catch (UnsafePath issue) { return issue.Message; }
@@ -171,25 +176,33 @@ internal static partial class ScriptFlow
             var plan = frame.Plan;
             // A repeated visit in *this* path is a back edge. A completed
             // visit reached by another arm is just a join, not a failed worker.
-            var pending = new Stack<(Visit Node, bool Leave)>();
-            var seen = new HashSet<Visit>();
-            var active = new Dictionary<Visit, int>();
-            var pathStack = new List<Visit>();
+            var pending = new Stack<(Visit Node, bool Leave, bool Sent)>();
+            var seen = new Dictionary<Visit, Vertex>();
+            var pathStack = new List<Vertex>();
+            var finished = new List<Vertex>();
+            bool cyclic = false;
             var exits = new HashSet<State>();
-            void Schedule(Visit next) => pending.Push((next, false));
-            Schedule(first);
+            pending.Push((first, false, false));
             while (pending.TryPop(out var item))
             {
                 var visit = item.Node;
                 if (item.Leave)
                 {
-                    active.Remove(visit);
+                    var done = pathStack[^1];
+                    done.Depth = -1;
+                    finished.Add(done);
                     pathStack.RemoveAt(pathStack.Count - 1);
                     continue;
                 }
                 Charge();
                 var (id, port, state) = visit;
-                if (id == frame.Stop) { exits.Add(state with { Signal = FlowSignal.JumpReturn }); continue; }
+                var parent = pathStack.Count == 0 ? null : pathStack[^1];
+                if (id == frame.Stop)
+                {
+                    if (parent != null) parent.Leaves = true;
+                    exits.Add(state with { Signal = FlowSignal.JumpReturn });
+                    continue;
+                }
                 if (plan.Index.GetNode(id) is not { } n) continue;
                 if (read != null && id == read.Consumer)
                 {
@@ -197,15 +210,20 @@ internal static partial class ScriptFlow
                     read.Reached = true;
                     continue;
                 }
-                bool cycle = active.TryGetValue(visit, out int previous);
+                bool known = seen.TryGetValue(visit, out var vertex);
+                vertex ??= new Vertex(visit, pathStack.Count);
+                if (parent != null) (vertex.From ??= []).Add((parent, item.Sent));
+                bool cycle = known && vertex.Depth >= 0;
                 if (cycle || pathStack.Count >= FlowSemantics.MaxChainSteps)
                 {
-                    if (CheckingStructure && !state.Conditional)
+                    if (cycle) cyclic = true;
+                    else
                     {
-                        string detail = cycle ? $"「{Label(n)}」所在的执行连线会无限回接，请增加退出条件或使用循环节点。"
-                            : $"「{Label(n)}」所在的执行链超过 {FlowSemantics.MaxChainSteps} 步。";
-                        StructuralIssue = new(GraphValidationSeverity.Error, detail) { GraphId = plan.GraphId, NodeId = id };
-                        throw new UnsafePath(detail);
+                        if (CheckingStructure)
+                            FailStructure(plan, n, $"「{Label(n)}」所在的执行链超过 {FlowSemantics.MaxChainSteps} 步。");
+                        if (!CheckingStructure && (state.Sent || !state.Held.IsZero))
+                            throw new UnsafePath(Label(n) + "（执行链过长）");
+                        if (parent != null) parent.Leaves = true;
                     }
                     if (frame.History != null)
                     {
@@ -213,32 +231,38 @@ internal static partial class ScriptFlow
                         // chain limit. Any gate phase on that path can survive.
                         frame.History.Faults.Add(state.Gates);
                         if (cycle)
-                            for (int i = previous; i < pathStack.Count; i++)
+                            for (int i = vertex.Depth; i < pathStack.Count; i++)
                             {
                                 Charge();
-                                frame.History.Faults.Add(pathStack[i].State.Gates);
+                                frame.History.Faults.Add(pathStack[i].Visit.State.Gates);
                             }
                     }
                     continue;
                 }
-                if (!seen.Add(visit)) continue;
-                active.Add(visit, pathStack.Count);
-                pathStack.Add(visit);
-                pending.Push((visit, true));
+                if (known) continue;
+                seen.Add(visit, vertex);
+                pathStack.Add(vertex);
+                pending.Push((visit, true, false));
+                // Actions in child frames belong to the specific exit they
+                // reached. A Break path must not mark a sibling back edge.
+                bool priorInput = state.Sent;
+                state = state with { Sent = false };
+                State Cumulative(State exit) => priorInput ? exit with { Sent = true } : exit;
 
                 void Route(string? pin, State result)
                 {
                     if (result.Signal != FlowSignal.Normal || pin == null ||
                         FlowSemantics.Edge(plan, id, pin) is not { } edge)
                     {
+                        vertex.Leaves = true;
                         if (result.Signal == FlowSignal.Normal && frame.History?.RootDepth == frame.Depth)
                             frame.History.Terminals.Add(id);
-                        exits.Add(result);
+                        exits.Add(Cumulative(result));
                     }
-                    else Schedule(new(edge.TargetNodeId, edge.TargetPinName, result));
+                    else pending.Push((new(edge.TargetNodeId, edge.TargetPinName, Cumulative(result)), false, result.Sent));
                 }
 
-                if (plan.Index.IsJoin(id) && plan.Index.FirstNode(NodeKind.MultiThread) != null)
+                if (plan.Index.IsJoin(id) && _slices.TryGetValue(plan, out var sites) && sites.InWorkers.Contains(id))
                     state = state with { Entries = state.Entries | EntryBit(id) };
                 frame.History?.Actions.Add(id);
                 if (n.Disabled) { Route(FlowSemantics.Out, state); continue; }
@@ -251,7 +275,7 @@ internal static partial class ScriptFlow
                 if (!CheckingStructure && UnboundedWait(plan, n, frame.Indices))
                 {
                     if (!state.Held.IsZero) throw new UnsafePath(Label(n) + "（按住后无限等待）");
-                    exits.Add(state with { Signal = FlowSignal.Waiting });
+                    exits.Add(Cumulative(state with { Signal = FlowSignal.Waiting }));
                 }
                 if (!CheckingStructure && Sends(plan, n))
                 {
@@ -266,7 +290,8 @@ internal static partial class ScriptFlow
                     case NodeKind.LoopBreak:
                     case NodeKind.LoopContinue:
                     case NodeKind.FunctionReturn:
-                        exits.Add(state with { Signal = FlowSemantics.Signal(n.NodeKind) });
+                        vertex.Leaves = true;
+                        exits.Add(Cumulative(state with { Signal = FlowSemantics.Signal(n.NodeKind) }));
                         break;
                     case NodeKind.If:
                     case NodeKind.SwitchInteger:
@@ -276,7 +301,6 @@ internal static partial class ScriptFlow
                             Route(selected, state);
                             break;
                         }
-                        state = Possible(state);
                         if (n.NodeKind == NodeKind.If)
                         {
                             Route(FlowSemantics.Branch(true), state);
@@ -291,7 +315,6 @@ internal static partial class ScriptFlow
                         break;
                     case NodeKind.WaitUntil:
                         bool? match = WaitCondition(plan, n, frame.Indices);
-                        if (match == null || plan.Index.HasInputConnection(n.Id, "condition")) state = Possible(state);
                         if (match != false) Route(FlowSemantics.Wait(true), state);
                         // Even a successful wired query can finish after the deadline.
                         if ((match != true || plan.Index.HasInputConnection(n.Id, "condition")) &&
@@ -299,50 +322,52 @@ internal static partial class ScriptFlow
                             Route(FlowSemantics.Wait(false), state);
                         break;
                     case NodeKind.Sequence:
-                        var paths = new HashSet<State> { state };
-                        foreach (var (_, pin) in FlowSemantics.Sequence(plan, n, FlowCatalog.Find(n.NodeKind)!.Count(n.ValueInputs)))
-                        {
-                            var next = new HashSet<State>();
-                            foreach (var path in paths)
-                            {
-                                Charge();
-                                next.UnionWith(Follow(frame, n, pin, path));
-                            }
-                            paths = next;
-                        }
-                        foreach (var path in paths) Route(FlowSemantics.Out, path);
-                        break;
                     case NodeKind.ForLoop:
                     case NodeKind.WhileLoop:
                     case NodeKind.ForRange:
                     case NodeKind.ForEachLoop:
-                        foreach (var path in Loop(frame, n, state)) Route(FlowSemantics.Completed, path);
+                        string exit = n.NodeKind == NodeKind.Sequence ? FlowSemantics.Out : FlowSemantics.Completed;
+                        foreach (var path in Block(frame, n, state)) Route(exit, path);
                         break;
                     case NodeKind.MultiThread:
-                        Join(frame, n, state, Route);
+                        if (FlowFrames.ParallelError(n, frame.Forks) is { } forkIssue)
+                            FailStructure(plan, n, forkIssue);
+                        Join(frame with { Forks = (frame.Forks ?? ImmutableHashSet<string>.Empty).Add(n.Id) }, n, state, Route);
                         break;
                     case NodeKind.FunctionCall:
                     case NodeKind.CustomEventCall:
                         // A single-graph query must allow calls to return.
                         // The callee has fresh gates; it cannot open ours.
-                        if (assets == null) { Route(FlowSemantics.Out, Possible(state)); break; }
+                        if (assets == null) { Route(FlowSemantics.Out, state); break; }
                         if (!FlowCall.Resolve(plan, n, assets, out var call, out _)) break;
                         if (call.Enter(_calls, n.Title) is { } issue)
                         {
-                            if (CheckingStructure && (!state.Conditional || StructuralIssue == null))
+                            if (CheckingStructure)
                             {
-                                StructuralIssue = new(state.Conditional ? GraphValidationSeverity.Warning : GraphValidationSeverity.Error,
-                                    (state.Conditional ? "动态路径可能触发：" : "") + issue + "。请改用循环，或移除回调。")
-                                    { NodeId = id, GraphId = plan.GraphId };
-                                if (!state.Conditional) throw new UnsafePath(issue);
+                                if (!_calls.Contains(call.Key)) FailStructure(plan, n, issue);
+                                // A recursive arm cannot return. Defer the
+                                // verdict to the frame that owns the call.
+                                _recurrences.TryAdd(call.Key, new(GraphValidationSeverity.Error,
+                                    issue + "。请改用循环，或移除回调。") { NodeId = id, GraphId = plan.GraphId });
                             }
                             break;
                         }
                         try
                         {
-                            var invocation = new Frame(call.Plan, Depth: frame.Depth);
+                            var invocation = new Frame(call.Plan, new FlowFrames(), Depth: frame.Depth);
                             var startState = state with { Gates = Gates.Empty, Written = 0, Entries = 0 };
-                            foreach (var path in Follow(invocation, call.Entry, FlowSemantics.Out, startState))
+                            var results = Follow(invocation, call.Entry, FlowSemantics.Out, startState);
+                            if (_recurrences.Remove(call.Key, out var recurrence))
+                            {
+                                if (results.Count == 0)
+                                {
+                                    StructuralIssue = recurrence;
+                                    throw new UnsafePath(recurrence.Message);
+                                }
+                                StructuralIssue ??= recurrence with { Severity = GraphValidationSeverity.Warning,
+                                    Message = "动态路径可能触发：" + recurrence.Message };
+                            }
+                            foreach (var path in results)
                             {
                                 var signal = path.Signal == FlowSignal.Return ? FlowSignal.Normal : path.Signal;
                                 Route(FlowSemantics.Out, path with { Gates = state.Gates, Signal = signal,
@@ -352,19 +377,23 @@ internal static partial class ScriptFlow
                         finally { _calls.Remove(call.Key); }
                         break;
                     case NodeKind.ToDo:
-                        if (plan.Index.StaticJump(n) == null) state = Possible(state);
-                        var targets = plan.Index.StaticJump(n) == null
-                            ? plan.Nodes.Where(c => NodeTraits.IsToDoTarget(c.NodeKind))
-                            : GraphValidator.FindStaticToDoTargets(plan, n);
-                        foreach (var target in targets)
+                        foreach (var target in plan.Index.PossibleTargets(n))
                         {
                             Charge();
                             if (target.Id == n.Id) continue;
                             var start = new Visit(target.Id, "exec_in", state);
-                            if (!n.ReturnAfterTarget) Schedule(start);
+                            if (!n.ReturnAfterTarget) pending.Push((start with { State = Cumulative(state) }, false, state.Sent));
                             else
-                                foreach (var path in Run(frame with { Depth = frame.Depth + 1, Stop = id }, start))
-                                    Route(FlowSemantics.Out, path with { Signal = FlowSemantics.LeaveJump(path.Signal) });
+                            {
+                                var jump = new ReturnJump(plan.Index, id, target.Id);
+                                if (jump.Enter(_jumps) is { } problem) FailStructure(plan, n, problem);
+                                try
+                                {
+                                    foreach (var path in Run(frame with { Depth = frame.Depth + 1, Stop = id }, start))
+                                        Route(FlowSemantics.Out, path with { Signal = FlowSemantics.LeaveJump(path.Signal) });
+                                }
+                                finally { _jumps.Remove(jump); }
+                            }
                         }
                         break;
                     case NodeKind.Reroute:
@@ -381,10 +410,19 @@ internal static partial class ScriptFlow
                             var current = state.Gates.Get(key, rule.Initial);
                             int? limit = n.NodeKind == NodeKind.DoN ? KnownGateLimit(plan, n) : 0;
                             int choices = rule.Choices(current, port);
-                            if (limit == null || choices > 1) state = Possible(state);
+                            // Unused random ports leading to the same *entry*
+                            // are interchangeable: the count still advances,
+                            // and an index wire remains dynamic. Never combine
+                            // e.g. Open and Close merely by destination node.
+                            HashSet<(string?, string?)>? destinations = choices > 1 ? [] : null;
                             void Apply(int bound, int choice)
                             {
                                 var transition = rule.Advance(current, port, bound, choice);
+                                if (destinations != null && transition.Pin is { } output)
+                                {
+                                    var link = FlowSemantics.Edge(plan, id, output);
+                                    if (!destinations.Add((link?.TargetNodeId, link?.TargetPinName))) return;
+                                }
                                 // A dynamic limit admits both outcomes on every
                                 // visit. Its counter is not a proof of progress.
                                 var gates = limit.HasValue ? state.Gates.Set(key, transition.Memory) : state.Gates;
@@ -398,7 +436,33 @@ internal static partial class ScriptFlow
                         break;
                 }
             }
+            if (cyclic) CheckCycles(plan, finished);
+            if (bounds != null && plan.Index.HasJoins)
+                bounds.RecordChain(plan, finished.Select(v => v.Visit.Id));
             return exits;
+        }
+
+        private HashSet<State> Block(Frame frame, GraphRuntimeNode node, State initial)
+        {
+            if (frame.Blocks.Enter(node) is { } problem) FailStructure(frame.Plan, node, problem);
+            try
+            {
+                if (node.NodeKind != NodeKind.Sequence) return Loop(frame, node, initial);
+                var paths = new HashSet<State> { initial };
+                int count = FlowCatalog.Find(node.NodeKind)!.Count(node.ValueInputs);
+                foreach (var (_, pin) in FlowSemantics.Sequence(frame.Plan, node, count))
+                {
+                    var next = new HashSet<State>();
+                    foreach (var path in paths)
+                    {
+                        Charge();
+                        next.UnionWith(Follow(frame, node, pin, path));
+                    }
+                    paths = next;
+                }
+                return paths;
+            }
+            finally { frame.Blocks.Leave(node); }
         }
 
         private HashSet<State> Loop(Frame frame, GraphRuntimeNode node, State initial)
@@ -407,7 +471,6 @@ internal static partial class ScriptFlow
             bool isWhile = node.NodeKind == NodeKind.WhileLoop;
             bool infinite = isWhile && node.WhileLoopMode == WhileLoopMode.Infinite;
             long? limit = LoopCount(plan, node, out int first, out int step);
-            if (limit == null && !infinite) initial = Possible(initial);
             var index = step == 0 ? null : new IndexCursor(frame.Indices, node.Id, first, step);
             if (index != null) frame = frame with { Indices = index };
             // For and While enter at least once unless the pre-test stops
@@ -438,8 +501,6 @@ internal static partial class ScriptFlow
                 }
                 if (index?.Begin(pass) == true) iterations.Clear();
                 bool? condition = ConstantFlag(plan, node, FlowSemantics.Condition(node.NodeKind), frame.Indices);
-                if (CheckingStructure && condition == null && current.Any(s => !s.Conditional))
-                    current = current.Select(Possible).ToHashSet();
                 if (condition != false || (!isWhile && limit == null && (pass > 0 || mayBeEmpty)))
                     finished.UnionWith(current);
                 if (condition == true)
@@ -546,7 +607,7 @@ internal static partial class ScriptFlow
                 var key = (frame.Scope, node.Id, port);
                 if (!_workers.TryGetValue(key, out int scope)) _workers.Add(key, scope = _workers.Count + 1);
                 var history = trackFailure ? new WorkerHistory(initial.Gates, frame.Depth + 1) : null;
-                var outcomes = Follow(frame with { Scope = scope, Stop = null, History = history }, node, MultiThreadNodeViewModel.ThreadOutputPinName(port),
+                var outcomes = Follow(frame with { Scope = scope, Stop = null, History = history, Blocks = new FlowFrames() }, node, MultiThreadNodeViewModel.ThreadOutputPinName(port),
                     initial with { Pressed = 0 });
                 if (interrupted != null && history != null)
                 {
@@ -585,7 +646,7 @@ internal static partial class ScriptFlow
                     var pressed = left.Pressed | right.Pressed;
                     combined.Add(new(left.Gates.Join(initial.Gates, right.Gates),
                         (left.Held & right.Held) | pressed, pressed, left.Sent || right.Sent, Written: initial.Written,
-                        Conditional: left.Conditional || right.Conditional, Entries: left.Entries | right.Entries));
+                        Entries: left.Entries | right.Entries));
                 }
                 merged = combined;
             }
@@ -600,7 +661,7 @@ internal static partial class ScriptFlow
                 // Failure unwinds worker holds but must not assume inherited
                 // inputs were released. Gate history, unlike outputs, survives.
                 if (handlesFailure)
-                    route(MultiThreadNodeViewModel.FailedPinName, Possible(initial) with
+                    route(MultiThreadNodeViewModel.FailedPinName, initial with
                     {
                         Gates = gates, Sent = initial.Sent || _inputVersion != before
                     });

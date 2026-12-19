@@ -21,10 +21,10 @@
     <Authors>SUBTILZIER</Authors>
     <Description>节点喵 · 可视化自动化编辑器与运行器</Description>
     <Copyright>Copyright © SUBTILZIER</Copyright>
-    <VersionPrefix Condition="'$(VersionPrefix)' == ''">1.8.8</VersionPrefix>
+    <VersionPrefix Condition="'$(VersionPrefix)' == ''">1.8.9</VersionPrefix>
     <Version Condition="'$(Version)' == ''">$(VersionPrefix)</Version>
-    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.8.8.0</AssemblyVersion>
-    <FileVersion Condition="'$(FileVersion)' == ''">1.8.8.0</FileVersion>
+    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">1.8.9.0</AssemblyVersion>
+    <FileVersion Condition="'$(FileVersion)' == ''">1.8.9.0</FileVersion>
     <InformationalVersion Condition="'$(InformationalVersion)' == ''">$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>

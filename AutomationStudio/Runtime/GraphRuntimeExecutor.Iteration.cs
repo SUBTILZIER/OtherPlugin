@@ -13,8 +13,7 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeContext context, string directory, RuntimeAssetLibrary assets, RuntimeExecutionState state,
         CancellationToken ct)
     {
-        if (context.ActiveLoops.Count >= 64 || !context.ActiveLoops.Add(node.Id))
-            return NodeExecutionResult.Fatal($"「{node.Title}」重复进入或循环嵌套过深。循环体结束后会自动进入下一轮，请勿回连循环入口。");
+        if (context.Frames.Enter(node) is { } problem) return NodeExecutionResult.Fatal(problem);
         context.EnterLoop(node.Id);
         try
         {
@@ -32,7 +31,7 @@ public sealed partial class GraphRuntimeExecutor
         finally
         {
             context.LeaveLoop();
-            context.ActiveLoops.Remove(node.Id);
+            context.Frames.Leave(node);
             context.Signal = FlowSemantics.LeaveLoop(context.Signal);
         }
     }
@@ -57,7 +56,7 @@ public sealed partial class GraphRuntimeExecutor
 
     private static NodeExecutionResult SignalLoop(GraphRuntimeNode node, RuntimeContext context)
     {
-        if (context.ActiveLoops.Count == 0)
+        if (!context.Frames.InsideLoop)
             return NodeExecutionResult.Fatal($"「{node.Title}」需要放在同一图表的循环体内。");
         context.Signal = FlowSemantics.Signal(node.NodeKind);
         return NodeExecutionResult.Ok(node.NodeKind == NodeKind.LoopBreak ? "跳出循环" : "跳过本轮", null);

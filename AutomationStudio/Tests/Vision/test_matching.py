@@ -93,13 +93,130 @@ class MatcherTests(unittest.TestCase):
         target = cv2.cvtColor(self.target, cv2.COLOR_BGR2BGRA)
         target[:12, :, 3] = 0
         scaled = cv2.resize(self.target, (105, 60))
-        scaled[:18] = 125  # transparent; these colors do not participate
+        scaled[:18] = 125
         scene = np.zeros_like(self.scene)
         scene[:60, 170:275] = scaled
+        # Interpolating hidden row 11 into visible row 18 is NOT exact.
+        polluted = vision.find_template(scene, target, 1, multi_scale=True)
+        self.assertFalse(polluted["found"])
+        self.assertLess(polluted["score"], 1)
+
+        # At 1.5x only source row 12 can contribute to row 18. Calculate
+        # its horizontal interpolation independently, not via the matcher.
+        left, part = np.divmod(4*np.arange(105)-1, 6)
+        row = self.target[12].astype(np.int64)
+        a, b = row[left.clip(0, 69)], row[(left+1).clip(0, 69)]
+        scene[18, 170:275] = np.rint((a*(6-part[:, None]) + b*part[:, None]) / 6)
         result = vision.find_template(scene, target, 1, multi_scale=True)
+        self.assertTrue(result["found"], result)
         self.assertEqual((result["x"], result["y"], result["scale"]), (170, 0, 1.5))
         scene[42, 185, 2] ^= np.uint8(1)
         self.assertFalse(vision.find_template(scene, target, 1, multi_scale=True)["found"])
+
+    @staticmethod
+    def framed_template(size):
+        rng = np.random.default_rng(724)
+        pixels = np.full((size, size, 3), (60, 200, 30), np.uint8)
+        pixels[7:-7, 7:-7] = rng.integers(0, 255, (size-14, size-14, 3), dtype=np.uint8)
+        mask = np.zeros((size, size), np.uint8)
+        mask[2:-2, 2:-2] = 255
+        return pixels, np.dstack((pixels, mask))
+
+    def test_scaled_hidden_rgb_never_affects_a_visible_pattern(self):
+        for n in (24, 35, 64):
+            visible, pattern = self.framed_template(n)
+            for scale in (1.0, 0.8, 1.25, 1.5, 0.75, 0.9, 1.1, 2.0):
+                side = round(n * scale)
+                scene = np.zeros((side+15, side+18, 3), np.uint8)
+                scene[9:9+side, 5:5+side] = cv2.resize(visible, (side, side),
+                    interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+                for color, alpha, active in ((0, 0, 255), (255, 127, 128), (139, 1, 208)):
+                    template = pattern.copy()
+                    template[pattern[:, :, 3] == 0] = (color, color, color, alpha)
+                    template[2:-2, 2:-2, 3] = active
+                    original = template.copy()
+                    result = vision.find_template(scene, template, .95, multi_scale=True)
+                    self.assertTrue(result["found"], (n, scale, alpha, result))
+                    self.assertEqual((result["x"], result["y"], result["scale"], result["score"]),
+                                     (5, 9, scale, 1.0))
+                    np.testing.assert_array_equal(template, original)
+
+    def test_sparse_mask_uses_real_coverage_and_never_matches_an_empty_mask(self):
+        # 24 -> 19: the last pixel is not a nearest-neighbour sample,
+        # but covers more than half the bottom-right output pixel.
+        pattern = np.zeros((24, 24, 4), np.uint8)
+        pattern[-1, -1] = (216, 210, 138, 128)
+        scene = np.zeros((19, 19, 3), np.uint8)
+        scene[-1, -1] = (216, 210, 138)
+        hit = vision.find_template(scene, pattern, 1, multi_scale=True)
+        self.assertTrue(hit["found"], hit)
+        self.assertEqual((hit["x"], hit["y"], hit["scale"]), (0, 0, .8))
+        scene[-1, -1, 2] ^= np.uint8(1)
+        self.assertFalse(vision.find_template(scene, pattern, 1, multi_scale=True)["found"])
+        pattern[-1, -1, 3] = 127
+        with self.assertRaises(ValueError):
+            vision.find_template(scene, pattern, .95, multi_scale=True)
+
+        # 4 -> 3: one interior dot covers at most 1/4 of a pixel.
+        tiny = np.zeros((4, 4, 4), np.uint8)
+        tiny[1, 1] = 255
+        with self.assertRaisesRegex(ValueError, "缩放后"):
+            vision.find_template(np.full((3, 3, 3), 255, np.uint8), tiny, 1, multi_scale=True)
+
+    def test_scaled_masked_hits_keep_global_order_after_deduplication(self):
+        visible, pattern = self.framed_template(40)
+        scene = np.zeros((80, 260, 3), np.uint8)
+        scene[10:42, 18:50] = cv2.resize(visible, (32, 32), interpolation=cv2.INTER_AREA)
+        scene[10:70, 92:152] = cv2.resize(visible, (60, 60))
+        scene[10:50, 196:236] = visible
+        scene[30, 216, 1] ^= np.uint8(1)
+        for hidden in (0, 255):
+            pattern[pattern[:, :, 3] == 0, :3] = hidden
+            for threshold, expected in ((1, [18, 92]), (.95, [18, 92, 196])):
+                for limit in (1, 2, 5):
+                    result = vision.find_template(scene, pattern, threshold, -300, -50,
+                                                  multi_scale=True, max_matches=limit)
+                    self.assertEqual([(hit["x"], hit["y"]) for hit in result["matches"]],
+                                     [(x-300, -40) for x in expected[:limit]])
+
+    def test_dense_alpha_checkerboard_uses_only_visible_interpolation_weights(self):
+        # At 2x the two taps on each axis have weights 3:1. Construct the
+        # reference scene directly from these integers, not via OpenCV.
+        n = 48
+        rng = np.random.default_rng(91)
+        rgb = rng.integers(0, 256, (n, n, 3), dtype=np.uint8)
+        visible = np.indices((n, n)).sum(axis=0) % 2 == 0
+        template = np.dstack((rgb, np.where(visible, 128, 127).astype(np.uint8)))
+        nearest = np.arange(2*n)//2
+        peer = np.clip(nearest + np.tile([-1, 1], n), 0, n-1)
+        axis = ((nearest, 3), (peer, 1))
+        mass = np.zeros((2*n, 2*n), np.int64)
+        colors = np.zeros((2*n, 2*n, 3), np.int64)
+        for y, wy in axis:
+            for x, wx in axis:
+                weight = visible[y[:, None], x] * (wy*wx)
+                mass += weight
+                colors += rgb[y[:, None], x] * weight[:, :, None]
+        active = mass >= 9
+        scene = np.full_like(colors, 42, dtype=np.uint8)
+        scene[active] = np.rint(colors[active] / mass[active, None])
+        hit = vision.find_template(scene, template, 1, multi_scale=True)
+        self.assertTrue(hit["found"], hit)
+        self.assertEqual((hit["x"], hit["y"], hit["scale"]), (0, 0, 2.0))
+        scene[9, 9, 1] ^= np.uint8(1)
+        self.assertFalse(vision.find_template(scene, template, 1, multi_scale=True)["found"])
+
+    def test_fully_covered_scaling_preserves_byte_exact_opencv_pixels(self):
+        for alpha in (128, 255):
+            pattern = cv2.cvtColor(self.target, cv2.COLOR_BGR2BGRA)
+            pattern[:, :, 3] = alpha
+            for scale in (0.8, 1.25, 1.5):
+                shape = (round(70*scale), round(40*scale))
+                scene = cv2.resize(self.target, shape,
+                    interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+                result = vision.find_template(scene, pattern, 1, multi_scale=True)
+                self.assertTrue(result["found"])
+                self.assertEqual((result["x"], result["y"], result["scale"]), (0, 0, scale))
 
     def test_dense_mask_skips_only_transparent_pixels(self):
         target = np.full((32, 32, 4), 255, np.uint8)

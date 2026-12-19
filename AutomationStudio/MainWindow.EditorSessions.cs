@@ -118,6 +118,7 @@ public partial class MainWindow
                 DockEditorSessionToTab,
                 CloseEditorSession,
                 HandleDetachedEditorPreviewMouseDown);
+            _scriptHotkeyService.TrackEditor(session.DetachedWindow);
             session.DetachedWindow.Activated += (_, _) =>
             {
                 if (!IsExecuting && _editorSessions.Contains(session))

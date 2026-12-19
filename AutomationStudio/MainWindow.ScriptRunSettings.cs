@@ -152,7 +152,7 @@ public partial class MainWindow
     {
         var refreshResult = _scriptHotkeyService.Refresh(
             _recoveryPending || _restoredWorkspace ? [] : _published.Bindings(ContentBrowserItems),
-            asset => _scriptRunManager.IsHotkeyRunActive(asset), runningChange);
+            _scriptRunManager.StopTarget, runningChange);
 
         foreach (var asset in ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script))
         {

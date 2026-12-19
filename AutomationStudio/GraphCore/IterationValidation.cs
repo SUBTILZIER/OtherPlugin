@@ -59,15 +59,18 @@ internal static class IterationValidation
         // A truly dynamic destination is not proof that an otherwise wired
         // marker is outside the loop. Its actual context is checked at runtime.
         var possible = new HashSet<string>(StringComparer.Ordinal);
-        if (plan.Nodes.Any(n => n.NodeKind == NodeKind.ToDo && visited.Contains((n.Id, true)) &&
-            plan.Index.StaticJump(n) == null))
+        var targets = new Queue<string>();
+        foreach (var jump in plan.Nodes.Where(n => n.NodeKind == NodeKind.ToDo && visited.Contains((n.Id, true)) &&
+            !plan.Index.FilterFor(n).Exact))
+            foreach (var target in plan.Index.PossibleTargets(jump)) targets.Enqueue(target.Id);
+        while (targets.TryDequeue(out var target))
         {
-            var targets = new Queue<string>(plan.Nodes.Where(n => NodeTraits.IsToDoTarget(n.NodeKind)).Select(n => n.Id));
-            while (targets.TryDequeue(out var target))
-                if (possible.Add(target))
-                    foreach (var edge in execution[target])
-                        if (!edge.SourcePinName.StartsWith("exec_thread_", StringComparison.Ordinal))
-                            targets.Enqueue(edge.TargetNodeId);
+            if (!possible.Add(target)) continue;
+            if (plan.Index.GetNode(target) is { NodeKind: NodeKind.ToDo } next && !plan.Index.FilterFor(next).Exact)
+                foreach (var candidate in plan.Index.PossibleTargets(next)) targets.Enqueue(candidate.Id);
+            foreach (var edge in execution[target])
+                if (!edge.SourcePinName.StartsWith("exec_thread_", StringComparison.Ordinal))
+                    targets.Enqueue(edge.TargetNodeId);
         }
         foreach (var marker in markers)
             if (visited.Contains((marker.Id, false)) ||

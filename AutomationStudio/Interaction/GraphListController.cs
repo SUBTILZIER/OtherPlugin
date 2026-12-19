@@ -255,6 +255,7 @@ public sealed class GraphListController
             Logger.Warn($"外部图谱已从备份恢复，并修复主文件：{path}");
         else if (readResult.RepairError is not null)
             Logger.Error($"外部图谱已从备份读取，但原路径修复失败：{readResult.RepairError.Message}");
+        GraphResources.ResolveImportedPaths(readResult.Value, path);
         return readResult.Value;
     }
 

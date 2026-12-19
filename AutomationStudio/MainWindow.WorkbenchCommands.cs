@@ -25,10 +25,11 @@ public partial class MainWindow
 
     internal bool EditorOwnsKey(Key key)
     {
+        // Running freezes graph edits, not trace/issue/search fields.
+        if (CommandInput.TextKey(key) && CommandInput.IsTextEntry(Keyboard.FocusedElement)) return true;
         if (IsExecuting) return false;
-        if (key is < Key.F1 or > Key.F24)
+        if (CommandInput.TextKey(key))
         {
-            if (Keyboard.FocusedElement is TextBoxBase or System.Windows.Controls.ComboBox) return true;
             // Resolve the user's actual shortcuts, not a second hard-coded Q/D/Delete list.
             return LocalKeyLabel(key) != null;
         }
@@ -117,8 +118,7 @@ public partial class MainWindow
             action = ActionId.AddNode;
         // Text editing owns clipboard, delete, arrows and native edit history. A
         // previous multi-selection must never redirect a canvas delete to assets.
-        if (focus is TextBoxBase or System.Windows.Controls.ComboBox ||
-            FindAncestor<System.Windows.Controls.ComboBox>(focus) is not null)
+        if (CommandInput.IsTextEntry(Keyboard.FocusedElement))
         {
             bool functionKey = key is >= Key.F1 and <= Key.F24;
             bool global = action is ActionId.SaveCurrent or ActionId.SaveAll or ActionId.SearchContent or ActionId.SearchGraph or ActionId.FocusMode or

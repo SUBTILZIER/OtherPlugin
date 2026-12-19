@@ -15,8 +15,8 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeExecutionState state,
         CancellationToken ct)
     {
-        if (context.ParallelAncestors.Contains(node.Id) || context.ParallelAncestors.Count >= 32)
-            return NodeExecutionResult.Fatal($"「{node.Title}」并行分支回接自身或嵌套超过 32 层。重复执行请从「全部完成」后进入循环。");
+        if (FlowFrames.ParallelError(node, context.ParallelAncestors) is { } problem)
+            return NodeExecutionResult.Fatal(problem);
         int threadCount = Math.Max(MultiThreadNodeViewModel.MinimumThreadOutputCount, node.ThreadOutputCount);
         var connectedBranches = FlowSemantics.Workers(plan, node)
             .Select(ordinal => new
@@ -37,7 +37,7 @@ public sealed partial class GraphRuntimeExecutor
         using var branchCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         CancellationToken branchToken = branchCancellation.Token;
         IReadOnlyDictionary<string, object> baseline = context.SnapshotValues();
-        var pendingSamples = context.Samples.Stage();
+        using var pendingSamples = context.Samples.Stage();
         var branchHolds = context.Holds.BeginParallel(branchToken);
         // TryMergeChanges serializes writes to this private snapshot. Check
         // each final branch result immediately, but publish only after join.
@@ -61,12 +61,16 @@ public sealed partial class GraphRuntimeExecutor
                     state,
                     branchCancellation,
                     ct,
-                    branchToken) with { Actions = branchContext.BranchActions! }, CancellationToken.None);
+                    branchToken) with { Actions = branchContext.BranchActions!, Samples = branchContext.Samples }, CancellationToken.None);
             })
             .ToArray();
 
         Task.WaitAll(tasks);
         ExecutionBudget.Checkpoint(ct);
+
+        // Every attempted draw advances its logical checkpoint. No sample
+        // value is visible to the caller until outputs and holds also commit.
+        context.Samples.Streams.Join(tasks.Select(t => t.Result.Samples!.Streams));
 
         // A failed join publishes none of its staged data. Invalidate older
         // outputs of every action actually attempted, even if it was also
@@ -121,7 +125,7 @@ public sealed partial class GraphRuntimeExecutor
         // A successful poll with the same arguments advances the caller.
         // A branch's private variable changes must not replace its sample.
         foreach (var task in tasks) task.Result.Samples?.CopyTo(pendingSamples);
-        pendingSamples.CopyTo(context.Samples);
+        pendingSamples.Publish(context.Samples);
         context.Set(node.Id, MultiThreadNodeViewModel.ResultPinName, true);
         Logger.Info($"多线程全部完成：{NodeLogLabel(node)}。");
         return NodeExecutionResult.Ok("多线程全部完成。", MultiThreadNodeViewModel.CompletedPinName);
@@ -172,7 +176,7 @@ public sealed partial class GraphRuntimeExecutor
                     GraphExecutionResult.Fatal(BuildConflictMessage(plan, node, label, conflictKey))) with { Conflict = true };
             }
             branchContext.Holds.CompleteBranch();
-            return MultiThreadBranchResult.Completed(label, result, branchContext.Samples);
+            return MultiThreadBranchResult.Completed(label, result);
         }
         catch (OperationCanceledException) when (branchToken.IsCancellationRequested)
         {
@@ -226,9 +230,8 @@ public sealed partial class GraphRuntimeExecutor
 
         public static MultiThreadBranchResult Completed(
             string label,
-            GraphExecutionResult result,
-            RandomSamples samples) =>
-            new(label, result, false, false, samples);
+            GraphExecutionResult result) =>
+            new(label, result, false, false);
 
         public static MultiThreadBranchResult Failed(string label, GraphExecutionResult result) =>
             new(label, result, false, false);

@@ -23,9 +23,8 @@ public partial class MainWindow
             CommitInspectorAndSnapshotAllSessions();
             var assets = DiagnosticAssets().Select(GraphLibraryMapper.ToContentAssetModel)
                 .Select(GraphLibraryMapper.ToContentAssetViewModel).ToList();
-            int count = assets.SelectMany(a => a.EventGraphs.Concat(a.Functions)).Sum(g => GraphResources.Images(g.Graph).Count());
-            SetStatus($"正在检查 {count} 项图片引用与外部程序…");
-            var issues = await Task.Run(() => GraphResources.Inspect(assets, Environment.CurrentDirectory));
+            SetStatus("正在检查图片引用与外部程序…");
+            var (count, issues) = await Task.Run(() => GraphResources.InspectSnapshots(assets, Environment.CurrentDirectory));
             if (_isClosing) return;
             ShowIssues(issues, "资源检查");
             OpenDrawer(Drawer.Issues, peek: true);

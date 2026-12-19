@@ -64,7 +64,6 @@ public partial class MainWindow
         try
         {
             var graph = GraphListController.ReadGraphFile(path);
-            GraphResources.ResolveImportedPaths(graph, path);
             // A browser import has no visible target graph. Create a separate asset instead of modifying a hidden tab.
             if (AssetsMaximized || _activeContentAsset is null || _activeContentAsset.IsPractice)
             {

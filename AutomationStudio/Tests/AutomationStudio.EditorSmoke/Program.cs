@@ -95,6 +95,11 @@ internal static partial class Program
                 CheckSaveRecovery(window);
                 return 0;
             }
+            if (args.Contains("--hotkey-lifetime"))
+            {
+                CheckHotkeyLifetime(window);
+                return 0;
+            }
             if (args.Contains("--hotkey-conflicts"))
             {
                 CheckHotkeyConflicts(window);

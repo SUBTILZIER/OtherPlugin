@@ -71,11 +71,37 @@ internal static partial class Program
             CheckCard((VariableNodeViewModel)view.VariableGhostCard.Content, write, point, true);
         }
 
-        int original = graph.Nodes.Count;
-        foreach (var (theme, delta) in new[] { (AppThemeMode.Dark, 0), (AppThemeMode.Light, 0),
-            (AppThemeMode.Light, -480), (AppThemeMode.Dark, 240), (AppThemeMode.Dark, -1080),
-            (AppThemeMode.Dark, 1440), (AppThemeMode.Light, -2640) })
+        Point EmptyPoint(VariableNodeViewModel get)
         {
+            // At 250% a GET is 500 DIP wide. Both old percentage-based
+            // drop points can land on it when the runner has a small desktop.
+            var card = Visuals<Border>(view.GraphNodeItems)
+                .Single(b => b.Name == "NodeCard" && ReferenceEquals(b.DataContext, get));
+            var occupied = card.TransformToVisual(viewport).TransformBounds(new Rect(card.RenderSize));
+            occupied.Inflate(12, 12);
+            double w = viewport.ActualWidth, h = viewport.ActualHeight;
+            foreach (var (x, y) in new[] { (.70, .45), (.92, .45), (.72, .86), (.72, .10) })
+            {
+                var point = new Point(w * x, h * y);
+                if (!occupied.Contains(point)) return point;
+            }
+            throw new InvalidOperationException($"No free SET point in {w}x{h}; GET bounds {occupied}.");
+        }
+
+        int original = graph.Nodes.Count;
+        double width = window.Width, height = window.Height;
+        foreach (var (theme, delta, testWidth, testHeight) in new[]
+        {
+            (AppThemeMode.Dark, 0, width, height), (AppThemeMode.Light, 0, width, height),
+            (AppThemeMode.Light, -480, width, height), (AppThemeMode.Dark, 240, width, height),
+            (AppThemeMode.Dark, -1080, width, height), (AppThemeMode.Dark, 1440, width, height),
+            (AppThemeMode.Dark, 1440, 1000d, 720d), (AppThemeMode.Light, 1440, 840d, 540d),
+            (AppThemeMode.Light, -2640, width, height)
+        })
+        {
+            window.Width = testWidth;
+            window.Height = testHeight;
+            Idle(window);
             AppThemeService.Apply(new AppSettings { ThemeMode = theme });
             pan.ResetView();
             if (delta != 0) pan.Zoom(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, delta));
@@ -83,7 +109,6 @@ internal static partial class Program
             view.GraphPanTransform.Y = -3000.25;
             Idle(window);
             Point left = new(viewport.ActualWidth * .28, viewport.ActualHeight * .45);
-            Point right = new(viewport.ActualWidth * .70, viewport.ActualHeight * .45);
             Start();
             view.UpdateVariableDrag(left, ModifierKeys.Control);
             Preview(false, left);
@@ -96,12 +121,15 @@ internal static partial class Program
             Idle(window);
             var get = graph.Nodes.OfType<VariableNodeViewModel>().Last(n => !n.IsWrite);
             CheckCard(get, false, left, false);
+            var right = EmptyPoint(get);
             Start();
             view.UpdateVariableDrag(right, ModifierKeys.Alt);
             Preview(true, right);
             if (delta == 0) Capture(window, "VariablePreview" + theme);
             view.FinishVariableDrag(right, ModifierKeys.Alt);
             Idle(window);
+            Require(graph.Nodes.Count == original + 2,
+                $"SET not added: viewport={viewport.RenderSize} zoom={pan.ZoomLevel} point={right}");
             var set = graph.Nodes.OfType<VariableNodeViewModel>().Last(n => n.IsWrite);
             CheckCard(set, true, right, false);
             Require(!view.VariableGhost.IsVisible && graph.Nodes.Count == original + 2, "Drop was duplicated.");
@@ -138,7 +166,7 @@ internal static partial class Program
             Require(context.CommandService.Redo() && graph.Nodes.Count == original + 2, "SET redo failed.");
             Require(context.CommandService.Undo() && context.CommandService.Undo() && graph.Nodes.Count == original, "GET undo failed.");
             Idle(window);
-            Console.WriteLine($"PASS {theme}: center and pins at {pan.ZoomLevel:P0}, Ctrl=GET, live Alt, SET, connection, Esc, occupied drop, undo/redo");
+            Console.WriteLine($"PASS {theme}: center and pins at {pan.ZoomLevel:P0}, Ctrl=GET, live Alt, SET, connection, Esc, occupied drop, undo/redo; window {testWidth}x{testHeight}");
         }
         Start();
         view.UpdateVariableDrag(new Point(130, 125), ModifierKeys.Alt);

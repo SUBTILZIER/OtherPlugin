@@ -10,6 +10,7 @@ internal sealed record GraphExecutionPreflightResult(
     GraphReachabilityResult Reachability,
     IReadOnlyList<GraphValidationIssue> Issues)
 {
+    internal bool MayReenter { get; init; }
     public bool Success =>
         MainPlan is not null &&
         AssetLibrary is not null &&
@@ -86,17 +87,19 @@ internal sealed class GraphExecutionPreflightService
             plansByGraphId,
             issues);
 
+        bool mayReenter = false;
         if (library != null && mainPlan != null)
         {
-            ScriptFlow.CheckContracts(readModel.DependencyIndex, scriptAssetId, mainPlan, library, plansByGraphId.Values, issues);
+            mayReenter = ScriptFlow.CheckContracts(readModel.DependencyIndex, scriptAssetId, mainPlan, library, plansByGraphId.Values, issues);
             if (issues.Any(i => i.Severity == GraphValidationSeverity.Error)) library = null;
+            else ScriptFlow.MarkPrepared(mainPlan, library);
         }
 
         return new GraphExecutionPreflightResult(
             mainPlan,
             library,
             reachability,
-            DistinctIssues(issues));
+            DistinctIssues(issues)) { MayReenter = mayReenter };
     }
 
     internal static RuntimeAssetLibrary? BuildRuntimeAssetLibrary(

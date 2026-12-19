@@ -374,20 +374,22 @@ public sealed class GraphValidator
     {
         foreach (var node in plan.Nodes.Where(node => node.NodeKind == NodeKind.ToDo))
         {
-            var targetKey = plan.Index.StaticJump(node);
-            if (targetKey is null) continue;
-            if (targetKey.Value.Title.Length == 0 || targetKey.Value.NodeNumber.Length == 0)
+            var filter = plan.Index.FilterFor(node);
+            if (filter.Title == null && filter.Number == null) continue;
+            if (filter.Title?.Length == 0 || filter.Number?.Length == 0)
             {
                 issues.Add(Error($"ToDo 节点缺少目标节点名或编号：{node.Title}。") with { NodeId = node.Id });
                 continue;
             }
 
-            var matches = FindStaticToDoTargets(plan, node).ToList();
+            // A dynamic field can disambiguate several candidates, but cannot
+            // make a missing fixed name or number exist. Never sample a wire.
+            var matches = plan.Index.PossibleTargets(node);
             if (matches.Count == 0)
-                issues.Add(Error($"ToDo 目标不存在：{node.Title} -> {targetKey.Value.Title} {targetKey.Value.NodeNumber}。") with { NodeId = node.Id });
-            else if (matches.Count > 1)
-                issues.Add(Error($"ToDo 目标不唯一：{node.Title} -> {targetKey.Value.Title} {targetKey.Value.NodeNumber}。") with { NodeId = node.Id });
-            else if (matches[0].Id == node.Id)
+                issues.Add(Error($"ToDo 目标不存在：{node.Title} -> {filter.Title ?? "动态名称"} {filter.Number ?? "动态编号"}。") with { NodeId = node.Id });
+            else if (filter.Exact && matches.Count > 1)
+                issues.Add(Error($"ToDo 目标不唯一：{node.Title} -> {filter.Title} {filter.Number}。") with { NodeId = node.Id });
+            else if (matches.Count == 1 && matches[0].Id == node.Id)
                 issues.Add(Error($"ToDo 不能跳转到自身：{node.Title}。") with { NodeId = node.Id });
         }
     }
@@ -519,9 +521,7 @@ public sealed class GraphValidator
 
     internal static IReadOnlyList<GraphRuntimeNode> FindStaticToDoTargets(GraphExecutionPlan plan, GraphRuntimeNode node)
     {
-        if (plan.Index.StaticJump(node) is not { } key) return [];
-        return plan.Index.FindNodesByTitleAndNumber(key.Title, key.NodeNumber)
-            .Where(candidate => NodeTraits.IsToDoTarget(candidate.NodeKind)).ToList();
+        return plan.Index.FilterFor(node).Exact ? plan.Index.PossibleTargets(node) : [];
     }
 
     private static GraphValidationIssue Warning(string message) =>

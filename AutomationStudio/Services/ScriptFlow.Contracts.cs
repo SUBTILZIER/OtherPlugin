@@ -6,6 +6,25 @@ namespace AutomationStudioWpf.Services;
 
 internal static partial class ScriptFlow
 {
+    // Only a successful preflight on this exact plan/library pair can skip
+    // the cold-path check. Never reuse results by graph name, asset ID or tag.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RuntimeAssetLibrary,
+        GraphExecutionPlan> Prepared = new();
+
+    internal static void MarkPrepared(GraphExecutionPlan main, RuntimeAssetLibrary assets) =>
+        Prepared.AddOrUpdate(assets, main);
+
+    internal static GraphValidationIssue? CheckUnprepared(GraphExecutionPlan main, RuntimeAssetLibrary assets)
+    {
+        if (Prepared.TryGetValue(assets, out var verified) && ReferenceEquals(verified, main)) return null;
+        if (main.Index.FirstNode(NodeKind.Start) is not { } start) return null;
+        if (!main.Index.HasJoins && assets.Functions.Count == 0 && assets.CustomEvents.Count == 0 &&
+            main.Nodes.Count < FlowSemantics.MaxChainSteps && main.Index.FirstNode(NodeKind.CustomEventCall) == null) return null;
+        var plans = assets.Functions.Values.Concat(assets.CustomEvents.Values.Select(e => e.Plan))
+            .Prepend(main).Distinct<GraphExecutionPlan>(ReferenceEqualityComparer.Instance).ToArray();
+        return NeedsStructuralWalk(main, plans, assets) ? CheckChains(main, assets, start.Id) : null;
+    }
+
     // Reuse the plans just validated by the editor. A partial compile may
     // reference a public library outside the selection: read only its snapshot.
     internal static void CheckCompiledScripts(GraphDependencyIndex index,
@@ -28,7 +47,7 @@ internal static partial class ScriptFlow
         }
     }
 
-    internal static void CheckContracts(GraphDependencyIndex index, string owner, GraphExecutionPlan main,
+    internal static bool CheckContracts(GraphDependencyIndex index, string owner, GraphExecutionPlan main,
         RuntimeAssetLibrary assets, IEnumerable<GraphExecutionPlan> plans, List<GraphValidationIssue> issues)
     {
         string OwnerOf(string graphId) => index.FindFunction(graphId)?.OwnerAssetId ?? owner;
@@ -54,57 +73,72 @@ internal static partial class ScriptFlow
         // Merely having references A -> B -> A in the asset index is not an
         // execution cycle: a call may be disabled, on the empty side of an If,
         // in another event, or disconnected. Walk from the actual Start.
-        if (main.Index.FirstNode(NodeKind.Start) is not { } start || !NeedsStructuralWalk(plans, assets))
-            return;
-        var paths = new PathAnalysis(assets, null);
-        paths.Inspect(main, start.Id);
-        if (paths.StructuralIssue is { GraphId: { } graph } issue)
+        if (main.Index.FirstNode(NodeKind.Start) is not { } start || !NeedsStructuralWalk(main, plans, assets))
+            return false;
+        if (CheckChains(main, assets, start.Id) is { GraphId: { } graph } issue)
             issues.Add(issue with { AssetId = OwnerOf(graph) });
+        return true;
     }
 
-    private readonly record struct Site(string Graph, string Node);
+    private static GraphValidationIssue? CheckChains(GraphExecutionPlan main, RuntimeAssetLibrary assets, string start)
+    {
+        var paths = new PathAnalysis(assets, null);
+        var incomplete = paths.Inspect(main, start);
+        if (incomplete == null || paths.StructuralIssue is { Severity: GraphValidationSeverity.Error })
+            return paths.StructuralIssue;
+        // The topology pass already found a possible cycle or an oversized
+        // execution chain. Exhausting the proof budget is not permission to run.
+        return new GraphValidationIssue(GraphValidationSeverity.Error, $"控制流检查未完成：{incomplete}。")
+            { GraphId = main.GraphId, NodeId = start };
+    }
 
-    // A diamond is not a cycle. Eliminate acyclic execution/call graphs in
-    // linear time before considering histories of random gates or branches.
-    // Calls lead to their actual entry; returning to the caller is implicit.
-    private static bool NeedsStructuralWalk(IEnumerable<GraphExecutionPlan> plans, RuntimeAssetLibrary assets)
+    private readonly record struct Site(GraphExecutionIndex Graph, string Node);
+
+    // A diamond is not a cycle. Walk from the real entry, not every
+    // disconnected scratch node. Edges to a control port end that chain;
+    // they never traverse the gate's normal output.
+    private static bool NeedsStructuralWalk(GraphExecutionPlan main, IEnumerable<GraphExecutionPlan> plans,
+        RuntimeAssetLibrary assets)
     {
         if (assets.Functions.Count + assets.CustomEvents.Count > FlowCall.MaxDepth ||
             plans.Any(p => p.Nodes.Count >= FlowSemantics.MaxChainSteps)) return true;
-        if (assets.Functions.Count == 0 && assets.CustomEvents.Count == 0 && !plans.Any(p => p.Index.HasJoins))
+        if (assets.Functions.Count == 0 && assets.CustomEvents.Count == 0 && !main.Index.HasJoins)
             return false;
-
-        var degree = new Dictionary<Site, int>();
         var outgoing = new Dictionary<Site, List<Site>>();
         void Add(Site from, Site to)
         {
-            degree.TryAdd(from, 0);
-            degree[to] = degree.GetValueOrDefault(to) + 1;
             if (!outgoing.TryGetValue(from, out var next)) outgoing[from] = next = [];
             next.Add(to);
         }
         foreach (var plan in plans)
         {
             foreach (var edge in IterationValidation.ExecutionRoutes(plan))
-                Add(new(plan.GraphId, edge.SourceNodeId), new(plan.GraphId, edge.TargetNodeId));
-            foreach (var node in plan.Nodes)
             {
-                if (node.Disabled) continue;
-                if (node.NodeKind == NodeKind.ToDo && plan.Index.StaticJump(node) == null) return true;
-                if (node.NodeKind is NodeKind.FunctionCall or NodeKind.CustomEventCall &&
-                    FlowCall.Resolve(plan, node, assets, out var call, out _))
-                    Add(new(plan.GraphId, node.Id), new(call.Plan.GraphId, call.Entry.Id));
+                if (edge.TargetPinName is "exec_open" or "exec_close" or "exec_toggle" or "exec_reset") continue;
+                Add(new(plan.Index, edge.SourceNodeId), new(plan.Index, edge.TargetNodeId));
             }
+            foreach (var node in plan.Nodes)
+                if (!node.Disabled && node.NodeKind is NodeKind.FunctionCall or NodeKind.CustomEventCall &&
+                    FlowCall.Resolve(plan, node, assets, out var call, out _))
+                    Add(new(plan.Index, node.Id), new(call.Plan.Index, call.Entry.Id));
         }
-        var ready = new Stack<Site>(degree.Where(p => p.Value == 0).Select(p => p.Key));
-        int removed = 0;
-        while (ready.TryPop(out var from))
+        var visited = new HashSet<Site>();
+        var active = new HashSet<Site>();
+        var pending = new Stack<(Site Site, bool Leave)>();
+        pending.Push((new(main.Index, main.Index.FirstNode(NodeKind.Start)!.Id), false));
+        while (pending.TryPop(out var item))
         {
-            removed++;
-            if (outgoing.TryGetValue(from, out var targets))
-                foreach (var target in targets)
-                    if (--degree[target] == 0) ready.Push(target);
+            var site = item.Site;
+            if (item.Leave) { active.Remove(site); continue; }
+            if (active.Contains(site)) return true;
+            if (!visited.Add(site)) continue;
+            if (site.Graph.GetNode(site.Node) is { NodeKind: NodeKind.ToDo } jump &&
+                !site.Graph.FilterFor(jump).Exact) return true;
+            if (!outgoing.TryGetValue(site, out var targets)) continue;
+            active.Add(site);
+            pending.Push((site, true));
+            foreach (var next in targets) pending.Push((next, false));
         }
-        return removed != degree.Count;
+        return false;
     }
 }

@@ -8,6 +8,11 @@
 
 ## 大纲 / 索引
 
+- 1.8.9：ScriptFlow 在每个执行帧对「节点、入口、完整状态」构建有向图，按 DFS 完成顺序反向划分强连通分量。没有出口的分量在动作前报错，动态出口只检查分量内部边的输入与持有；普通菱形合流、只在退出时输入和有界 DoN 不当作无限输入。FlowFrames、ReturnJump 与 FlowCall 统一结构帧限制，ToDo 的已知名称/编号分别约束候选。必须检查的控制流若超出预算，不能默许执行。入口校验按计划与库对象的身份复用，运行中对实际重复输入再次核对证明。
+- 只对可达执行路径建立输入摘要。ScriptFlow.Projection 不裁掉并行可写区域、命令口、跳转或观察点；随机多路门控只在目标节点和目标入口同时相同的情况下合并等效转移。NumericInputAnalysis.FixedInput 只使用验证通过的确定数值，不执行随机查询。回归涵盖 ControlFlowParityTests.WireCycles、FrameScope 和跨帧退出。
+- 随机流按分支逻辑检查点推进，样本与游标使用同一仲裁；失败撤回未提交样本，已消耗进度单独处理。用 ParallelSampleScopeTests 对照端口交换、分化后合流和嵌套失败。ScriptRunManager.StopTarget 按本次启动票据区分终止手势；输入焦点切换只取消文本启动。检查 --hotkey-lifetime 及窄屏 250% 变量拖动，保留占用位置反例。
+- GraphResources 统一处理导入路径、已接线备用图及跨图 GET 声明；旧项目包先核验原始资源集合。透明模板缩放只用有效像素做加权，目标位置与阈值同时验证。回归见 PortableImageTests、Tests/Vision。
+
 - 1.8.8：GraphRuntimePlanBuilder.Assemble 与 GraphValidator.ValidateDataFlow 供编辑器编译、保存版本预检共用，不再按节点清单跳检。ConditionRoutes 检查必读数据来源；区分可选输入、惰性选择、控制口与执行口。ScriptFlow 复用 FlowSemantics、FlowCall 和 GateRule 进行结构检查与输入保护；While 先查上限再做条件预检，失败重试保留已消费的门控，普通汇合不是回边。只在终止路径对当前检查无影响时合并，不提高状态预算，也不执行适配器。
 - 执行帧只消费属于自己的信号。ToDo 返源在同一上下文中穿过顺序和循环，工作线程与子调用各有上下文。并行等值写入合并所有有效来源；覆盖、删除和失败回滚都需处理来源失效。随机流按实际值、写入源与轮次分配，抽样成功才提交。并行冲突比较用 RuntimeValueIdentity，区别于用户的数值比较。
 - ExecutionBudget 使用单调计时，计时线程不依赖脚本工作池，进入动作前再次复核。WaitDeadline 控制查询与返回两端，超时不再补轮询。RuntimeShutdownGate 通知所有运行，清理与正常输入分道。PhysicalInputLedger 按原持有者的取消域判断是否恢复；最终释放错误优先于正常停止提示。EditorSmoke 的 --run-clock、--shutdown-guard 必须独立进程运行。
@@ -617,7 +622,7 @@ ExecuteChain() → ExecuteNode() → NodeRegistry → INodeExecutor → Adapter
 - `FatalStop`：依赖缺失、脚本崩溃、Win32 异常、超时、执行环路等，写 Error，停止执行。
 - `ToDo` 节点通过 `NodeExecutionResult.Jump(...)` 改变执行位置；`ReturnAfterJump` 为 true 时，目标链结束后继续 `ToDo.exec_out`。
 - Return-after-target 由 `ExecuteReturnJump(...)` 设置本帧的 `ReturnBeforeNode`。目标链走回源 ToDo 时，在执行源 ToDo 前产生 `JumpReturn`，结束目标链并继续源 ToDo 的 `exec_out`；这不是编译错误，也不是递归。
-- 真正的 ToDo 返回递归由 `ActiveToDoReturnJumps` 和 `MaxNestedToDoReturnJumps` 防护；重复的 source-target return jump 或超过 256 层嵌套会 `FatalStop`。
+- 真正的 ToDo 返回递归由 `ReturnJump` 和 `ActiveToDoReturnJumps` 防护；重复的 source-target return jump 或超过 256 层嵌套会 `FatalStop`。
 
 #### 多线程节点
 - `MultiThreadNodeViewModel` 是结构节点，有 `exec_in`、动态 `exec_thread_N` 输出和特殊色 `exec_completed` 输出；`ThreadOutputCount` 保存到 `NodeFileModel` / `GraphRuntimeNode`。
