@@ -28,7 +28,8 @@ public partial class MainWindow
     }
 
     internal Controls.FrameColorPicker CreateFramePicker(System.Windows.Media.Color initial, int? opacity, FrameworkElement anchor) =>
-        new(initial, opacity, anchor, _appSettings.FramePicker, QueueLayoutSave, _mousePickController);
+        _scriptHotkeyService.TrackTool(new Controls.FrameColorPicker(initial, opacity, anchor,
+            _appSettings.FramePicker, QueueLayoutSave, _mousePickController));
 
     private void QueueLayoutSave()
     {

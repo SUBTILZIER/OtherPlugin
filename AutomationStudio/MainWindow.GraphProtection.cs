@@ -40,7 +40,7 @@ public partial class MainWindow
     }
 
     private bool CheckIncomingGraph(ContentAssetViewModel owner, GraphListItemViewModel item,
-        GraphFileModel before, GraphFileModel after, string? extractedId = null)
+        GraphFileModel before, GraphFileModel after, string? extractedId = null, ISet<string>? changed = null)
     {
         // The active canvas is authoritative. Its backing graph is only the last
         // snapshot, so never count it as an outside reader of its own variables.
@@ -49,15 +49,17 @@ public partial class MainWindow
         var functions = session?.FunctionListItems ?? owner.Functions;
         bool Exists(string id) => id == extractedId || functions.Any(f => f.Id == id) ||
             ReferenceScope(owner).Any(a => a != owner && a.Kind == ContentAssetKind.FunctionLibrary &&
-                a.Functions.Any(f => f.Id == id && f.IsPublicToLibrary));
+                (_editorSessions.FirstOrDefault(s => s.ContentAsset == a)?.FunctionListItems ?? a.Functions)
+                    .Any(f => f.Id == id && f.IsPublicToLibrary));
         var problem = GraphReferenceGuard.Check(before, after,
             events.Concat(functions).Where(g => g.Id != item.Id), Exists);
-        if (problem is null) return true;
+        if (problem is null) return AlignCalls(owner, item, after, changed, before);
         SetStatus($"已保留当前图表。{problem}");
         return false;
     }
 
-    private bool CanPasteNodes(EditorSessionViewModel session, IReadOnlyList<NodeBaseViewModel> nodes)
+    private bool CanPasteNodes(EditorSessionViewModel session, IReadOnlyList<NodeBaseViewModel> nodes,
+        IReadOnlyList<(string SourceId, string SourcePin, string TargetId, string TargetPin)> wires)
     {
         if (GetSessionActiveAssetController(session)?.ActiveItem is not { } item) return false;
         if (!nodes.Any(n => n is VariableNodeViewModel or FunctionCallNodeViewModel or
@@ -66,9 +68,16 @@ public partial class MainWindow
         var target = new GraphFileModel
         {
             AssetKind = item.Kind, Variables = before.Variables,
-            Nodes = [.. before.Nodes, .. nodes.Select(NodeSerializer.ToFileModel)]
+            Nodes = [.. before.Nodes, .. nodes.Select(NodeSerializer.ToFileModel)],
+            Connections = [.. before.Connections, .. wires.Select(w => new ConnectionFileModel
+            {
+                SourceNodeId = w.SourceId, SourcePinName = w.SourcePin, TargetNodeId = w.TargetId, TargetPinName = w.TargetPin
+            })]
         };
-        return CheckIncomingGraph(session.ContentAsset, item, before, target);
+        var changed = new HashSet<string>(StringComparer.Ordinal);
+        if (!CheckIncomingGraph(session.ContentAsset, item, before, target, changed: changed)) return false;
+        RefreshCallPins(nodes, target, changed);
+        return true;
     }
 
     private bool CheckCallerWires(EditorSessionViewModel session, GraphListItemViewModel item,
@@ -88,9 +97,16 @@ public partial class MainWindow
                     ? open!.EditorService.ExportGraphModel(caller.Name, caller.Kind) : caller.Graph;
                 foreach (var pin in pins)
                 {
-                    if (!GraphReferenceGuard.IsWired(graph, item.Id, pin)) continue;
-                    SetStatus($"「{asset.Name} / {caller.Name}」仍连接参数「{pin.Label}」。请先断开调用处的连线。");
-                    return false;
+                    if (GraphReferenceGuard.IsWired(graph, item.Id, pin))
+                    {
+                        SetStatus($"「{asset.Name} / {caller.Name}」仍连接参数「{pin.Label}」。请先断开调用处的连线。");
+                        return false;
+                    }
+                    if (GraphReferenceGuard.HasOverride(graph, item.Id, pin))
+                    {
+                        SetStatus($"「{asset.Name} / {caller.Name}」为「{pin.Label}」设置了自定义值。请先将调用处的值还原为参数默认值。");
+                        return false;
+                    }
                 }
             }
         }
@@ -100,8 +116,8 @@ public partial class MainWindow
     private bool CanRestoreGraph(EditorSessionViewModel session, GraphFileModel before, GraphFileModel after, string? extractedId)
     {
         if (GetSessionActiveAssetController(session)?.ActiveItem is not { } active ||
+            !CheckCallerWires(session, active, after, GraphReferenceGuard.RemovedPins(before, after)) ||
             !CheckIncomingGraph(session.ContentAsset, active, before, after, extractedId)) return false;
-        if (!CheckCallerWires(session, active, after, GraphReferenceGuard.RemovedPins(before, after))) return false;
         if (!before.Nodes.Any(n => n.NodeTypeKey == "custom_event")) return true;
         var removed = GraphReferences.EventIds(before.Nodes);
         removed.ExceptWith(GraphReferences.EventIds(after.Nodes));
@@ -211,7 +227,7 @@ public partial class MainWindow
             session.SaveToAsset();
             if (session == GetOperationEditorSession()) UpdateGraphSectionVisibility();
         }
-        if (receipt.HasValue) Trash.MarkRestored(receipt.Value);
+        if (receipt.HasValue) Trash.MarkGraphRestored(receipt.Value, removal);
         UpdateEditorSessionChrome();
         if (!owner.IsPractice)
         {

@@ -139,9 +139,10 @@ internal static partial class ValueToolEvaluator
             if (Field(key).Number?.Check(value) is { } issue) throw new FormatException(issue);
             return value;
         }
-        private double Real(string key)
+        private double Real(string key) => Real(key, Read(key));
+
+        private double Real(string key, object data)
         {
-            var data = Read(key);
             double value = data switch
             {
                 double d => d,
@@ -186,9 +187,11 @@ internal static partial class ValueToolEvaluator
                 case NodeKind.IntegerToText: return Int("input").ToString(Culture);
                 case NodeKind.FloatToText:
                     {
-                        double v = Real("input");
+                        object raw = Read("input");
+                        double v = Real("input", raw);
                         int digits = Int("precision");
-                        return digits < 0 ? NumberText.Float(v) : Math.Round(v, digits, MidpointRounding.AwayFromZero).ToString("F" + digits, Culture);
+                        if (digits < 0) return raw is float f ? NumberText.Float(f) : NumberText.Float(v);
+                        return TextFormatter.Format("浮点", raw, "F" + digits.ToString(Culture));
                     }
                 case NodeKind.PointToText: return RuntimeContext.FormatValue(Need<Point>("point"));
                 case NodeKind.ColorToText: return RuntimeContext.FormatValue(Need<Color>("color"));

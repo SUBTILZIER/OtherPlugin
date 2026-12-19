@@ -307,7 +307,8 @@ public sealed class NodeDragSelectionController
 
     internal EditorCommandRouter Router { get; set; } = new();
     internal Func<bool>? AllowNodeRemoval { get; set; }
-    internal Func<IReadOnlyList<NodeBaseViewModel>, bool>? AllowPaste { get; set; }
+    internal Func<IReadOnlyList<NodeBaseViewModel>,
+        IReadOnlyList<(string SourceId, string SourcePin, string TargetId, string TargetPin)>, bool>? AllowPaste { get; set; }
 
     public bool HandleKeyDown(WpfKeyEventArgs e)
     {
@@ -466,7 +467,7 @@ public sealed class NodeDragSelectionController
             _nodeFactory.CreateNodeId,
             out var connections);
 
-        if (AllowPaste?.Invoke(pastedNodes) == false) return;
+        if (AllowPaste?.Invoke(pastedNodes, connections) == false) return;
         ClearSelection();
         var pastedById = pastedNodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         _commandService.Execute(label, () => _editorService.RunBatchedEdit(() =>

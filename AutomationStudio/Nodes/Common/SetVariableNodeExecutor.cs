@@ -18,7 +18,7 @@ internal sealed class SetVariableNodeExecutor : INodeExecutor
             return NodeExecutionResult.Warn($"未写入「{variable.Name}」：上游没有输出。");
         try
         {
-            var value = context.Variables.Write(variable, hasValue ? input : null);
+            var value = context.Variables.Write(variable, hasValue ? input : null, request.Node.Id);
             context.Set(request.Node.Id, "value", value);
             return NodeExecutionResult.Ok($"已设置{variable.ScopeLabel}变量：{variable.Name}");
         }

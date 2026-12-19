@@ -23,7 +23,7 @@ public sealed class ImageMatchPreview : PaletteDrawingElement
                 _monitors.Add(new Rect(m.Bounds.X, m.Bounds.Y, m.Bounds.Width, m.Bounds.Height));
         Visibility = report is { SourceWidth: > 0, SourceHeight: > 0, Found: true } ? Visibility.Visible : Visibility.Collapsed;
         ToolTip = report is null ? null : string.Join("\n", report.Hits.Select((h, i) =>
-            $"{i + 1}   ({h.CenterX}, {h.CenterY})   ·   {h.Width} × {h.Height}   ·   {h.Score:P1}"));
+            $"{i + 1}   ({h.CenterX}, {h.CenterY})   ·   {h.Width} × {h.Height}   ·   {ImageRecognitionReport.Similarity(h.Score)}"));
         InvalidateVisual();
     }
 

@@ -103,38 +103,16 @@ internal sealed class OwnedProcessHandle : IDisposable
             if (stderrRead is not null)
                 SetNonInheritable(stderrRead);
 
-            var startupInfo = new STARTUPINFO
+            var startupInfo = new STARTUPINFOEX
             {
-                cb = Marshal.SizeOf<STARTUPINFO>(),
+                cb = Marshal.SizeOf<STARTUPINFOEX>(),
                 dwFlags = STARTF_USESTDHANDLES,
                 hStdInput = (stdinRead ??= CreateNullHandle()).DangerousGetHandle(),
                 hStdOutput = (stdoutWrite ??= CreateNullHandle()).DangerousGetHandle(),
                 hStdError = (stderrWrite ??= CreateNullHandle()).DangerousGetHandle(),
             };
 
-            string commandLine = BuildCommandLine(startInfo);
-            var commandLineBuffer = new StringBuilder(commandLine);
-            string environmentBlock = BuildEnvironmentBlock(startInfo.Environment);
-            uint creationFlags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
-            if (startInfo.CreateNoWindow)
-                creationFlags |= CREATE_NO_WINDOW;
-
-            bool created = CreateProcessW(
-                applicationName: null,
-                commandLineBuffer,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                inheritHandles: true,
-                creationFlags,
-                environmentBlock,
-                string.IsNullOrWhiteSpace(startInfo.WorkingDirectory)
-                    ? AppContext.BaseDirectory
-                    : startInfo.WorkingDirectory,
-                ref startupInfo,
-                out processInfo);
-            if (!created)
-                throw new Win32Exception(Marshal.GetLastWin32Error(), $"无法启动子进程：{startInfo.FileName}");
-
+            processInfo = CreateSuspendedChild(startInfo, startupInfo);
             processCreated = true;
             primaryThread = processInfo.hThread;
             processInfo.hThread = IntPtr.Zero;
@@ -191,6 +169,46 @@ internal sealed class OwnedProcessHandle : IDisposable
             stdoutWrite?.Dispose();
             stderrRead?.Dispose();
             stderrWrite?.Dispose();
+        }
+    }
+
+    // Unrestricted inheritance lets a concurrent worker keep another
+    // request's pipe open after its owner exits. Pass exactly this child's
+    // three standard handles; no global lock or serialised execution.
+    private static PROCESS_INFORMATION CreateSuspendedChild(ProcessStartInfo info, STARTUPINFOEX startup)
+    {
+        nuint bytes = 0;
+        _ = InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref bytes);
+        if (bytes == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+
+        IntPtr list = Marshal.AllocHGlobal(checked((nint)bytes));
+        GCHandle pinned = default;
+        try
+        {
+            if (!InitializeProcThreadAttributeList(list, 1, 0, ref bytes))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            startup.lpAttributeList = list;
+
+            IntPtr[] handles = [startup.hStdInput, startup.hStdOutput, startup.hStdError];
+            pinned = GCHandle.Alloc(handles, GCHandleType.Pinned);
+            if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    pinned.AddrOfPinnedObject(), (nuint)(handles.Length * IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法隔离子进程标准管道。");
+
+            uint flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+            if (info.CreateNoWindow) flags |= CREATE_NO_WINDOW;
+            if (!CreateProcessW(null, new StringBuilder(BuildCommandLine(info)), IntPtr.Zero, IntPtr.Zero,
+                    inheritHandles: true, flags, BuildEnvironmentBlock(info.Environment),
+                    string.IsNullOrWhiteSpace(info.WorkingDirectory) ? AppContext.BaseDirectory : info.WorkingDirectory,
+                    ref startup, out var process))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"无法启动子进程：{info.FileName}");
+            return process;
+        }
+        finally
+        {
+            if (startup.lpAttributeList != IntPtr.Zero) DeleteProcThreadAttributeList(list);
+            if (pinned.IsAllocated) pinned.Free();
+            Marshal.FreeHGlobal(list);
         }
     }
 
@@ -284,6 +302,8 @@ internal sealed class OwnedProcessHandle : IDisposable
 
     private const uint CREATE_SUSPENDED = 0x00000004;
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+    private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+    private const nuint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002;
     private const uint CREATE_NO_WINDOW = 0x08000000;
     private const uint STARTF_USESTDHANDLES = 0x00000100;
     private const uint HANDLE_FLAG_INHERIT = 0x00000001;
@@ -302,7 +322,7 @@ internal sealed class OwnedProcessHandle : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct STARTUPINFO
+    private struct STARTUPINFOEX
     {
         public int cb;
         public string? lpReserved;
@@ -322,6 +342,7 @@ internal sealed class OwnedProcessHandle : IDisposable
         public IntPtr hStdInput;
         public IntPtr hStdOutput;
         public IntPtr hStdError;
+        public IntPtr lpAttributeList;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -343,8 +364,18 @@ internal sealed class OwnedProcessHandle : IDisposable
         uint creationFlags,
         string environment,
         string currentDirectory,
-        ref STARTUPINFO startupInfo,
+        ref STARTUPINFOEX startupInfo,
         out PROCESS_INFORMATION processInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool InitializeProcThreadAttributeList(IntPtr list, uint count, uint flags, ref nuint bytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, nuint attribute,
+        IntPtr value, nuint bytes, IntPtr previous, IntPtr size);
+
+    [DllImport("kernel32.dll")]
+    private static extern void DeleteProcThreadAttributeList(IntPtr list);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CreatePipe(

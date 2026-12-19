@@ -50,8 +50,6 @@ public sealed class GraphValidator
         ValidateConnectionEndpoints(plan, issues);
         ValidateConnectionTypes(plan, issues);
         ValidateDataFlow(plan, issues);
-        ValidateConnectionMultiplicity(plan, issues);
-        ValidateMultiThreadNodes(plan, issues);
         if (entryKind == GraphPlanEntryKind.MainEvent &&
             plan.Nodes.Count(node => node.NodeKind == NodeKind.Start) == 1 &&
             plan.Nodes.Select(node => node.Id).Distinct(StringComparer.Ordinal).Count() == plan.Nodes.Count)
@@ -128,6 +126,8 @@ public sealed class GraphValidator
 
     internal static void ValidateDataFlow(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
     {
+        ValidateConnectionMultiplicity(plan, issues);
+        ValidateMultiThreadNodes(plan, issues);
         ValidateVariables(plan, issues);
         foreach (var edge in plan.Connections.Where(e => e.SourcePinKind == PinKind.Array && ArrayKinds.IsTyped(e.TargetPinKind)))
         {
@@ -145,7 +145,7 @@ public sealed class GraphValidator
         ValidateToDoTargets(plan, issues);
         IterationValidation.Check(plan, analysis, issues);
         CheckParallelReentry(plan, issues);
-        CheckConditionRoutes(plan, issues);
+        ConditionRoutes.Check(plan, issues);
         foreach (var node in plan.Nodes)
         {
             if (!node.Disabled && node.NodeKind is NodeKind.MouseClick or NodeKind.MouseMove &&
@@ -173,6 +173,9 @@ public sealed class GraphValidator
             }
             if (FlowCatalog.Find(node.NodeKind) is { } flow && flow.Validate(plan,node) is { } flowError)
                 issues.Add(Error($"{node.Title}：{flowError}") with { NodeId = node.Id });
+            else if (Services.ScriptFlow.WaitCannotComplete(plan, node))
+                issues.Add(Warning($"{node.Title}：条件恒为假且没有超时，将一直等待到手动停止。请设置超时或连接会变化的条件。")
+                    with { NodeId = node.Id });
             if (ValueToolCatalog.Find(node.NodeKind, node.ArrayKind, node.ValueInputs?.Count ?? 0) is { } tool &&
                 ValueToolEvaluator.Validate(plan, node, tool) is { } problem)
                 issues.Add(Error($"{node.Title}：{problem}") with { NodeId = node.Id });
@@ -208,60 +211,6 @@ public sealed class GraphValidator
                     .First(c => incoming.GetValueOrDefault(c.SourceNodeId) > 0).SourceNodeId;
             issues.Add(Error($"纯运算存在数据环路：{plan.Index.GetNode(blocked)?.Title}。请断开循环引用。")
                 with { NodeId = blocked });
-        }
-    }
-
-    // Only flag a concrete split: one incoming execution route produces the
-    // condition and another reaches an entry without it. Calls, arbitrary jumps
-    // and parallel joins are checked at runtime rather than guessed here.
-    private static void CheckConditionRoutes(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
-    {
-        if (plan.Nodes.Any(n => n.NodeKind is NodeKind.ToDo or NodeKind.MultiThread)) return;
-        ILookup<string, GraphRuntimeConnection>? incoming = null;
-        foreach (var node in plan.Nodes)
-        {
-            if (node.Disabled) continue;
-            string? pin = node.NodeKind switch
-            {
-                NodeKind.If or NodeKind.WhileLoop or NodeKind.WaitUntil => "condition",
-                NodeKind.ForLoop or NodeKind.ForRange or NodeKind.ForEachLoop => "end_condition",
-                _ => null
-            };
-            if (pin == null) continue;
-            var edge = plan.Index.GetInputConnection(node.Id, pin);
-            for (int i = 0; edge != null && i < 128; i++)
-            {
-                var link = plan.Index.GetNode(edge.SourceNodeId);
-                if (link?.NodeKind is not (NodeKind.Reroute or NodeKind.BooleanNot)) break;
-                edge = plan.Index.GetInputConnection(link.Id, link.NodeKind == NodeKind.Reroute ? "in" : "value");
-            }
-            if (edge == null || plan.Index.GetNode(edge.SourceNodeId) is not { } source ||
-                source.Id == node.Id || NodeTraits.IsPure(source.NodeKind) ||
-                source.NodeKind is NodeKind.FunctionEntry or NodeKind.CustomEvent or NodeKind.Reroute) continue;
-
-            incoming ??= plan.Connections.Where(c => c.TargetPinKind == PinKind.Execution)
-                .ToLookup(c => c.TargetNodeId, StringComparer.Ordinal);
-            var visited = new HashSet<string>(StringComparer.Ordinal);
-            var pending = new Stack<string>();
-            pending.Push(node.Id);
-            bool supplied = false, skipped = false;
-            while (pending.TryPop(out var id) && !(supplied && skipped))
-            {
-                if (!visited.Add(id)) continue;
-                if (id == source.Id) { supplied = true; continue; }
-                if (plan.Index.GetNode(id)?.NodeKind is NodeKind.Start or NodeKind.CustomEvent or NodeKind.FunctionEntry)
-                {
-                    skipped = true;
-                    continue;
-                }
-                foreach (var wire in incoming[id]) pending.Push(wire.SourceNodeId);
-            }
-            if (supplied && skipped)
-                issues.Add(Warning($"有执行路径跳过「{source.Title}」后进入「{node.Title}」。条件缺值时将停止，请调整执行线或显式使用变量。")
-                    with { NodeId = node.Id });
-            else if (skipped && !supplied && !incoming.Contains(source.Id))
-                issues.Add(Error($"「{node.Title}」的条件来自「{source.Title}」，但其执行输入未接线。")
-                    with { NodeId = node.Id });
         }
     }
 
@@ -320,7 +269,8 @@ public sealed class GraphValidator
             .Where(group => group.Count() > 1);
 
         foreach (var group in duplicateExecutionOutputs)
-            issues.Add(Error($"执行输出引脚存在多条连线：{group.Key.SourceNodeId}.{group.Key.SourcePinName}。"));
+            issues.Add(Error($"执行输出引脚存在多条连线：{group.Key.SourceNodeId}.{group.Key.SourcePinName}。")
+                with { NodeId = group.Key.SourceNodeId });
 
         var duplicateDataInputs = plan.Connections
             .Where(connection => connection.TargetPinKind != PinKind.Execution)
@@ -328,7 +278,8 @@ public sealed class GraphValidator
             .Where(group => group.Count() > 1);
 
         foreach (var group in duplicateDataInputs)
-            issues.Add(Error($"数据输入引脚存在多条入线：{group.Key.TargetNodeId}.{group.Key.TargetPinName}。"));
+            issues.Add(Error($"数据输入引脚存在多条入线：{group.Key.TargetNodeId}.{group.Key.TargetPinName}。")
+                with { NodeId = group.Key.TargetNodeId });
     }
 
     private static void CheckParallelReentry(GraphExecutionPlan plan, List<GraphValidationIssue> issues)
@@ -448,6 +399,11 @@ public sealed class GraphValidator
             if (node.Disabled) continue;
             switch (node.NodeKind)
             {
+                case NodeKind.FindImage when !ImageSearchSources.IsValid(node.ImageSearchSourceMode):
+                case NodeKind.WaitImage or NodeKind.WaitImageDisappear
+                    when ImageSearchSources.Parse(node.Text2) == ImageSearchSourceMode.Invalid:
+                    issues.Add(Error($"{node.Title}：{ImageSearchSources.Error}") with { NodeId = node.Id });
+                    break;
                 case NodeKind.FindImage:
                     if (!IsInputConnected(plan, node.Id, "image_path") && string.IsNullOrWhiteSpace(node.ImagePath))
                         issues.Add(Warning($"找图未设置图片路径：{node.Title}。运行时会跳过并继续。") with { NodeId = node.Id });
@@ -532,8 +488,7 @@ public sealed class GraphValidator
             bool local = source.NodeKind switch
             {
                 NodeKind.FindImage => source.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage,
-                NodeKind.WaitImage => Enum.TryParse(source.Text2, true, out ImageSearchSourceMode mode)
-                    && mode == ImageSearchSourceMode.ManualImage,
+                NodeKind.WaitImage => ImageSearchSources.Parse(source.Text2) == ImageSearchSourceMode.ManualImage,
                 _ => false,
             };
             if (local && wire.SourcePinName == "center")

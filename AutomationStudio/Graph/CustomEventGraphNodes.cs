@@ -52,12 +52,9 @@ public sealed class CustomEventCallNodeViewModel : NodeBaseViewModel
 
     public void SyncPins()
     {
-        InputPins.Clear();
-        OutputPins.Clear();
-        AddInput("exec_in", "执行输入", PinKind.Execution);
-        foreach (var input in InputParameters)
-            AddInput(input.Id, input.Name, input.ToPinKind());
-        AddOutput("exec_out", "执行输出", PinKind.Execution);
+        CallNodeParameterSync.SyncPins(this, PinDirection.Input, InputParameters);
+        CallNodeParameterSync.SyncPins(this, PinDirection.Output, []);
+        OnPropertyChanged(nameof(Height));
         RefreshDescription();
     }
 

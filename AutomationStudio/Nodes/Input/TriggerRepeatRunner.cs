@@ -25,12 +25,8 @@ internal static class TriggerRepeatRunner
         }
     }
 
-    public static void Wait(int intervalMs, CancellationToken cancellationToken)
-    {
-        int interval = Math.Max(1, intervalMs);
-        if (cancellationToken.WaitHandle.WaitOne(interval))
-            throw new OperationCanceledException(cancellationToken);
-    }
+    public static void Wait(int intervalMs, CancellationToken cancellationToken) =>
+        CancellationWait.WaitOrThrow(Math.Max(1, intervalMs), cancellationToken);
 
     public static string CountLabel(int triggerCount) =>
         triggerCount == 0 ? "无限次" : $"{Math.Max(1, triggerCount)} 次";

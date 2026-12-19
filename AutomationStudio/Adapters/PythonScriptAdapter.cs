@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
 
 namespace AutomationStudioWpf.Adapters;
@@ -25,8 +26,17 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
 
     public PythonScriptResult RunJsonScript(string scriptPath, object payload, TimeSpan timeout, CancellationToken ct)
     {
+        PythonScriptResult TimedOut()
+        {
+            ct.ThrowIfCancellationRequested();
+            _environment.ThrowIfProcessStartBlocked();
+            return new(false, -1, "", "", "Python 脚本执行超时。") { TimedOut = true };
+        }
+
+        var deadline = new WaitDeadline(timeout);
         ct.ThrowIfCancellationRequested();
         _environment.ThrowIfProcessStartBlocked();
+        if (timeout <= TimeSpan.Zero) return TimedOut();
         if (!File.Exists(scriptPath))
             return new PythonScriptResult(false, -1, string.Empty, string.Empty, $"Python 脚本不存在：{scriptPath}");
 
@@ -35,7 +45,7 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
         if (string.Equals(Path.GetFullPath(scriptPath),
                 Path.Combine(ApplicationPaths.InstallRoot, "Python", "find_image.py"),
                 StringComparison.OrdinalIgnoreCase))
-            return _environment.Vision.Execute(scriptPath, payload, timeout, ct);
+            return _environment.Vision.Execute(scriptPath, payload, deadline, ct);
 
         string requestPath = Path.Combine(
             ApplicationPaths.PythonRequestDirectory,
@@ -47,7 +57,10 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
         bool preserveRequestFile = false;
         try
         {
-            File.WriteAllText(requestPath, JsonSerializer.Serialize(payload, JsonOptions), Utf8NoBom);
+            string request = JsonSerializer.Serialize(payload, JsonOptions);
+            ct.ThrowIfCancellationRequested();
+            if (deadline.Expired) return TimedOut();
+            File.WriteAllText(requestPath, request, Utf8NoBom);
             string pythonExe = _environment.ValidatedPythonPath;
             var startInfo = new ProcessStartInfo
             {
@@ -64,30 +77,28 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
 
             ownedProcess = _environment.StartOwnedProcess(
                 startInfo,
-                $"Python 脚本：{Path.GetFileName(scriptPath)}");
+                $"Python 脚本：{Path.GetFileName(scriptPath)}", deadline, ct);
             process = ownedProcess.Process;
             outputTask = ownedProcess.StandardOutput!.ReadToEndAsync();
             errorTask = ownedProcess.StandardError!.ReadToEndAsync();
-            DateTime deadline = DateTime.UtcNow.Add(timeout);
-
-            while (!process.WaitForExit(100))
-            {
-                ct.ThrowIfCancellationRequested();
-                if (DateTime.UtcNow >= deadline)
-                {
-                    preserveRequestFile = !TerminateAndDrain(process, outputTask, errorTask);
-                    return new PythonScriptResult(false, -1, string.Empty, string.Empty, "Python 脚本执行超时。");
-                }
-            }
-
-            if (!TryDrainOutput(outputTask, errorTask, TimeSpan.FromSeconds(2), out string stdout, out string stderr))
+            if (!deadline.WaitFor(process.WaitForExit, ct, 100))
             {
                 preserveRequestFile = !TerminateAndDrain(process, outputTask, errorTask);
+                return TimedOut();
+            }
+
+            if (!PythonEnvironmentService.TryDrainOutput(outputTask, errorTask, deadline, ct, out string stdout, out string stderr))
+            {
+                preserveRequestFile = !TerminateAndDrain(process, outputTask, errorTask);
+                if (deadline.Expired) return TimedOut();
                 return new PythonScriptResult(false, -1, string.Empty, string.Empty,
                     "Python 输出流未能在限定时间内关闭。");
             }
 
             stderr = FilterBenignPythonStderr(stderr);
+            ct.ThrowIfCancellationRequested();
+            _environment.ThrowIfProcessStartBlocked();
+            if (deadline.Expired) return TimedOut();
             bool success = process.ExitCode == 0;
             return new PythonScriptResult(success, process.ExitCode, stdout, stderr, success ? "Python 脚本执行完成。" : $"Python 脚本退出码 {process.ExitCode}");
         }
@@ -97,10 +108,16 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
                 preserveRequestFile = !TerminateAndDrain(process, outputTask, errorTask);
             throw;
         }
+        catch (TimeoutException)
+        {
+            return TimedOut();
+        }
         catch (Win32Exception)
         {
             if (process is not null)
                 preserveRequestFile = !TerminateAndDrain(process, outputTask, errorTask);
+            ct.ThrowIfCancellationRequested();
+            _environment.ThrowIfProcessStartBlocked();
             _environment.Invalidate();
             return new PythonScriptResult(false, -1, string.Empty, string.Empty, "未找到 Python 环境。");
         }
@@ -108,6 +125,8 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
         {
             if (process is not null)
                 preserveRequestFile = !TerminateAndDrain(process, outputTask, errorTask);
+            ct.ThrowIfCancellationRequested();
+            _environment.ThrowIfProcessStartBlocked();
             return new PythonScriptResult(false, -1, string.Empty, string.Empty, ex.Message);
         }
         finally
@@ -141,32 +160,6 @@ public sealed class PythonScriptAdapter : IPythonScriptAdapter
         try
         {
             return process.HasExited;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool TryDrainOutput(
-        Task<string>? outputTask,
-        Task<string>? errorTask,
-        TimeSpan timeout,
-        out string stdout,
-        out string stderr)
-    {
-        stdout = string.Empty;
-        stderr = string.Empty;
-        Task<string> output = outputTask ?? Task.FromResult(string.Empty);
-        Task<string> error = errorTask ?? Task.FromResult(string.Empty);
-        try
-        {
-            if (!Task.WaitAll([output, error], timeout))
-                return false;
-
-            stdout = output.Result;
-            stderr = error.Result;
-            return true;
         }
         catch
         {

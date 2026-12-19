@@ -15,29 +15,17 @@ public sealed class MouseClickNodeExecutor : INodeExecutor
     public NodeExecutionResult Execute(NodeExecutionRequest request)
     {
         GraphRuntimeNode node = request.Node;
-        bool releasing = node.OperationMode == PressReleaseMode.Release;
-        if (releasing)
+        if (node.OperationMode == PressReleaseMode.Release && request.Context.Holds.AlreadyReleased(node.MouseButton))
         {
-            bool alreadyUp = false;
-            request.Gesture(() => alreadyUp = request.Context.Holds.AlreadyReleased(node.MouseButton));
-            if (alreadyUp)
-            {
-                request.Context.Set(node.Id, "result", true);
-                return NodeExecutionResult.Ok("失败分支已抬起该鼠标键。");
-            }
+            request.Context.Set(node.Id, "result", true);
+            return NodeExecutionResult.Ok("失败分支已抬起该鼠标键。");
         }
 
         NodeExecutionResult MissingPosition(string reason, bool invalid = false)
         {
             request.Context.Set(node.Id, "result", false);
-            bool released = false;
-            request.Gesture(() =>
-            {
-                if (!request.Context.Holds.Dragging) return;
-                request.Context.Holds.Unwind(request.Adapters, mouseOnly: true);
-                released = true;
-            });
-            if (released) return NodeExecutionResult.Fatal($"{node.Title}：{reason}，已在当前位置抬起本次按住的鼠标键并停止拖动。");
+            if (request.EndInvalidDrag())
+                return NodeExecutionResult.Fatal($"{node.Title}：{reason}，已在当前位置抬起本次按住的鼠标键并停止拖动。");
             if (invalid) return NodeExecutionResult.Fatal($"{node.Title}：{reason}");
             Logger.Warn($"{node.Title}：{reason}，跳过点击，继续执行。");
             return NodeExecutionResult.Warn($"已跳过节点：{node.Title} {reason}");
@@ -97,11 +85,8 @@ public sealed class MouseMoveNodeExecutor : INodeExecutor
         NodeExecutionResult Missing(string reason, bool invalid = false)
         {
             request.Context.Set(node.Id, "result", false);
-            if (request.Context.Holds.Dragging)
-            {
-                request.Context.Holds.Unwind(request.Adapters, mouseOnly: true);
+            if (request.EndInvalidDrag())
                 return NodeExecutionResult.Fatal($"{node.Title}：{reason}，已在当前位置抬起鼠标并停止拖动。");
-            }
             if (invalid) return NodeExecutionResult.Fatal($"{node.Title}：{reason}");
             return NodeExecutionResult.Warn($"已跳过节点：{node.Title} {reason}");
         }
@@ -126,7 +111,7 @@ public sealed class MouseMoveNodeExecutor : INodeExecutor
         }
 
         Logger.Info($"鼠标移动：({point.X},{point.Y})");
-        request.MovePointer(point);
+        request.Gesture(() => request.MovePointer(point));
         request.Context.Set(node.Id, "result", true);
         request.Context.Set(node.Id, "position", point);
         return NodeExecutionResult.Ok($"移动完成：{node.Title} -> ({point.X},{point.Y})");
@@ -150,24 +135,24 @@ public sealed class ScrollWheelNodeExecutor : INodeExecutor
         Logger.Info($"滚轮：{node.ScrollAction}");
         if (node.ScrollAction is ScrollWheelAction.ScrollForward or ScrollWheelAction.ScrollBackward)
         {
-            var timer = global::System.Diagnostics.Stopwatch.StartNew();
-            while (duration == 0 || timer.ElapsedMilliseconds < duration)
+            var timer = new WaitDeadline(duration);
+            while (!timer.Expired)
             {
                 request.Gesture(() =>
                 {
                     // Device queue time counts against the scroll duration.
-                    if (duration != 0 && timer.ElapsedMilliseconds >= duration) return;
+                    if (timer.Expired) return;
                     request.Adapters.Mouse.ScrollOnce(node.ScrollAction, speed, request.CancellationToken);
                     request.Sent();
                 });
-                long sleep = duration == 0 ? interval : Math.Min(interval, duration - timer.ElapsedMilliseconds);
+                int sleep = timer.Slice(interval);
                 if (sleep <= 0) break;
-                TriggerRepeatRunner.Wait((int)sleep, request.CancellationToken);
+                CancellationWait.WaitOrThrow(sleep, request.CancellationToken);
             }
             if (request.CompletedInputs == 0)
             {
                 request.Context.Set(node.Id, "result", false);
-                return NodeExecutionResult.Fatal($"滚动时限 {duration} ms 已过，等待 {timer.ElapsedMilliseconds} ms，未发送滚轮输入。");
+                return NodeExecutionResult.Fatal($"滚动时限 {duration} ms 已过，等待 {timer.ElapsedMilliseconds:F0} ms，未发送滚轮输入。");
             }
         }
         else request.Gesture(() =>

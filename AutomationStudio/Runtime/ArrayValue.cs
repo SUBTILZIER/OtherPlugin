@@ -50,12 +50,52 @@ internal sealed class ArrayValue
         _ => value
     };
 
+    // JsonDocument validates the JSON grammar up front but decodes escaped
+    // strings on demand. Check possible UTF-16 surrogate escapes while the
+    // editor can still report a field error, not on a later indexed read.
+    internal static JsonDocument ParseJson(string text)
+    {
+        JsonDocument? doc = null;
+        try
+        {
+            doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 16 });
+            if (text.Contains("\\uD", StringComparison.OrdinalIgnoreCase))
+                CheckStrings(doc.RootElement);
+            return doc;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        {
+            doc?.Dispose();
+            throw new FormatException("数组中的 Unicode 字符或转义不完整，请检查文本。", error);
+        }
+
+        static void CheckStrings(JsonElement item)
+        {
+            switch (item.ValueKind)
+            {
+                case JsonValueKind.String:
+                    _ = item.GetString();
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var child in item.EnumerateArray()) CheckStrings(child);
+                    break;
+                case JsonValueKind.Object:
+                    foreach (var field in item.EnumerateObject())
+                    {
+                        _ = field.Name;
+                        CheckStrings(field.Value);
+                    }
+                    break;
+            }
+        }
+    }
+
     internal static PinKind Guess(string literal)
     {
         if (literal.Length > MaxLength) return PinKind.Array;
         try
         {
-            using var doc = JsonDocument.Parse(literal, new JsonDocumentOptions { MaxDepth = 16 });
+            using var doc = ParseJson(literal);
             if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
                 return PinKind.Array;
             PinKind result = PinKind.Array;
@@ -81,7 +121,7 @@ internal sealed class ArrayValue
             }
             return result;
         }
-        catch (JsonException) { return PinKind.Array; }
+        catch (Exception error) when (error is JsonException or FormatException) { return PinKind.Array; }
     }
 
     internal static ArrayValue Parse(PinKind kind, string text)
@@ -89,7 +129,7 @@ internal sealed class ArrayValue
         if (text.Length > MaxLength) throw new FormatException($"数组文本超过 {MaxLength} 个字符。");
         try
         {
-            using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 16 });
+            using var doc = ParseJson(text);
             return Require(kind, doc.RootElement);
         }
         catch (JsonException) { throw new FormatException($"数组格式错误，例如 {ArrayKinds.Sample(kind)}。"); }

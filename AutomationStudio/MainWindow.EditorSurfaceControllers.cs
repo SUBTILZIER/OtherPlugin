@@ -597,12 +597,25 @@ public partial class MainWindow
             context.NodeDragSelectionController.AllowNodeRemoval = () => CanDeleteSelectedEvents(session);
             context.CommandService.AllowGraphRestore = (before, after, extractedId) =>
                 CanRestoreGraph(session, before, after, extractedId);
-            context.NodeDragSelectionController.AllowPaste = nodes => CanPasteNodes(session, nodes);
+            context.NodeDragSelectionController.AllowPaste = (nodes, wires) => CanPasteNodes(session, nodes, wires);
+            context.InspectorController.SignatureChanged = () => RefreshDependentCalls(session);
+            context.CommandService.SignatureRestored = () => RefreshDependentCalls(session);
+            context.GraphListController.GraphSwitched += () => RefreshCalls(session);
+            context.FunctionListController.GraphSwitched += () => RefreshCalls(session);
             context.InspectorController.AllowPinRemoval = (node, pin) =>
-                context.ActiveAssetController?.ActiveItem is { } active &&
-                CheckCallerWires(session, active, context.CommandService.Capture(),
-                    [new((node as CustomEventNodeViewModel)?.CustomEventId,
-                        node is FunctionReturnNodeViewModel, pin.Id, pin.Name)]);
+            {
+                if (session.EditorService.Connections.Any(w =>
+                        w.SourcePin.Owner == node && w.SourcePin.Name == pin.Id ||
+                        w.TargetPin.Owner == node && w.TargetPin.Name == pin.Id))
+                {
+                    SetStatus($"本图仍连接参数「{pin.Name}」。请先断开对应连线。");
+                    return false;
+                }
+                return context.ActiveAssetController?.ActiveItem is { } active &&
+                    CheckCallerWires(session, active, context.CommandService.Capture(),
+                        [new((node as CustomEventNodeViewModel)?.CustomEventId,
+                            node is FunctionReturnNodeViewModel, pin.Id, pin.Name, pin.DefaultValue)]);
+            };
             context.GraphListController.ItemDeleted += () => AfterGraphDeleted(session);
             context.FunctionListController.ItemDeleted += () => AfterGraphDeleted(session);
             context.NodeDragSelectionController.Router = _editorCommandRouter;

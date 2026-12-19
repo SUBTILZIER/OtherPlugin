@@ -127,7 +127,7 @@ internal static partial class ValueToolEvaluator
                             float f when float.IsFinite(f) => f,
                             _ => throw new FormatException("时长需要有效数值。")
                         };
-                        double milliseconds = Need<bool>("milliseconds") ? duration : duration * 1000;
+                        double milliseconds = Need<bool>("milliseconds") ? duration : DecimalRounding.Milliseconds(duration);
                         if (!double.IsFinite(milliseconds) || Math.Abs(milliseconds) > 9_007_199_254_740_991d)
                             throw new FormatException("时长过大，超出毫秒精度范围。");
                         long total = (long)Math.Round(Math.Abs(milliseconds), MidpointRounding.AwayFromZero);
@@ -151,7 +151,13 @@ internal static partial class ValueToolEvaluator
                         Set("offset", (int)t.Offset.TotalMinutes); Set("weekday", t.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)t.DayOfWeek);
                         return null;
                     }
-                case NodeKind.DateAddSeconds: return Need<DateTimeOffset>("time").AddSeconds(Real("seconds"));
+                case NodeKind.DateAddSeconds:
+                    {
+                        var start = Need<DateTimeOffset>("time");
+                        long ticks = DecimalRounding.DateTicks(Real("seconds"));
+                        try { return start.AddTicks(ticks); }
+                        catch (ArgumentException) { throw new FormatException("日期加减后的时间超出范围。"); }
+                    }
                 case NodeKind.DateDiffSeconds: return (Need<DateTimeOffset>("end") - Need<DateTimeOffset>("start")).TotalSeconds;
                 default: throw new FormatException("未注册的数据运算。");
             }

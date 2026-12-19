@@ -38,6 +38,7 @@ public partial class MainWindow
             return saved?.IsScriptEnabled == true
                 ? "本次已停止监听，请保存全部以保留设置。"
                 : "不监听热键，仍可试跑或手动运行已保存版本。";
+        if (saved?.PublishedCheck?.InvalidGraph != null) return asset.ResponseDescription;
         if (saved?.PublishedInput != null)
         {
             if (saved.RunSettings.StartHotkey.IsConfigured && ContinuousInputs.NeedsStop(saved.RunSettings))

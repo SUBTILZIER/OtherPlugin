@@ -80,6 +80,27 @@ internal static class ScriptBuild
     }
 }
 
+// Formal binding snapshots have no editable graphs. Carry the result of the
+// real preflight rather than "checking" an empty script when refreshing hooks.
+internal readonly record struct ScriptActivation(string? ContinuousInput, string? InvalidGraph)
+{
+    internal static ScriptActivation Check(GraphWorkspaceReadModel model, string id, bool hasStart)
+    {
+        if (model.DependencyIndex.GetMainEvent(id) == null) return default;
+        if (hasStart && !model.ConfiguredPlan(id).Success)
+        {
+            // A legacy graph may need normalization on the detached copy.
+            // Use the same repair policy as a configured run, never edit it.
+            var build = ScriptBuild.Prepare(model, id);
+            if (build.Success && build.ReadModel != null) model = build.ReadModel;
+            var issues = build.Success ? model.ConfiguredPlan(id).Issues : build.Issues;
+            if (issues.FirstOrDefault(i => i.Severity == GraphValidationSeverity.Error) is { } problem)
+                return new(null, problem.Message);
+        }
+        return new(ContinuousInputs.Find(model, id), null);
+    }
+}
+
 /// <summary>Private copy of the last committed scripts and graph bodies. A draft can
 /// suppress a live binding immediately, but can never arm a new binding.</summary>
 internal sealed class PublishedWorkspace
@@ -91,7 +112,6 @@ internal sealed class PublishedWorkspace
     {
         var rows = assets.ToArray();
         var model = GraphWorkspaceReadModel.Create(rows);
-        bool scan = rows.Any(ContinuousInputs.Candidate);
         var scripts = new Dictionary<string, ContentAssetViewModel>(StringComparer.Ordinal);
         foreach (var group in rows.Where(a => a.Kind == ContentAssetKind.Script && !a.IsPractice).GroupBy(a => a.Id, StringComparer.Ordinal))
         {
@@ -101,7 +121,8 @@ internal sealed class PublishedWorkspace
             {
                 Id = source.Id, Name = source.Name, Kind = source.Kind, ParentFolderId = source.ParentFolderId,
                 IsScriptEnabled = source.IsScriptEnabled, RunSettings = source.RunSettings.Clone(),
-                PublishedInput = scan ? ContinuousInputs.Find(model, source.Id) : null
+                PublishedCheck = ScriptActivation.Check(model, source.Id,
+                    source.IsScriptEnabled && source.RunSettings.StartHotkey.IsConfigured)
             });
         }
         _model = model;

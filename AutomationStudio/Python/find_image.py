@@ -1,5 +1,6 @@
 """Local vision adapter. Supports the original file protocol and a bounded JSON-lines worker."""
 import ctypes
+import hashlib
 import json
 import math
 import os
@@ -20,18 +21,28 @@ _MAX_PIXELS = 48_000_000
 _SCALES = (1.0, 0.8, 1.25, 1.5, 0.75, 0.9, 1.1, 2.0)
 
 
-def read_image(path: str, *, template=False):
+def read_image(path: str, *, template=False, source_info=None):
     if not path:
         raise ValueError("请选择图片文件。")
-    info = os.stat(path)
-    if info.st_size == 0 or info.st_size > 128 * 1024 * 1024:
-        raise ValueError("图片为空或文件过大。")
-    key = (os.path.normcase(os.path.abspath(path)), info.st_mtime_ns, info.st_size)
+    with open(path, "rb") as file:
+        size = os.fstat(file.fileno()).st_size
+        if not 0 < size <= 128 * 1024 * 1024:
+            raise ValueError("图片为空或文件过大。")
+        data = np.fromfile(file, dtype=np.uint8, count=size)
+        if data.size != size:
+            raise ValueError("读取时图片已发生变化。")
+    # An asset can be replaced preserving its path, length and timestamp.
+    # Identify the precise bytes we will decode, not the file metadata.
+    key = hashlib.sha256(data).digest() if template else None
+    if source_info is not None:
+        source_info["sourceHash"] = hashlib.sha256(data).hexdigest()
     if template and key in _CACHE:
         _CACHE.move_to_end(key)
         return _CACHE[key]
-    data = np.fromfile(path, dtype=np.uint8)
-    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED if template else cv2.IMREAD_COLOR)
+    # Template decoding and WPF use stored pixel coordinates. Applying EXIF
+    # orientation only to the source would rotate or mirror the search area.
+    flags = cv2.IMREAD_UNCHANGED if template else cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION
+    image = cv2.imdecode(data, flags)
     if image is None or image.size == 0:
         raise ValueError(f"图片读取失败：{os.path.basename(path)}")
     if image.shape[0] * image.shape[1] > _MAX_PIXELS:
@@ -82,49 +93,129 @@ def _scores(source, target, mask, method):
     return result
 
 
+def _overlap_limit(w, h, other_w, other_h):
+    return min(w*h, other_w*other_h) * 45 // 100
+
+
 def _overlaps(item, prev):
     w = min(item["x"] + item["width"], prev["x"] + prev["width"]) - max(item["x"], prev["x"])
     h = min(item["y"] + item["height"], prev["y"] + prev["height"]) - max(item["y"], prev["y"])
-    return w > 0 and h > 0 and w * h > 0.45 * min(
-        item["width"] * item["height"], prev["width"] * prev["height"])
+    return w > 0 and h > 0 and w * h > _overlap_limit(
+        item["width"], item["height"], prev["width"], prev["height"])
 
 
-def _exact_position(screen, target):
-    """Cheap proof of a perfect hit for unchanged UI. A miss here is never
-    interpreted as absence: textured/scaled images still use full matching."""
+def _suppress(grid, w, h, x, y, pw, ph, value):
+    """Mask all duplicate origins before they consume a result slot.
+    For a fixed row, overlap > 45% is a single interval in x. No full
+    frame mask or repeated peak search is needed, even on a plateau."""
+    if w == pw and h == ph:
+        # Preserve the same-scale centre suppression used for nearby peaks.
+        grid[max(0, y-h//2):y+h//2+1, max(0, x-w//2):x+w//2+1] = value
+    limit = _overlap_limit(w, h, pw, ph)
+    min_height = limit // min(w, pw) + 1
+    if min_height > min(h, ph):
+        return
+    for row in range(max(0, y+min_height-h), min(grid.shape[0], y+ph-min_height+1)):
+        overlap = min(row+h, y+ph) - max(row, y)
+        min_width = limit // overlap + 1
+        grid[row, max(0, x+min_width-w):x+pw-min_width+1] = value
+
+
+def _exact_positions(screen, target, mask, limit, *, excluded=()):
+    """Find pixel-identical windows without relying on rounded OpenCV scores."""
     sh, sw = screen.shape[:2]
     h, w = target.shape[:2]
-    if h > sh or w > sw or sh * sw < 4096 or h < 3 or w < 3:
-        return None
-    # Prefer a contrasting anchor over the template background. Bound the
-    # candidates before enumerating any coordinates (e.g. solid desktops).
-    anchors = [(int(y), int(x)) for y in np.linspace(0, h - 1, 5) for x in np.linspace(0, w - 1, 5)]
+    if h > sh or w > sw:
+        return []
+
+    # Contrasting anchors eliminate most windows in one or two byte maps.
+    # Transparent anchors are not evidence. Even a one-pixel mask is valid.
+    anchors = [(int(y), int(x)) for y in np.linspace(0, h - 1, 5)
+               for x in np.linspace(0, w - 1, 5) if mask is None or mask[int(y), int(x)]]
+    if not anchors:
+        x, y = cv2.minMaxLoc(mask)[3]
+        anchors = [(y, x)]
     pixels = np.array([target[y, x] for y, x in anchors], dtype=np.int32)
     delta = pixels - pixels.mean(axis=0)
     first = int(np.argmax(np.sum(delta * delta, axis=1)))
     second = int(np.argmax(np.sum((pixels - pixels[first]) ** 2, axis=1)))
-    candidates = None
-    for index in (first, second, 12):
-        ay, ax = anchors[index]
+
+    def at(ay, ax, top=0, rows=sh-h+1):
         sample = target[ay, ax]
-        plane = screen[ay:ay+sh-h+1, ax:ax+sw-w+1]
-        mask = cv2.inRange(plane, sample, sample)
+        plane = screen[ay+top:ay+top+rows, ax:ax+sw-w+1]
+        return cv2.inRange(plane, sample, sample)
+
+    candidates = None
+    for index in dict.fromkeys([first, second, len(anchors)//2]):
+        matches = at(*anchors[index])
         if candidates is None:
-            candidates = mask
+            candidates = matches
         else:
-            cv2.bitwise_and(candidates, mask, dst=candidates)
+            cv2.bitwise_and(candidates, matches, dst=candidates)
         count = cv2.countNonZero(candidates)
         if count == 0:
-            return None
+            return []
         if count <= 24:
-            # Raster order makes exact ties deterministic. Verify all channels
-            # of the entire proposed rectangle; never accept an anchor alone.
+            positions = []
+            for prior in excluded:
+                _suppress(candidates, w, h, *prior, 0)
+            if excluded and not cv2.countNonZero(candidates):
+                return []
             for x, y in cv2.findNonZero(candidates).reshape(-1, 2):
                 x, y = int(x), int(y)
-                if np.array_equal(screen[y:y+h, x:x+w], target):
-                    return x, y
-            return None
-    return None
+                if not candidates[y, x]:
+                    continue
+                if cv2.norm(screen[y:y+h, x:x+w], target, cv2.NORM_INF, mask) == 0:
+                    positions.append((x, y))
+                    if len(positions) == limit:
+                        break
+                    _suppress(candidates, w, h, x, y, w, h, 0)
+            return positions
+    del matches
+
+    # For a solid template, a zero count of unequal pixels proves equality.
+    # Saturating the sum to a byte is sufficient: only zero matters.
+    if mask is None and cv2.countNonZero(cv2.inRange(target, target[0, 0], target[0, 0])) == h * w:
+        del candidates
+        unequal = cv2.inRange(screen, target[0, 0], target[0, 0]) == 0
+        totals = cv2.boxFilter(unequal.view(np.uint8), -1, (w, h), anchor=(0, 0), normalize=False)
+        candidates = cv2.inRange(totals[:sh-h+1, :sw-w+1], 0, 0)
+        del unequal, totals
+
+    positions = []
+    for prior in excluded:
+        _suppress(candidates, w, h, *prior, 0)
+    # A dense texture may require many refinements. Scan forward in raster
+    # order and constrain a strip, not the entire desktop on every mismatch.
+    y = 0
+    while y < candidates.shape[0] and len(positions) < limit:
+        strip = candidates[y:y+16]
+        _, valid, _, (x, dy) = cv2.minMaxLoc(strip)
+        if not valid:
+            y += strip.shape[0]
+            continue
+        y += dy
+        patch = screen[y:y+h, x:x+w]
+        if cv2.norm(patch, target, cv2.NORM_INF, mask) != 0:
+            # The same failed template anchor eliminates distant origins.
+            # Conversely this screen pixel can disprove an entire block of
+            # nearby origins (e.g. a single dark dot in an otherwise flat UI).
+            different = cv2.bitwise_not(cv2.inRange(cv2.absdiff(patch, target), (0, 0, 0), (0, 0, 0)))
+            ax, ay = cv2.minMaxLoc(different, mask=mask)[3]
+            cv2.bitwise_and(strip, at(ay, ax, y-dy, strip.shape[0]), dst=strip)
+            sx, sy = x + ax, y + ay
+            x0, y0 = max(0, sx-w+1), max(0, sy-h+1)
+            x1, y1 = min(sx+1, sw-w+1), min(sy+1, sh-h+1)
+            local = np.s_[sy-y1+1:sy-y0+1, sx-x1+1:sx-x0+1]
+            compatible = cv2.inRange(target[local], screen[sy, sx], screen[sy, sx])
+            if mask is not None:
+                cv2.bitwise_or(compatible, cv2.bitwise_not(mask[local]), dst=compatible)
+            candidates[y0:y1, x0:x1] &= compatible[::-1, ::-1]
+            continue
+        positions.append((x, y))
+        if len(positions) < limit:
+            _suppress(candidates, w, h, x, y, w, h, 0)
+    return positions
 
 
 def find_template(screen, template, threshold, offset_x=0, offset_y=0, *,
@@ -146,33 +237,76 @@ def find_template(screen, template, threshold, offset_x=0, offset_y=0, *,
         template = np.ascontiguousarray(template[:, :, :3])
     low_information = cv2.meanStdDev(template, mask=mask)[1].max() < 3.0
     method = "color" if mask is not None or low_information or algorithm == "color" else "structure"
-    if max_matches == 1 and mask is None and not low_information:
-        position = _exact_position(screen, template)
-        if position is not None:
-            x, y = position[0] + offset_x, position[1] + offset_y
-            hit = dict(x=x, y=y, width=w0, height=h0, centerX=x+w0//2, centerY=y+h0//2, scale=1.0, score=1.0)
-            return dict(found=True, matches=[hit], **hit, method=method, flat=False, masked=False, exact=True)
-    candidates = []
-    best = 0.0
-    tested = set()
-    for scale in (_SCALES if multi_scale else (1.0,)):
-        w, h = max(1, round(w0 * scale)), max(1, round(h0 * scale))
-        # OpenCV may silently swap source and template if the latter is larger.
-        if w > sw or h > sh or (w, h) in tested:
-            continue
-        tested.add((w, h))
-        target = template
-        active_mask = mask
-        if scale != 1.0:
-            target = cv2.resize(template, (w, h), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
-            if mask is not None:
-                active_mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST)
-                if not cv2.countNonZero(active_mask):
-                    continue
-            if method == "structure" and cv2.meanStdDev(target)[1].max() < 3.0:
+
+    def variants(only=None):
+        tested = set()
+        for scale in (_SCALES if multi_scale else (1.0,)):
+            if only is not None and scale != only:
                 continue
-        scores = _scores(screen, target, active_mask, method)
-        for _ in range(max_matches):
+            w, h = max(1, round(w0 * scale)), max(1, round(h0 * scale))
+            # OpenCV may silently swap source and template if the latter is larger.
+            if w > sw or h > sh or (w, h) in tested:
+                continue
+            tested.add((w, h))
+            target, active_mask = template, mask
+            if scale != 1.0:
+                target = cv2.resize(template, (w, h), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+                if mask is not None:
+                    active_mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST)
+                    if not cv2.countNonZero(active_mask):
+                        continue
+                if method == "structure" and cv2.meanStdDev(target)[1].max() < 3.0:
+                    continue
+            yield scale, w, h, target, active_mask
+
+    # A rounded best score may hide an exact window behind a near miss.
+    # For 100%, look for pixel matches at every valid scale before scoring
+    # a miss. Generate one size at a time instead of retaining scaled images.
+    # Perfect hits also outrank every fuzzy peak. Seed multi-hit NMS with
+    # those winners, so a repeated desktop pattern need not be rescored.
+    exact = []
+    for scale, w, h, target, active_mask in variants():
+        prior = [(hit["x"]-offset_x, hit["y"]-offset_y, hit["width"], hit["height"]) for hit in exact]
+        for ix, iy in _exact_positions(screen, target, active_mask, max_matches - len(exact), excluded=prior):
+            x, y = ix + offset_x, iy + offset_y
+            exact.append(dict(x=x, y=y, width=w, height=h, centerX=x+w//2, centerY=y+h//2, scale=scale, score=1.0))
+        if len(exact) == max_matches:
+            break
+    if exact and (threshold == 1 or len(exact) == max_matches):
+        return dict(found=True, matches=exact, **exact[0], method=method, flat=bool(low_information),
+                    masked=mask is not None, exact=True)
+
+    # Merge per-scale peaks in score order. A peak hidden by a stronger
+    # winner at another scale is not a result. Refill only that scale,
+    # excluding confirmed winners, rather than holding eight score maps.
+    best = 0.0
+    matches = exact
+    sparse = {}
+
+    def peaks(variant):
+        nonlocal best
+        scale, w, h, target, active_mask = variant
+        if scale in sparse:
+            shape, indices, values = sparse[scale]
+            scores = np.full(shape, -2, dtype=np.float32)
+            scores.ravel()[indices] = values
+        else:
+            scores = _scores(screen, target, active_mask, method)
+            if multi_scale and max_matches > 1:
+                # Cache only plausible peaks for refills, never eight dense
+                # maps. 8 scales × 65536 × (index + score) <= 6 MiB on x64.
+                # Include the entire band subject to near-perfect rescoring.
+                likely = scores >= min(threshold, 0.998)
+                if 0 < np.count_nonzero(likely) <= 65536:
+                    indices = np.flatnonzero(likely)
+                    sparse[scale] = scores.shape, indices, scores.ravel()[indices]
+                del likely
+        for prev in matches:
+            _suppress(scores, w, h, prev["x"]-offset_x, prev["y"]-offset_y,
+                      prev["width"], prev["height"], -2)
+        batch = []
+        slots = max_matches - len(matches)
+        for rank in range(slots):
             _, score, _, (ix, iy) = cv2.minMaxLoc(scores)
             if not math.isfinite(score):
                 break
@@ -186,39 +320,60 @@ def find_template(screen, template, threshold, offset_x=0, offset_y=0, *,
                     # patches. Enforce an exact 100% threshold in both directions.
                     area = h * w if active_mask is None else cv2.countNonZero(active_mask)
                     score = 1.0 - cv2.norm(patch, target, cv2.NORM_L2, active_mask) / math.sqrt(area * 3 * 255 ** 2)
-                elif score < 1.0 and cv2.norm(patch, target, cv2.NORM_INF, active_mask) == 0:
+                elif cv2.norm(patch, target, cv2.NORM_INF, active_mask) == 0:
                     score = 1.0
+                else:
+                    score = min(score, math.nextafter(1.0, 0.0))
             best = max(score, best)
             if score < threshold or score < 0:
                 break
             x, y = ix + offset_x, iy + offset_y
-            candidates.append(dict(x=x, y=y, width=w, height=h, centerX=x+w//2, centerY=y+h//2,
-                                   scale=scale, score=score))
-            if max_matches == 1:
-                break
-            scores[max(0, iy-h//2):iy+h//2+1, max(0, ix-w//2):ix+w//2+1] = -2
-        if max_matches == 1 and best >= 0.99999 and candidates:
-            break
+            hit = dict(x=x, y=y, width=w, height=h, centerX=x+w//2, centerY=y+h//2, scale=scale, score=score)
+            batch.append(hit)
+            if rank + 1 < slots:
+                _suppress(scores, w, h, ix, iy, w, h, -2)
+        return batch
 
-    if not candidates:
-        result = _empty("below_threshold" if tested else "template_larger_than_region", best)
+    batches = {}
+    for variant in variants():
+        batch = peaks(variant)
+        batches[variant[0]] = batch
+
+    while len(matches) < max_matches:
+        winner = max((batch[0] for batch in batches.values() if batch),
+                     key=lambda hit: hit["score"], default=None)
+        if winner is None:
+            break
+        scale = winner["scale"]
+        if any(_overlaps(winner, prev) for prev in matches):
+            batches[scale] = peaks(next(variants(scale)))
+        else:
+            matches.append(winner)
+            batches[scale].pop(0)
+
+    if not matches:
+        result = _empty("below_threshold" if batches else "template_larger_than_region", best)
     else:
-        matches = []
-        for item in sorted(candidates, key=lambda row: -row["score"]):
-            if not any(_overlaps(item, other) for other in matches):
-                matches.append(item)
-            if len(matches) == max_matches:
-                break
+        matches.sort(key=lambda row: -row["score"])
         result = dict(found=True, matches=matches, **matches[0])
+        if result["score"] == 1.0:
+            result["exact"] = True
     result.update(method=method, flat=bool(low_information), masked=mask is not None)
     return result
 
 
 def process(request):
+    # The legacy two-argument protocol omits source_mode. Never default an
+    # unknown explicit mode to screen capture.
+    mode = str(request.get("source_mode", "")).strip().lower()
+    if mode not in ("", "realtimescreenshot", "1", "manualimage", "0"):
+        raise ValueError("查找源无效，请重新选择本地图片或实时截屏。")
     template = read_image(request["template_path"], template=True)
-    manual = request.get("source_mode", "").lower() == "manualimage"
+    manual = mode in ("manualimage", "0")
+    source_info = {}
     if manual:
-        image = read_image(request.get("source_image_path", ""))
+        image = read_image(request.get("source_image_path", ""),
+                           source_info=source_info if request.get("preview") else None)
         origin_x, origin_y = 0, 0
         height, width = image.shape[:2]
     else:
@@ -248,7 +403,7 @@ def process(request):
                            algorithm=request.get("algorithm", "auto"),
                            multi_scale=bool(request.get("multi_scale", False)),
                            max_matches=request.get("max_matches", 1))
-    result.update(originX=origin_x, originY=origin_y, sourceWidth=width, sourceHeight=height)
+    result.update(originX=origin_x, originY=origin_y, sourceWidth=width, sourceHeight=height, **source_info)
     return result
 
 

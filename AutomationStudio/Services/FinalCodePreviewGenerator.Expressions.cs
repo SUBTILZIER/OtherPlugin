@@ -96,10 +96,10 @@ internal sealed partial class FinalCodePreviewGenerator
         }
         return node.NodeKind switch
         {
-            NodeKind.Compare => $"{ResolveStringInputExpression(plan, node, "left", node.Text ?? string.Empty, state, pureStack)} {NormalizeCompareOp(node.Text3)} {ResolveStringInputExpression(plan, node, "right", node.Text2 ?? string.Empty, state, pureStack)}",
-            NodeKind.BooleanAnd => string.Join(" AND ", GetVariadicPinNames(node).Select(pin => ResolveValueExpression(plan, node, pin, GetVariadicBoolFallback(node, pin), state, pureStack))),
-            NodeKind.BooleanOr => string.Join(" OR ", GetVariadicPinNames(node).Select(pin => ResolveValueExpression(plan, node, pin, GetVariadicBoolFallback(node, pin), state, pureStack))),
-            NodeKind.BooleanNot => $"NOT {ResolveValueExpression(plan, node, "value", node.Flag ? "true" : "false", state, pureStack)}",
+            NodeKind.Compare => $"({ResolveStringInputExpression(plan, node, "left", node.Text ?? string.Empty, state, pureStack)} {NormalizeCompareOp(node.Text3)} {ResolveStringInputExpression(plan, node, "right", node.Text2 ?? string.Empty, state, pureStack)})",
+            NodeKind.BooleanAnd or NodeKind.BooleanOr => "(" + string.Join(node.NodeKind == NodeKind.BooleanAnd ? " AND " : " OR ",
+                GetVariadicPinNames(node).Select(pin => ResolveValueExpression(plan, node, pin, GetVariadicBoolFallback(node, pin), state, pureStack))) + ")",
+            NodeKind.BooleanNot => $"(NOT {ResolveValueExpression(plan, node, "value", node.Flag ? "true" : "false", state, pureStack)})",
             _ when GraphCore.ValueToolCatalog.Find(node.NodeKind, node.ArrayKind, node.ValueInputs?.Count ?? 0) is { } tool =>
                 ToolExpression(plan, node, tool, state, pureStack),
             _ when GraphCore.NumericCatalog.Find(node.NodeKind) is { } math =>
@@ -133,7 +133,7 @@ internal sealed partial class FinalCodePreviewGenerator
             {
                 PinKind.Integer or PinKind.Float => value,
                 _ when ArrayKinds.IsArray(input.Kind) => value,
-                PinKind.Boolean => value is "1" or "True" or "true" ? "true" : "false",
+                PinKind.Boolean => value.Trim() == "1" || bool.TryParse(value, out bool yes) && yes ? "true" : "false",
                 _ => Quote(value)
             };
             return ResolveValueExpression(plan, node, input.Name, literal, state, stack);
@@ -162,16 +162,14 @@ internal sealed partial class FinalCodePreviewGenerator
         return pinName switch { "left" => node.Text ?? string.Empty, "right" => node.Text2 ?? string.Empty, _ => string.Empty };
     }
 
-    private static string GetVariadicBoolFallback(GraphRuntimeNode node, string pinName) =>
-        bool.TryParse(GetVariadicFallback(node, pinName), out bool parsed) && parsed ? "true" : "false";
-
-    private static string ResolveToDoTarget(GraphExecutionPlan plan, GraphRuntimeNode node)
+    private static string GetVariadicBoolFallback(GraphRuntimeNode node, string pinName)
     {
-        if (!string.IsNullOrWhiteSpace(node.TargetNodeTitle) && !string.IsNullOrWhiteSpace(node.TargetNodeNumber))
-            return $"{node.TargetNodeTitle} {node.TargetNodeNumber}";
-        if (!string.IsNullOrWhiteSpace(node.TargetNodeId) && plan.Index.GetNode(node.TargetNodeId) is { } target)
-            return $"{target.Title} {target.NodeNumber}";
-        return "<invalid_todo_target>";
+        if (!node.VariadicInputDefaults.TryGetValue(pinName, out var raw))
+        {
+            if (pinName == "left") return node.Flag ? "true" : "false";
+            raw = pinName == "right" ? node.Text : null;
+        }
+        return bool.TryParse(raw, out bool yes) && yes ? "true" : "false";
     }
 
     private string FormatParameterAssignments(GraphExecutionPlan plan, GraphRuntimeNode node, GenerationState state)

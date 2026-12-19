@@ -40,7 +40,16 @@ internal static class GraphReferenceGuard
             (n.Id, n.NodeTypeKey, n.NodeTypeKey == "function_call" ? n.FunctionId : n.CustomEventId);
     }
 
-    internal readonly record struct RemovedPin(string? EventId, bool Output, string Id, string Label);
+    internal static bool SignaturesDiffer(GraphFileModel before, GraphFileModel after)
+    {
+        static IEnumerable<(string Node, string Id, string Name, GraphParameterType Type, string Default)> Signature(
+            GraphFileModel graph) =>
+            graph.Nodes.Where(n => n.NodeTypeKey is "function_entry" or "function_return" or "custom_event")
+                .SelectMany(n => n.Parameters.Select(p => (n.Id, p.Id, p.Name, p.Type, p.DefaultValue)));
+        return !Signature(before).SequenceEqual(Signature(after));
+    }
+
+    internal readonly record struct RemovedPin(string? EventId, bool Output, string Id, string Label, string DefaultValue);
 
     // Mirror the compiler's ID/type rule. A label change or a reorder is harmless;
     // a missing pin or incompatible type would remove the caller's wire at compile.
@@ -55,7 +64,7 @@ internal static class GraphReferenceGuard
             foreach (var pin in node.Parameters)
                 if (!replacement.Parameters.Any(p => p.Id == pin.Id &&
                     GraphParameterDefinition.PinFor(p.Type) == GraphParameterDefinition.PinFor(pin.Type)))
-                    yield return new(node.CustomEventId, node.NodeTypeKey == "function_return", pin.Id, pin.Name);
+                    yield return new(node.CustomEventId, node.NodeTypeKey == "function_return", pin.Id, pin.Name, pin.DefaultValue);
         }
     }
 
@@ -63,14 +72,61 @@ internal static class GraphReferenceGuard
     {
         foreach (var call in caller.Nodes)
         {
-            bool matches = pin.EventId is { } eventId
-                ? call.NodeTypeKey == "custom_event_call" && call.CustomEventId == eventId
-                : call.NodeTypeKey == "function_call" && call.FunctionId == functionId;
-            if (matches && caller.Connections.Any(w => pin.Output
+            if (Matches(call, functionId, pin) && caller.Connections.Any(w => pin.Output
                 ? w.SourceNodeId == call.Id && w.SourcePinName == pin.Id
                 : w.TargetNodeId == call.Id && w.TargetPinName == pin.Id)) return true;
         }
         return false;
+    }
+
+    private static bool Matches(NodeFileModel call, string functionId, RemovedPin pin) =>
+        pin.EventId is { } eventId
+            ? call.NodeTypeKey == "custom_event_call" && call.CustomEventId == eventId
+            : call.NodeTypeKey == "function_call" && call.FunctionId == functionId;
+
+    // A local literal on a disconnected call is still user data. No command
+    // on the definition's stack owns that other graph's input override.
+    internal static bool HasOverride(GraphFileModel graph, string functionId, RemovedPin pin) =>
+        !pin.Output && graph.Nodes.Any(call => Matches(call, functionId, pin) &&
+            call.InputParameters.Any(p => p.Id == pin.Id && Default(p) != pin.DefaultValue));
+
+    private static string Default(GraphParameterFileModel parameter) =>
+        parameter.Type != GraphParameterType.String && string.IsNullOrWhiteSpace(parameter.DefaultValue)
+            ? GraphParameterDefinition.DefaultValueForType(parameter.Type) : parameter.DefaultValue;
+
+    internal static string? AlignCalls(GraphFileModel candidate, GraphFileModel? before,
+        IReadOnlyDictionary<string, CallableGraphItem> functions, IReadOnlyDictionary<string, CallableCustomEventItem> events,
+        ISet<string>? changed)
+    {
+        // Sync only the proposed copy. Do not publish even a partial repair
+        // if this operation would lose a wire or a restored input value.
+        var restored = new List<(NodeFileModel Call, GraphParameterFileModel Pin)>();
+        if (before != null)
+        {
+            var current = before.Nodes.ToLookup(n => n.Id, StringComparer.Ordinal);
+            foreach (var call in candidate.Nodes.Where(n => n.NodeTypeKey is "function_call" or "custom_event_call"))
+            {
+                var existing = current[call.Id].FirstOrDefault(old => old.NodeTypeKey == call.NodeTypeKey &&
+                    old.FunctionId == call.FunctionId && old.CustomEventId == call.CustomEventId);
+                foreach (var pin in call.InputParameters)
+                {
+                    // An unrelated parked command may contain an obsolete pin.
+                    // Only a new caller or a changed literal is restoring input data.
+                    if (existing == null || existing.InputParameters.Any(p => p.Id == pin.Id &&
+                        p.Type == pin.Type && p.DefaultValue != pin.DefaultValue))
+                        restored.Add((call, pin));
+                }
+            }
+        }
+
+        // Navigation/undo must not override a user-edited call caption.
+        GraphCallReferenceSyncService.SyncGraph(candidate, functions, events, out var removed, changed, syncTitles: false);
+        if (removed != 0) return $"调用参数已删除或改型，{removed} 条连线无法恢复。请先还原函数或自定义事件的参数。";
+        foreach (var (call, pin) in restored)
+            if (!call.InputParameters.Any(p => p.Id == pin.Id &&
+                GraphParameterDefinition.PinFor(p.Type) == GraphParameterDefinition.PinFor(pin.Type)))
+                return $"「{call.Title}」的输入「{pin.Name}」已改变，无法保留原值。请先还原参数。";
+        return null;
     }
 
     // Do not reject unrelated edits to legacy graphs with existing validation errors.

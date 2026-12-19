@@ -1,12 +1,13 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.8.5',
+    [string]$Version = '1.8.8',
     [string]$ArtifactsDirectory,
     [string]$CertificateThumbprint,
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$AllowUnsigned,
     [switch]$AllowDirty,
+    [switch]$Offline,
     [switch]$SkipInstaller,
     [switch]$SkipVerification,
     [string]$PreviousReleaseRoot
@@ -196,6 +197,12 @@ New-Item -ItemType Directory -Path $stageDirectory -Force | Out-Null
 New-Item -ItemType Directory -Path $symbolsDirectory -Force | Out-Null
 
 $fileVersion = "$Version.0"
+$publishOptions = @()
+$pythonOptions = @()
+if ($Offline) {
+    $publishOptions += '--no-restore'
+    $pythonOptions += '-Offline'
+}
 Invoke-Checked 'dotnet' @(
     'publish', $projectFile,
     '-c', 'Release',
@@ -206,14 +213,16 @@ Invoke-Checked 'dotnet' @(
     ('-p:FileVersion=' + $fileVersion),
     ('-p:AssemblyVersion=' + $fileVersion),
     ('-p:InformationalVersion=' + $Version),
-    '-o', $stageDirectory)
+    '-o', $stageDirectory
+    $publishOptions)
 
 $runtimeDirectory = Join-Path $stageDirectory 'Runtime\Python'
 Invoke-Checked 'powershell.exe' @(
     '-NoProfile', '-ExecutionPolicy', 'Bypass',
     '-File', $privatePythonScript,
     '-ManifestPath', $vendorManifest,
-    '-OutputDirectory', $runtimeDirectory)
+    '-OutputDirectory', $runtimeDirectory
+    $pythonOptions)
 
 $pdbFiles = @(Get-ChildItem -LiteralPath $stageDirectory -Filter *.pdb -File -Recurse)
 foreach ($pdbFile in $pdbFiles) {

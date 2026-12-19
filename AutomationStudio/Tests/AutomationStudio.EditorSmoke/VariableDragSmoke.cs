@@ -30,6 +30,7 @@ internal static partial class Program
                 System.Windows.Automation.AutomationProperties.GetName(b) == binding.Name);
             handle.BringIntoView();
             window.UpdateLayout();
+            PreparePointerSource(handle);
             handle.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
                 { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
             Require(handle.IsMouseCaptured, "Variable row did not capture on left down.");

@@ -165,8 +165,8 @@ public sealed class ScriptPropertiesWindow : Window
         _minutesBox.ToolTip = "循环时长 - 分钟";
         _secondsBox.ToolTip = "循环时长 - 秒";
         _preventDuplicateCheck.ToolTip = "运行中再次触发启动热键时将忽略此次触发";
-        _startPressCountBox.ToolTip = "启动热键在触发时间阈值内需要按下的次数";
-        _stopPressCountBox.ToolTip = "终止热键在触发时间阈值内需要按下的次数";
+        _startPressCountBox.ToolTip = $"启动热键在时间窗内按下 1～{ScriptHotkeySettings.MaximumPressCount} 次。";
+        _stopPressCountBox.ToolTip = $"终止热键在时间窗内按下 1～{ScriptHotkeySettings.MaximumPressCount} 次。";
         _startTriggerWindowBox.ToolTip = "启动热键的计数时间窗。超过该毫秒数后，按下次数会重新累计";
         _stopTriggerWindowBox.ToolTip = "终止热键的计数时间窗。超过该毫秒数后，按下次数会重新累计";
 
@@ -335,7 +335,7 @@ public sealed class ScriptPropertiesWindow : Window
         var keyLabel = Label("按键", width: 38);
         keyLabel.ToolTip = "热键主体，只显示按键名称。";
         var pressLabel = Label("按下次数", width: 72);
-        pressLabel.ToolTip = "需要在触发时间阈值内连续按下多少次。";
+        pressLabel.ToolTip = $"在时间窗内连续按下 1～{ScriptHotkeySettings.MaximumPressCount} 次。";
 
         var headerRow = CreateHotkeyGrid();
         AddToGrid(headerRow, titleLabel, 0);

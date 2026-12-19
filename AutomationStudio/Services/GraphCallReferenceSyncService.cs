@@ -94,79 +94,89 @@ public sealed class GraphCallReferenceSyncService
         return result;
     }
 
-    private static int SyncGraph(
+    // Synchronize a detached candidate before history/paste is applied. The editor
+    // can reject the whole candidate if any existing endpoint would be lost.
+    internal static int SyncGraph(
         GraphFileModel graph,
         IReadOnlyDictionary<string, CallableGraphItem> functions,
         IReadOnlyDictionary<string, CallableCustomEventItem> customEvents,
-        out int removedConnections)
+        out int removedConnections, ISet<string>? changedCalls = null, bool syncTitles = true)
     {
         int updated = 0;
-        var invalidPins = new HashSet<(string NodeId, string PinName)>();
+        var invalidPins = new HashSet<(string NodeId, string PinName, bool Output)>();
+        Dictionary<string, NodeFileModel>? renamed = null;
         foreach (var node in graph.Nodes)
         {
+            bool changed;
+            string title;
             if (node.NodeTypeKey == "function_call" && !string.IsNullOrWhiteSpace(node.FunctionId) &&
                 functions.TryGetValue(node.FunctionId, out var function))
             {
                 var inputs = GetParameterFiles(function.Graph, "function_entry");
                 var outputs = GetParameterFiles(function.Graph, "function_return");
-                updated += ReplaceParameters(node, inputs, outputs, invalidPins);
-                updated += ReplaceTitle(node, function.Name);
+                changed = ReplaceParameters(node, inputs, outputs, invalidPins);
+                title = function.Name;
             }
             else if (node.NodeTypeKey == "custom_event_call" && !string.IsNullOrWhiteSpace(node.CustomEventId) &&
                      customEvents.TryGetValue(node.CustomEventId, out var customEvent))
             {
-                var inputs = customEvent.Parameters.Select(CloneParameter).ToList();
-                updated += ReplaceParameters(node, inputs, [], invalidPins);
-                updated += ReplaceTitle(node, customEvent.Name);
+                changed = ReplaceParameters(node, customEvent.Parameters, [], invalidPins);
+                title = customEvent.Name;
             }
+            else continue;
+
+            if (syncTitles && node.Title != title)
+            {
+                node.Title = title;
+                (renamed ??= new(StringComparer.Ordinal))[node.Id] = node;
+                changed = true;
+            }
+            if (!changed) continue;
+            updated++;
+            changedCalls?.Add(node.Id);
         }
+        if (renamed != null)
+            foreach (var jump in graph.Nodes)
+                if (jump.TargetNodeId is { } target && renamed.TryGetValue(target, out var call))
+                {
+                    jump.TargetNodeTitle = call.Title;
+                    jump.TargetNodeNumber = call.NodeNumber;
+                }
 
         int before = graph.Connections.Count;
-        graph.Connections = graph.Connections
-            .Where(conn => !invalidPins.Contains((conn.SourceNodeId, conn.SourcePinName)) &&
-                           !invalidPins.Contains((conn.TargetNodeId, conn.TargetPinName)))
-            .ToList();
+        if (invalidPins.Count > 0)
+            graph.Connections = graph.Connections
+                .Where(conn => !invalidPins.Contains((conn.SourceNodeId, conn.SourcePinName, true)) &&
+                               !invalidPins.Contains((conn.TargetNodeId, conn.TargetPinName, false)))
+                .ToList();
         removedConnections = before - graph.Connections.Count;
         return updated;
     }
 
-    private static int ReplaceTitle(NodeFileModel node, string title)
-    {
-        if (string.Equals(node.Title, title, StringComparison.Ordinal))
-            return 0;
-
-        node.Title = title;
-        return 1;
-    }
-
-    private static int ReplaceParameters(
+    private static bool ReplaceParameters(
         NodeFileModel node,
-        List<GraphParameterFileModel> inputs,
-        List<GraphParameterFileModel> outputs,
-        HashSet<(string NodeId, string PinName)> invalidPins)
+        IReadOnlyList<GraphParameterFileModel> inputs,
+        IReadOnlyList<GraphParameterFileModel> outputs,
+        HashSet<(string NodeId, string PinName, bool Output)> invalidPins)
     {
-        int changed = 0;
-        changed += ReplaceParameterSide(node, node.InputParameters, inputs, invalidPins, preserveDefaultValue: true);
-        changed += ReplaceParameterSide(node, node.OutputParameters, outputs, invalidPins, preserveDefaultValue: false);
-
-        return changed;
+        bool inputChanged = ReplaceParameterSide(node, node.InputParameters, inputs, invalidPins, output: false);
+        bool outputChanged = ReplaceParameterSide(node, node.OutputParameters, outputs, invalidPins, output: true);
+        return inputChanged || outputChanged;
     }
 
-    private static int ReplaceParameterSide(
+    private static bool ReplaceParameterSide(
         NodeFileModel node,
         List<GraphParameterFileModel> current,
-        List<GraphParameterFileModel> signature,
-        HashSet<(string NodeId, string PinName)> invalidPins,
-        bool preserveDefaultValue)
+        IReadOnlyList<GraphParameterFileModel> signature,
+        HashSet<(string NodeId, string PinName, bool Output)> invalidPins,
+        bool output)
     {
-        var merged = MergeParameters(current, signature, preserveDefaultValue);
-        MarkInvalidPins(node, current, signature, invalidPins);
-        if (SameParameters(current, merged))
-            return 0;
-
+        var merged = MergeParameters(current, signature, preserveDefaultValue: !output);
+        if (SameParameters(current, merged)) return false;
+        MarkInvalidPins(node, current, signature, invalidPins, output);
         current.Clear();
         current.AddRange(merged);
-        return 1;
+        return true;
     }
 
     private static List<GraphParameterFileModel> MergeParameters(
@@ -183,7 +193,7 @@ public sealed class GraphCallReferenceSyncService
             var next = CloneParameter(parameter);
             if (preserveDefaultValue &&
                 currentById.TryGetValue(parameter.Id, out var old) &&
-                old.Type == parameter.Type)
+                ToPinKind(old.Type) == ToPinKind(parameter.Type))
             {
                 next.DefaultValue = old.DefaultValue;
             }
@@ -198,7 +208,8 @@ public sealed class GraphCallReferenceSyncService
         NodeFileModel node,
         IReadOnlyList<GraphParameterFileModel> current,
         IReadOnlyList<GraphParameterFileModel> signature,
-        HashSet<(string NodeId, string PinName)> invalidPins)
+        HashSet<(string NodeId, string PinName, bool Output)> invalidPins,
+        bool output)
     {
         var nextById = signature
             .GroupBy(parameter => parameter.Id, StringComparer.Ordinal)
@@ -206,7 +217,7 @@ public sealed class GraphCallReferenceSyncService
         foreach (var old in current)
         {
             if (!nextById.TryGetValue(old.Id, out var next) || ToPinKind(old.Type) != ToPinKind(next.Type))
-                invalidPins.Add((node.Id, old.Id));
+                invalidPins.Add((node.Id, old.Id, output));
         }
     }
 
@@ -214,7 +225,6 @@ public sealed class GraphCallReferenceSyncService
         graph.Nodes
             .Where(node => node.NodeTypeKey == nodeTypeKey)
             .SelectMany(node => node.Parameters)
-            .Select(CloneParameter)
             .ToList();
 
     private static GraphParameterFileModel CloneParameter(GraphParameterFileModel parameter) => new()

@@ -162,6 +162,7 @@ public sealed class GraphCommandService
     }
 
     internal Func<GraphDeletionEdit, bool, bool>? ReplayDeletion { get; set; }
+    internal Action? SignatureRestored { get; set; }
     internal Func<GraphFileModel, GraphFileModel, string?, bool>? AllowGraphRestore { get; set; }
 
     internal void RecordDeletion(GraphDeletionEdit removal)
@@ -271,13 +272,27 @@ public sealed class GraphCommandService
         }
         TrimParked();
         StateChanged?.Invoke();
+    }
 
-        static HistoryKey KeyFor(GraphListItemViewModel item) => new(item.Kind, item.Id, item.Graph.EntryRole);
-        static string Fingerprint(GraphFileModel graph) =>
-            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                graph.AssetKind, graph.EntryRole, graph.Nodes, graph.Connections, graph.Variables, graph.Frames,
-            })));
+    private static HistoryKey KeyFor(GraphListItemViewModel item) => new(item.Kind, item.Id, item.Graph.EntryRole);
+    private static string Fingerprint(GraphFileModel graph) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            graph.AssetKind, graph.EntryRole, graph.Nodes, graph.Connections, graph.Variables, graph.Frames,
+        })));
+
+    // Only advance an exact parked revision on a wire-preserving signature
+    // refresh. Individual snapshots are still validated before each replay.
+    internal void RebaseCallMetadata(GraphListItemViewModel item, GraphFileModel updated)
+    {
+        var key = KeyFor(item);
+        for (var p = _parked.Last; p != null; p = p.Previous)
+        {
+            if (p.Value.Key != key) continue;
+            if (p.Value.Fingerprint == Fingerprint(item.Graph))
+                p.Value = p.Value with { Fingerprint = Fingerprint(updated) };
+            return;
+        }
     }
 
     private void TrimParked()
@@ -413,6 +428,8 @@ public sealed class GraphCommandService
                 return false;
             Restore(target, selection);
             command.Function?.Apply(undo);
+            if (SignatureRestored != null && GraphReferenceGuard.SignaturesDiffer(current, target))
+                SignatureRestored();
             return true;
         }
         catch (Exception ex)

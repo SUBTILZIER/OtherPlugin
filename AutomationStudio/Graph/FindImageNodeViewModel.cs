@@ -171,7 +171,8 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
             : (string.IsNullOrWhiteSpace(ImagePath) ? "未设置目标" : Path.GetFileName(ImagePath));
         if (ImagePath?.StartsWith("asset://", StringComparison.OrdinalIgnoreCase) == true && target != "前置输入")
             target = "图库模板";
-        string scope = FindPin(GraphCore.WaitInputs.Region)?.HasConnection == true ? "动态区域" :
+        string scope = !ImageSearchSources.IsValid(SourceMode) ? "查找源无效" :
+            FindPin(GraphCore.WaitInputs.Region)?.HasConnection == true ? "动态区域" :
             UseRegion ? "选区" : SourceMode == ImageSearchSourceMode.ManualImage ? "源图" : "全屏";
         string threshold = FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection == true ? "动态阈值" : $"{SimilarityThresholdPercent}%";
         Description = $"{target}\n{scope}  ·  {threshold}{(MultiScale ? "  ·  多尺度" : "")}{(MaxMatches > 1 ? $"  ·  ×{MaxMatches}" : "")}";
@@ -179,7 +180,7 @@ public sealed class FindImageNodeViewModel : NodeBaseViewModel
 
     public void SyncSourceInputPin()
     {
-        bool shouldShow = SourceMode == ImageSearchSourceMode.ManualImage;
+        bool shouldShow = SourceMode != ImageSearchSourceMode.RealtimeScreenshot;
         bool exists = InputPins.Any(pin => pin.Name == "source_image_path");
         if (shouldShow && !exists)
         {

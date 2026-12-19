@@ -14,12 +14,11 @@ namespace AutomationStudioWpf.Runtime;
 /// </summary>
 public sealed partial class GraphRuntimeExecutor
 {
-    private const int MaxChainSteps = 10000;
     private const int MaxNestedToDoReturnJumps = 256;
 
     private readonly RuntimeAdapters _adapters;
     private readonly NodeRegistry _nodeRegistry;
-    private readonly DeviceGate _globalDeviceGate = new();
+    private readonly DeviceGate _globalDeviceGate;
     internal ExecutionJournal? Journal { get; init; }
 
     public GraphRuntimeExecutor()
@@ -31,6 +30,7 @@ public sealed partial class GraphRuntimeExecutor
     {
         _adapters = adapters;
         _nodeRegistry = nodeRegistry;
+        _globalDeviceGate = new DeviceGate(adapters.TracksDeviceState ? adapters.RecoverPendingReleases : null);
     }
 
     public GraphExecutionResult Execute(GraphExecutionPlan plan, string baseDirectory, CancellationToken ct = default)
@@ -44,10 +44,35 @@ public sealed partial class GraphRuntimeExecutor
     internal GraphExecutionResult Execute(GraphExecutionPlan plan, string baseDirectory, RuntimeAssetLibrary assets,
         CancellationToken ct, ManualDebugSession? debug)
     {
-        ct.ThrowIfCancellationRequested();
+        ExecutionBudget.Checkpoint(ct);
         using var context = CreateRuntimeContext();
-        using var reservation = _globalDeviceGate.BeginRun(context.Holds);
-        using IDisposable inputScope = _adapters.BeginExecutionInputScope();
+        // Dialogs and unrecoverable input faults can stop this execution,
+        // never another script or the cancellation source owned by a caller.
+        var policy = HotkeyInputGuard.Current?.Token ?? ExecutionBudget.CurrentToken;
+        using var stop = policy.CanBeCanceled && policy != ct
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct, policy, RuntimeShutdownGate.Token)
+            : CancellationTokenSource.CreateLinkedTokenSource(ct, RuntimeShutdownGate.Token);
+        context.Holds.BindCancellation(stop);
+        ct = stop.Token;
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            using var reservation = _globalDeviceGate.BeginRun(context.Holds);
+            using var inputScope = _adapters.BeginExecutionInputScope(ct, context.Holds);
+            return ExecuteGraph(plan, baseDirectory, assets, ct, debug, context);
+        }
+        catch (Exception error) when ((context.Holds.Fault ?? InputStateException.Find(error)) is { } fault)
+        {
+            string message = $"输入保护已停止脚本：{fault.Message}";
+            Logger.Error(message);
+            return GraphExecutionResult.InputFault(message);
+        }
+    }
+
+    private GraphExecutionResult ExecuteGraph(GraphExecutionPlan plan, string baseDirectory,
+        RuntimeAssetLibrary assets, CancellationToken ct, ManualDebugSession? debug, RuntimeContext context)
+    {
+        if (debug?.Launch.NodeId == null) context.Holds.BindGraph(plan, assets);
 
         GraphRuntimeNode? startNode = plan.Index.FirstNode(NodeKind.Start);
         if (startNode is null)
@@ -73,11 +98,21 @@ public sealed partial class GraphRuntimeExecutor
             result = ExecuteChain(plan, startNode.Id, "exec_out", context, baseDirectory, assets, state, ct, out _);
         }
 
-        ct.ThrowIfCancellationRequested();
+        ExecutionBudget.Checkpoint(ct);
         return result;
     }
 
     public void ReleaseAllInputs() => _adapters.ReleaseAllInputs();
+
+    internal void ReleaseInputsForShutdown()
+    {
+        try { ReleaseAllInputs(); }
+        catch (Exception error) when (InputStateException.Find(error) is { } fault)
+        {
+            // Never let an unavailable desktop prevent hook/tray disposal.
+            Logger.Error($"退出时未能清理全部输入：{fault.Message}");
+        }
+    }
 
     public void ReleaseAllKeys() => ReleaseAllInputs();
 
@@ -90,8 +125,7 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeAssetLibrary assets,
         RuntimeExecutionState state,
         CancellationToken ct,
-        out GraphRuntimeNode? terminalNode,
-        string? stopBeforeNodeId = null)
+        out GraphRuntimeNode? terminalNode)
     {
         return ExecuteFromNode(
             plan,
@@ -102,7 +136,7 @@ public sealed partial class GraphRuntimeExecutor
             state,
             ct,
             out terminalNode,
-            stopBeforeNodeId, incoming);
+            incoming);
     }
 
     private GraphExecutionResult ExecuteFromNode(
@@ -114,10 +148,13 @@ public sealed partial class GraphRuntimeExecutor
         RuntimeExecutionState state,
         CancellationToken ct,
         out GraphRuntimeNode? terminalNode,
-        string? stopBeforeNodeId = null,
         GraphRuntimeConnection? incoming = null)
     {
         terminalNode = null;
+        // Mixed ToDo, function, sequence and loop frames share the same
+        // native stack even when their individual depth limits have not fired.
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            return GraphExecutionResult.Fatal("流程嵌套过深，已在进入子流程前停止。");
         GraphRuntimeNode? currentNode = firstNode;
         int stepCount = 0;
         Dictionary<string, long>? visits = null;
@@ -125,18 +162,19 @@ public sealed partial class GraphRuntimeExecutor
 
         while (currentNode is not null)
         {
-            ct.ThrowIfCancellationRequested();
+            ExecutionBudget.Checkpoint(ct);
 
-            if (stopBeforeNodeId is not null && string.Equals(currentNode.Id, stopBeforeNodeId, StringComparison.Ordinal))
+            if (currentNode.Id == context.ReturnBeforeNode)
             {
+                context.Signal = FlowSignal.JumpReturn;
                 terminalNode = currentNode;
                 return GraphExecutionResult.Completed("执行完成。");
             }
 
             stepCount++;
-            if (stepCount > MaxChainSteps)
+            if (stepCount > FlowSemantics.MaxChainSteps)
             {
-                Logger.Error($"执行链超过安全步数 {MaxChainSteps}，疑似执行环路，已停止。");
+                Logger.Error($"执行链超过安全步数 {FlowSemantics.MaxChainSteps}，疑似执行环路，已停止。");
                 return GraphExecutionResult.Fatal("执行失败：执行链疑似存在环路。");
             }
 
@@ -159,7 +197,7 @@ public sealed partial class GraphRuntimeExecutor
             NodeExecutionResult result = ExecuteNode(plan, currentNode, context, baseDirectory, assets, state, ct, incoming);
             if (!result.ContinueExecution)
                 return GraphExecutionResult.Fatal(result.Message);
-            if (context.Returned || context.LoopSignal is not null)
+            if (context.Signal != FlowSignal.Normal)
             {
                 terminalNode = currentNode;
                 break;
@@ -174,7 +212,7 @@ public sealed partial class GraphRuntimeExecutor
                 if (result.ReturnAfterJump)
                 {
                     GraphExecutionResult jumpResult = ExecuteReturnJump(plan, currentNode, jumpTarget, context, baseDirectory, assets, state, ct);
-                    if (!jumpResult.ContinueExecution || context.LoopSignal is not null || context.Returned)
+                    if (!jumpResult.ContinueExecution || context.Signal != FlowSignal.Normal)
                         return jumpResult;
 
                     if (result.NextPinName is null)
@@ -230,12 +268,16 @@ public sealed partial class GraphRuntimeExecutor
         }
 
         long start = context.BeginReturnTarget(jumpTarget.Id);
+        var outer = context.ReturnBeforeNode;
+        context.ReturnBeforeNode = sourceNode.Id;
         try
         {
-            return ExecuteFromNode(plan, jumpTarget, context, baseDirectory, assets, state, ct, out _, sourceNode.Id);
+            return ExecuteFromNode(plan, jumpTarget, context, baseDirectory, assets, state, ct, out _);
         }
         finally
         {
+            context.ReturnBeforeNode = outer;
+            context.Signal = FlowSemantics.LeaveJump(context.Signal);
             context.EndReturnTarget(jumpTarget.Id, start);
             state.ActiveToDoReturnJumps.Remove(jumpKey);
         }
@@ -275,6 +317,7 @@ public sealed partial class GraphRuntimeExecutor
                     () => state.Trace?.Update(row, StepState.Paused, DebugValues.Capture(plan, node, context, before: true)), ct);
                 if (row?.Value.State == StepState.Paused) state.Trace?.Update(row, StepState.Running);
             }
+            ExecutionBudget.Checkpoint(ct);
             stopwatch.Start();
             if (node.Disabled)
             {
@@ -298,18 +341,30 @@ public sealed partial class GraphRuntimeExecutor
                 NodeKind.MultiThread => ExecuteMultiThreadNode(plan, node, context, baseDirectory, assets, state, ct),
                 NodeKind.FunctionEntry => NodeExecutionResult.Ok(string.Empty, "exec_out"),
                 NodeKind.FunctionReturn => ExecuteFunctionReturn(plan, node, context),
-                NodeKind.FunctionCall => ExecuteFunctionCall(plan, node, context, baseDirectory, assets, state, ct),
+                NodeKind.FunctionCall or NodeKind.CustomEventCall =>
+                    ExecuteCall(plan, node, context, baseDirectory, assets, state, ct),
                 NodeKind.CustomEvent => NodeExecutionResult.Ok(string.Empty, "exec_out"),
-                NodeKind.CustomEventCall => ExecuteCustomEventCall(plan, node, context, baseDirectory, assets, state, ct),
                 _ => ExecuteRegisteredNode(plan, node, context, baseDirectory, assets, ct,
                     row == null ? null : text => state.Trace!.Progress(row, text)),
             };
-            ct.ThrowIfCancellationRequested();
+            ExecutionBudget.Checkpoint(ct);
+            return result;
+        }
+        catch (OperationCanceledException interrupted) when (!ct.IsCancellationRequested &&
+            !RuntimeShutdownGate.IsShutdownStarted && !ExecutionBudget.CurrentExpired)
+        {
+            // Adapter-local cancellation is an execution fault. The parent
+            // must cancel siblings rather than waiting for their side effects.
+            context.Set(node.Id, "result", false);
+            result = NodeExecutionResult.Fatal($"「{node.Title}」操作意外取消：{interrupted.Message}");
             return result;
         }
         catch (OperationCanceledException)
         {
-            result = null;
+            // AbortInput cancels the run as a safety measure. Keep the
+            // originating node failed; interrupted peers stay cancelled.
+            if (result?.Status != NodeExecutionStatus.FatalStop || context.Holds.Fault == null)
+                result = null;
             throw;
         }
         catch (PureNodeEvaluationException ex)
@@ -324,7 +379,7 @@ public sealed partial class GraphRuntimeExecutor
                 StoreStandardExecutionOutputs(node, result, context);
             state.Trace?.Exit(row, result, stopwatch.Elapsed, ct.IsCancellationRequested,
                 inputs is null || result is null ? null : DebugValues.Capture(plan, node, context, before: false), node.Disabled);
-            if (result is not null) ReportNodeProblem(node, result, messages);
+            if (result is not null && context.Holds.Fault == null) ReportNodeProblem(node, result, messages);
         }
     }
 
@@ -396,6 +451,12 @@ public sealed partial class GraphRuntimeExecutor
         catch (Exception ex)
         {
             context.Set(node.Id, "result", false);
+            if (InputStateException.Find(ex) is { } fault)
+            {
+                // The root reports this once, after both devices are cleaned up.
+                context.Holds.AbortInput(fault);
+                return NodeExecutionResult.Fatal(fault.Message);
+            }
             Logger.Error($"{node.Title} 执行失败：{ex.Message}");
             string partial = request.CompletedInputs > 0 ? $"（已触发 {request.CompletedInputs} 次）" : "";
             return NodeExecutionResult.Fatal($"执行失败：{node.Title}：{ex.Message}{partial}");
@@ -403,8 +464,6 @@ public sealed partial class GraphRuntimeExecutor
     }
 
     private static bool RequiresGlobalDeviceLock(NodeKind kind) => kind is
-        NodeKind.MouseMove or
-        NodeKind.StartProgram or
         NodeKind.SelectWindow or
         NodeKind.CloseWindow;
 
@@ -412,7 +471,7 @@ public sealed partial class GraphRuntimeExecutor
     {
         bool condition = context.ReadBoolean(plan, node, "condition", node.ConditionValue);
 
-        string nextPin = condition ? "exec_true" : "exec_false";
+        string nextPin = FlowSemantics.Branch(condition);
         Logger.Info($"分支：{(condition ? "True" : "False")}");
         return NodeExecutionResult.Ok($"分支：{(condition ? "True" : "False")}", nextPin);
     }
@@ -437,7 +496,7 @@ public sealed partial class GraphRuntimeExecutor
             if (ShouldExitLoop(plan, node, context, i, i == 0 ? null : i - 1))
                 return FinishLoop(node, executedCount, LoopExitReason.Condition);
 
-            GraphExecutionResult bodyResult = ExecuteChain(plan, node.Id, "exec_loop_body", context, baseDirectory, assets, state, ct, out _);
+            GraphExecutionResult bodyResult = ExecuteChain(plan, node.Id, FlowSemantics.Body, context, baseDirectory, assets, state, ct, out _);
             if (!bodyResult.ContinueExecution)
                 return NodeExecutionResult.Fatal(bodyResult.Message);
             executedCount++;
@@ -463,6 +522,8 @@ public sealed partial class GraphRuntimeExecutor
         Logger.Info($"While 循环开始：{modeLabel}");
 
         int iteration = 0;
+        long beforeBody = context.Holds.InputVersion;
+        using var loopWatch = loopMode == WhileLoopMode.Infinite ? context.Holds.WatchWait(node.Title) : null;
         while (iteration < maxIterations)
         {
             ct.ThrowIfCancellationRequested();
@@ -470,7 +531,17 @@ public sealed partial class GraphRuntimeExecutor
             if (ShouldExitLoop(plan, node, context, iteration, iteration == 0 ? null : iteration - 1))
                 return FinishLoop(node, iteration, LoopExitReason.Condition);
 
-            GraphExecutionResult bodyResult = ExecuteChain(plan, node.Id, "exec_loop_body", context, baseDirectory, assets, state, ct, out _);
+            // Only guard an actual back edge, not a successful break or a
+            // last iteration whose next condition already ended the loop.
+            if (loopMode == WhileLoopMode.Infinite && iteration > 0 &&
+                !context.Holds.ProvenBackEdge(plan, node.Id, iteration))
+            {
+                if (context.Holds.InputVersion != beforeBody || context.Holds.HoldingInput)
+                    context.Holds.RejectUnboundedInput(node.Title);
+                loopWatch?.Begin();
+            }
+            beforeBody = context.Holds.InputVersion;
+            GraphExecutionResult bodyResult = ExecuteChain(plan, node.Id, FlowSemantics.Body, context, baseDirectory, assets, state, ct, out _);
             if (!bodyResult.ContinueExecution)
                 return NodeExecutionResult.Fatal(bodyResult.Message);
 
@@ -491,7 +562,7 @@ public sealed partial class GraphRuntimeExecutor
 
     private static GraphRuntimeNode? GetNextExecutionNode(GraphExecutionPlan plan, string sourceNodeId, string sourcePinName, out GraphRuntimeConnection? connection)
     {
-        connection = plan.Index.GetExecutionConnection(sourceNodeId, sourcePinName);
+        connection = FlowSemantics.Edge(plan, sourceNodeId, sourcePinName);
 
         return connection is null
             ? null
@@ -580,25 +651,23 @@ public sealed partial class GraphRuntimeExecutor
 
     private static bool EvaluateStringConcatPure(GraphExecutionPlan plan, GraphRuntimeNode node, RuntimeContext context)
     {
-        var values = new List<string>();
+        var value = new StringBuilder();
         foreach (var pinName in GetVariadicInputNames(node))
         {
-            string fallback = GetVariadicStringDefault(node, pinName);
-            if (context.TryResolveStringInput(plan, node, pinName, out string input, out bool hasConnection))
+            if (!context.TryResolveStringInput(plan, node, pinName, out string input, out bool hasConnection))
             {
-                values.Add(input);
+                if (hasConnection)
+                    throw new PureNodeEvaluationException($"纯运算节点输入无值：{node.Title}.{pinName}");
+                input = GetVariadicStringDefault(node, pinName);
             }
-            else if (hasConnection)
-            {
-                throw new PureNodeEvaluationException($"纯运算节点输入无值：{node.Title}.{pinName}");
-            }
-            else
-            {
-                values.Add(fallback);
-            }
+            // Check before appending: a fan-out into both inputs can double
+            // the value at each level, even in a very small graph.
+            if (input.Length > GraphCore.TextPattern.MaxResult - value.Length)
+                throw new PureNodeEvaluationException($"「{node.Title}」拼接文本超过 {GraphCore.TextPattern.MaxResult} 个字符。");
+            value.Append(input);
         }
 
-        context.Set(node.Id, "value", string.Concat(values));
+        context.Set(node.Id, "value", value.ToString());
         return true;
     }
 
@@ -655,15 +724,14 @@ public sealed partial class GraphRuntimeExecutor
     {
         public ExecutionJournal.Run? Trace { get; init; }
         public ManualDebugSession? Debug { get; init; }
-        public HashSet<string> CallStack { get; } = new(StringComparer.Ordinal);
+        public HashSet<CallId> CallStack { get; } = [];
 
         public HashSet<string> ActiveToDoReturnJumps { get; } = new(StringComparer.Ordinal);
 
         public RuntimeExecutionState CreateBranchState()
         {
             var state = new RuntimeExecutionState { Trace = Trace, Debug = Debug };
-            foreach (string key in CallStack)
-                state.CallStack.Add(key);
+            state.CallStack.UnionWith(CallStack);
             foreach (string key in ActiveToDoReturnJumps)
                 state.ActiveToDoReturnJumps.Add(key);
             return state;

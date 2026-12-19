@@ -12,7 +12,7 @@ using AutomationStudioWpf.Help;
 using AutomationStudioWpf.Services;
 
 // Run in a separate STA process, not in the test runner's shared WPF application.
-// Only routed control events are used: no physical keyboard, mouse, or live user library.
+// Synthetic notifications target only our own test windows: no physical keyboard, mouse, or live user library.
 internal static partial class Program
 {
     private static int _dialogs;
@@ -28,12 +28,23 @@ internal static partial class Program
         ApplicationPaths.ConfigureReleaseTestRoot(root);
         Require(new GraphLibraryService().LibraryPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
             "Editor smoke must use its own data directory.");
-        var app = CreateResourceHost();
-        // Directly raised events need the same continuation context as Dispatcher.Run,
-        // especially when an image inspector finishes loading during a layout switch.
-        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        App? app = null;
         try
         {
+            if (args.Contains("--shutdown-guard"))
+            {
+                CheckShutdownGuard();
+                return 0;
+            }
+            if (args.Contains("--run-clock"))
+            {
+                CheckRunClock();
+                return 0;
+            }
+            app = CreateResourceHost();
+            // Directly raised events need the same continuation context as Dispatcher.Run,
+            // especially when an image inspector finishes loading during a layout switch.
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             var clean = new AppSettingsService().Load();
             Require(clean.ThemeMode == AppThemeMode.Light && clean.AccentColor == "#383D43",
                 "First start should load light graphite.");
@@ -74,6 +85,16 @@ internal static partial class Program
                 CheckFrozenColor(window, window, repetitions: 12);
                 return 0;
             }
+            if (args.Contains("--runtime-dialog"))
+            {
+                CheckRuntimeDialogs(window);
+                return 0;
+            }
+            if (args.Contains("--save-recovery"))
+            {
+                CheckSaveRecovery(window);
+                return 0;
+            }
             if (args.Contains("--hotkey-conflicts"))
             {
                 CheckHotkeyConflicts(window);
@@ -108,6 +129,13 @@ internal static partial class Program
                 EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
                     new RoutedEventHandler(RespondToDialog));
                 CheckVariableDetails(window);
+                return 0;
+            }
+            if (args.Contains("--call-signatures"))
+            {
+                EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+                    new RoutedEventHandler(RespondToDialog));
+                CheckCallSignatures(window);
                 return 0;
             }
             if (args.Contains("--workbench"))
@@ -242,7 +270,8 @@ internal static partial class Program
         }
         finally
         {
-            app.Shutdown();
+            if (app != null) app.Shutdown();
+            else AutomationStudioWpf.Logging.Logger.FinishFileWrites(TimeSpan.FromSeconds(3));
             // This process created the unique, marked directory above.
             if (ApplicationPaths.ReleaseTestRoot == root) Directory.Delete(root, recursive: true);
         }

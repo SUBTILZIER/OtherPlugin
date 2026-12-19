@@ -210,7 +210,7 @@ internal static class IterationValidation
         }
     }
 
-    private static int? PathIndex(string pin)
+    internal static int? PathIndex(string pin)
     {
         const string prefix = "exec_path_";
         return pin.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(pin.AsSpan(prefix.Length), out int i)
@@ -219,7 +219,7 @@ internal static class IterationValidation
 
     // Follow only the arm selected by a known constant. Dynamic choices
     // remain lazy at runtime; validating them must never consume a draw.
-    private static bool AlwaysRead(GraphExecutionPlan plan, GraphRuntimeNode node, string pin)
+    internal static bool AlwaysRead(GraphExecutionPlan plan, GraphRuntimeNode node, string pin)
     {
         if (pin == "condition" || node.NodeKind is not (NodeKind.SelectInteger or NodeKind.SelectFloat or
             NodeKind.SelectBoolean or NodeKind.SelectText or NodeKind.SelectArray or NodeKind.SelectPoint or

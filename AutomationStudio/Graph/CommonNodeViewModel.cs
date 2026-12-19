@@ -284,8 +284,8 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
 
         if (NodeKind is NodeKind.WaitImage or NodeKind.WaitImageDisappear)
         {
-            bool manualSource = Enum.TryParse(Text2, true, out ImageSearchSourceMode mode) &&
-                                mode == ImageSearchSourceMode.ManualImage;
+            // Keep a manual source wire intact until an invalid mode is repaired.
+            bool manualSource = ImageSearchSources.Parse(Text2) != ImageSearchSourceMode.RealtimeScreenshot;
             bool exists = InputPins.Any(pin => pin.Name == "source_image_path");
             if (manualSource && !exists)
             {
@@ -346,9 +346,8 @@ public sealed class CommonNodeViewModel : NodeBaseViewModel
 
     private string ImageSourceLabel()
     {
-        if (!Enum.TryParse(Text2, true, out ImageSearchSourceMode mode))
-            mode = ImageSearchSourceMode.RealtimeScreenshot;
-
+        var mode = ImageSearchSources.Parse(Text2);
+        if (mode == ImageSearchSourceMode.Invalid) return "查找源无效";
         if (mode == ImageSearchSourceMode.RealtimeScreenshot)
             return "实时截屏";
 

@@ -10,7 +10,7 @@ namespace AutomationStudioWpf.Runtime;
 /// both frames: it never publishes partially ordered writes back to the parent.</summary>
 internal sealed class RuntimeVariables
 {
-    private sealed record Slot(PinKind Kind, object Value);
+    private sealed record Slot(PinKind Kind, object Value, string? Writer = null);
     private readonly Dictionary<string, Slot> _local;
     private readonly Dictionary<string, Slot> _script;
 
@@ -22,6 +22,21 @@ internal sealed class RuntimeVariables
 
     private Dictionary<string, Slot> Frame(VariableBinding variable) =>
         variable.Scope == VariableScope.Local ? _local : _script;
+
+    internal string? LastWriter(VariableBinding variable) =>
+        Frame(variable).GetValueOrDefault(variable.Name)?.Writer;
+
+    // Fork snapshots share immutable slots. Only compare the variable that
+    // was actually read; a write to an unrelated variable is not a new input.
+    internal bool SameValue(RuntimeVariables snapshot, VariableBinding variable)
+    {
+        var current = Frame(variable).GetValueOrDefault(variable.Name);
+        var original = snapshot.Frame(variable).GetValueOrDefault(variable.Name);
+        if (ReferenceEquals(current, original)) return true;
+        if (current == null || original == null || current.Kind != original.Kind ||
+            current.Writer != original.Writer) return false;
+        return RuntimeValueIdentity.Same(current.Value, original.Value);
+    }
 
     internal IReadOnlyList<string> Preview() =>
         _local.Select(p => $"局部.{p.Key} = {DebugValues.Preview(p.Value.Value)}")
@@ -48,13 +63,13 @@ internal sealed class RuntimeVariables
         return slot.Value;
     }
 
-    internal object Write(VariableBinding variable, object? input)
+    internal object Write(VariableBinding variable, object? input, string? writer = null)
     {
         ValidateName(variable);
         var frame = Frame(variable);
         if (frame.TryGetValue(variable.Name, out var slot)) CheckType(variable, slot);
         object value = input is null ? Parse(variable) : Coerce(variable.Type, input);
-        frame[variable.Name] = new Slot(variable.Type, value);
+        frame[variable.Name] = new Slot(variable.Type, value, writer);
         return value;
     }
 
@@ -131,7 +146,7 @@ internal sealed class RuntimeVariables
                 if (s.Length > 65536) break;
                 try
                 {
-                    using var doc = JsonDocument.Parse(s, new JsonDocumentOptions { MaxDepth = 16 });
+                    using var doc = ArrayValue.ParseJson(s);
                     if (doc.RootElement.ValueKind == JsonValueKind.Array) return doc.RootElement.Clone();
                 }
                 catch (JsonException) { }

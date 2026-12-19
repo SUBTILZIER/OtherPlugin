@@ -1,3 +1,4 @@
+using AutomationStudioWpf.Adapters;
 using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.Logging;
 
@@ -17,13 +18,12 @@ public sealed partial class GraphRuntimeExecutor
         if (context.ParallelAncestors.Contains(node.Id) || context.ParallelAncestors.Count >= 32)
             return NodeExecutionResult.Fatal($"「{node.Title}」并行分支回接自身或嵌套超过 32 层。重复执行请从「全部完成」后进入循环。");
         int threadCount = Math.Max(MultiThreadNodeViewModel.MinimumThreadOutputCount, node.ThreadOutputCount);
-        var connectedBranches = Enumerable.Range(1, threadCount)
+        var connectedBranches = FlowSemantics.Workers(plan, node)
             .Select(ordinal => new
             {
                 PinName = MultiThreadNodeViewModel.ThreadOutputPinName(ordinal),
                 Label = MultiThreadNodeViewModel.ThreadOutputPinLabel(ordinal),
             })
-            .Where(branch => plan.Index.GetExecutionConnection(node.Id, branch.PinName) is not null)
             .ToList();
 
         if (connectedBranches.Count == 0)
@@ -38,7 +38,7 @@ public sealed partial class GraphRuntimeExecutor
         CancellationToken branchToken = branchCancellation.Token;
         IReadOnlyDictionary<string, object> baseline = context.SnapshotValues();
         var pendingSamples = context.Samples.Stage();
-        var branchHolds = context.Holds.BeginParallel();
+        var branchHolds = context.Holds.BeginParallel(branchToken);
         // TryMergeChanges serializes writes to this private snapshot. Check
         // each final branch result immediately, but publish only after join.
         using var mergedContext = context.Fork(baseline);
@@ -66,7 +66,7 @@ public sealed partial class GraphRuntimeExecutor
             .ToArray();
 
         Task.WaitAll(tasks);
-        ct.ThrowIfCancellationRequested();
+        ExecutionBudget.Checkpoint(ct);
 
         // A failed join publishes none of its staged data. Invalidate older
         // outputs of every action actually attempted, even if it was also
@@ -171,9 +171,10 @@ public sealed partial class GraphRuntimeExecutor
                 return MultiThreadBranchResult.Failed(label,
                     GraphExecutionResult.Fatal(BuildConflictMessage(plan, node, label, conflictKey))) with { Conflict = true };
             }
+            branchContext.Holds.CompleteBranch();
             return MultiThreadBranchResult.Completed(label, result, branchContext.Samples);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (branchToken.IsCancellationRequested)
         {
             return MultiThreadBranchResult.Canceled(label, externalToken.IsCancellationRequested);
         }

@@ -15,6 +15,7 @@ public partial class MainWindow
         Action<ImageRecognitionReport>? onReport = null)
     {
         if (IsExecuting || _isClosing || !session.Nodes.Contains(node)) return "请在编辑模式下测试。";
+        if (!ImageSearchSources.IsValid(node.SourceMode)) return ImageSearchSources.Error;
         if (node.InputPins.Any(p => p.IsData && p.Name is not (GraphCore.WaitInputs.Threshold or GraphCore.WaitInputs.Region) && p.HasConnection))
             return "图片由上游节点提供，请使用「试跑一次」检查整条流程。";
         if (string.IsNullOrWhiteSpace(node.ImagePath)) return "请先选择需要识别的目标图片。";
@@ -28,7 +29,11 @@ public partial class MainWindow
         bool dynamicThreshold = node.FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection == true;
         if (dynamicThreshold || dynamicRegion)
         {
-            var plan = session.EditorService.BuildExecutionPlan();
+            // Use the same script declarations as value, numeric and loop
+            // previews. A function GET can still hold an older fallback.
+            if (session.Surface is not { } surface || !ReferenceEquals(surface.Session, session))
+                return "编辑会话已关闭。";
+            var plan = surface.PreviewPlan();
             try { runtime = await Task.Run(() => GraphRuntimeExecutor.PreviewImageInputs(plan,node.Id,token),token); }
             catch (Exception e) when (e is InvalidOperationException or PureNodeEvaluationException or FormatException)
             { return e.Message; }

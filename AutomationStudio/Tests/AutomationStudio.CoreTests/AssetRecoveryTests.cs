@@ -45,13 +45,13 @@ public sealed class AssetRecoveryTests
         Assert.IsFalse(results[1].IsScriptEnabled);
         Assert.AreEqual("F10", results[1].RunSettings.StartHotkey.Key);
         Assert.IsTrue(results[1].IsDirty);
-        reopened.MarkRestored(id);
+        reopened.MarkRestored(batch);
         Assert.IsEmpty(reopened.Ids().ToList());
         Assert.AreEqual(id, new AssetRecovery(temp.FileName).Ids().Single());
         reopened.ForgetPending();
         Assert.AreEqual(id, reopened.Ids().Single());
-        reopened.MarkRestored(id);
-        reopened.CompleteSave();
+        reopened.MarkRestored(batch);
+        reopened.CompleteSave(results);
         Assert.IsEmpty(new AssetRecovery(temp.FileName).Ids().ToList());
     }
 

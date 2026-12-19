@@ -79,29 +79,18 @@ internal sealed class GraphExecutionPreflightService
         }
 
         plansByGraphId.TryGetValue(mainGraph.Id, out GraphExecutionPlan? mainPlan);
-        // Script references in called graphs share the same storage. Check
-        // reachable functions (including library calls) before any actions run.
-        var scriptTypes = new Dictionary<string, PinKind>(StringComparer.OrdinalIgnoreCase);
-        foreach (var plan in plansByGraphId.Values)
-        {
-            foreach (var binding in plan.Variables)
-                if (binding is { Scope: VariableScope.Script, Name: { } name })
-                    scriptTypes.TryAdd(name, binding.Type);
-        }
-        foreach (var plan in plansByGraphId.Values)
-        foreach (var node in plan.Nodes)
-        {
-            if (node.Disabled || node.Variable is not { Scope: VariableScope.Script, Name: { } name } reference) continue;
-            if (!scriptTypes.TryAdd(name, reference.Type) && scriptTypes[name] != reference.Type)
-                issues.Add(Error($"脚本变量「{name}」跨图表类型不一致，应为{VariableBinding.TypeLabel(scriptTypes[name])}。")
-                    with { NodeId = node.Id, GraphId = plan.GraphId });
-        }
         RuntimeAssetLibrary? library = BuildRuntimeAssetLibrary(
             readModel.DependencyIndex,
             scriptAssetId,
             reachability.GraphIds,
             plansByGraphId,
             issues);
+
+        if (library != null && mainPlan != null)
+        {
+            ScriptFlow.CheckContracts(readModel.DependencyIndex, scriptAssetId, mainPlan, library, plansByGraphId.Values, issues);
+            if (issues.Any(i => i.Severity == GraphValidationSeverity.Error)) library = null;
+        }
 
         return new GraphExecutionPreflightResult(
             mainPlan,
@@ -110,7 +99,7 @@ internal sealed class GraphExecutionPreflightService
             DistinctIssues(issues));
     }
 
-    private static RuntimeAssetLibrary? BuildRuntimeAssetLibrary(
+    internal static RuntimeAssetLibrary? BuildRuntimeAssetLibrary(
         GraphDependencyIndex index,
         string scriptAssetId,
         IReadOnlySet<string> reachableGraphIds,

@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.5"
+  #define MyAppVersion "1.8.8"
 #endif
 #ifndef SourceDir
   #define SourceDir "artifacts\stage"

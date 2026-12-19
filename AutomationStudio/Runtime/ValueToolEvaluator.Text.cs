@@ -60,7 +60,16 @@ internal static partial class ValueToolEvaluator
                     {
                         var text = Text();
                         int index = text.IndexOf(Text("search"), Comparison());
-                        return index < 0 ? -1 : new StringInfo(text[..index]).LengthInTextElements;
+                        if (index <= 0) return index;
+                        // A match can begin inside one visible character (LF
+                        // in CRLF, a combining mark or a joined emoji). Find
+                        // its containing element in the original string; the
+                        // truncated prefix has different grapheme boundaries.
+                        var elements = StringInfo.GetTextElementEnumerator(text);
+                        int element = -1;
+                        while (elements.MoveNext() && elements.ElementIndex <= index)
+                            element++;
+                        return element;
                     }
                 case NodeKind.TextReplace: return Replace(Text(), Text("search", true), Text("replacement"), Comparison());
                 case NodeKind.TextTrim: return Text().Trim();

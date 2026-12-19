@@ -11,12 +11,14 @@ internal sealed class GraphValidationService
     {
         var issues = CreateBaseIssues(workspace);
         var assetsById = BuildAssetLookup(workspace.Assets);
+        var plans = new Dictionary<string, Runtime.GraphExecutionPlan>(StringComparer.Ordinal);
         foreach (ContentAssetSnapshot asset in workspace.Assets.Where(asset => asset.Kind != ContentAssetKind.Folder))
         {
             ValidateCustomEventIds(asset, assetsById, issues);
             foreach (GraphSnapshot graph in asset.Graphs)
-                ValidateGraph(asset, graph, assetsById, dependencyIndex, issues);
+                ValidateGraph(asset, graph, assetsById, dependencyIndex, issues, plans);
         }
+        ScriptFlow.CheckCompiledScripts(dependencyIndex, plans, issues, assetsById.Keys);
         return issues.AsReadOnly();
     }
 
@@ -36,6 +38,7 @@ internal sealed class GraphValidationService
             .ToHashSet(StringComparer.Ordinal);
         var issues = CreateBaseIssues(workspace, selectedAssetIds);
         var assetsById = BuildAssetLookup(workspace.Assets);
+        var plans = new Dictionary<string, Runtime.GraphExecutionPlan>(StringComparer.Ordinal);
         foreach (string missingAssetId in selectedAssetIds.Where(id => !assetsById.ContainsKey(id)))
             issues.Add(Error("content", $"编译目标资产不存在：{missingAssetId}。"));
 
@@ -43,8 +46,9 @@ internal sealed class GraphValidationService
         {
             ValidateCustomEventIds(asset, assetsById, issues);
             foreach (GraphSnapshot graph in asset.Graphs)
-                ValidateGraph(asset, graph, assetsById, dependencyIndex, issues);
+                ValidateGraph(asset, graph, assetsById, dependencyIndex, issues, plans);
         }
+        ScriptFlow.CheckCompiledScripts(dependencyIndex, plans, issues, selectedAssetIds);
         return issues.AsReadOnly();
     }
 
@@ -68,7 +72,9 @@ internal sealed class GraphValidationService
         }
 
         ValidateCustomEventIds(asset, assetsById, issues);
-        ValidateGraph(asset, graph, assetsById, dependencyIndex, issues);
+        var plans = new Dictionary<string, Runtime.GraphExecutionPlan>(StringComparer.Ordinal);
+        ValidateGraph(asset, graph, assetsById, dependencyIndex, issues, plans);
+        ScriptFlow.CheckCompiledScripts(dependencyIndex, plans, issues, [assetId]);
         return issues.AsReadOnly();
     }
 
@@ -146,7 +152,8 @@ internal sealed class GraphValidationService
         GraphSnapshot item,
         IReadOnlyDictionary<string, ContentAssetSnapshot> assetsById,
         GraphDependencyIndex dependencyIndex,
-        ICollection<GraphValidationIssue> output)
+        ICollection<GraphValidationIssue> output,
+        Dictionary<string, Runtime.GraphExecutionPlan> plans)
     {
         var issues = new List<GraphValidationIssue>();
         string graphName = $"{BuildContentPath(owner, assetsById)}/{item.Name}";
@@ -192,7 +199,12 @@ internal sealed class GraphValidationService
             nodesById.Values,
             issues);
         ValidateNodeNumbers(graphName, nodesById.Values, issues);
-        ValidateConnections(graphName, item.Connections, nodesById, item.Variables, issues);
+        var plan = GraphRuntimePlanBuilder.Assemble(item, graphName, nodesById, issues);
+        plans.TryAdd(item.Id, plan);
+        var dataIssues = new List<GraphValidationIssue>();
+        GraphValidator.ValidateDataFlow(plan, dataIssues);
+        foreach (var issue in dataIssues)
+            issues.Add(issue with { Message = $"{graphName}: {issue.Message}" });
         var main = owner.EventGraphs.FirstOrDefault(g => g.EntryRole != GraphEntryRole.AuxiliaryEvent);
         if (main != item && main is not null)
         {
@@ -253,82 +265,6 @@ internal sealed class GraphValidationService
                      .Where(group => group.Count() > 1))
         {
             issues.Add(Error(graphName, $"节点编号重复：{group.Key}。"));
-        }
-    }
-
-    private static void ValidateConnections(
-        string graphName,
-        IReadOnlyList<GraphConnectionSnapshot> connections,
-        IReadOnlyDictionary<string, NodeBaseViewModel> nodesById,
-        IReadOnlyList<VariableBinding> variables,
-        ICollection<GraphValidationIssue> issues)
-    {
-        var validConnections = new List<(GraphConnectionSnapshot File, PinKind SourceKind, PinKind TargetKind)>();
-        foreach (GraphConnectionSnapshot connection in connections)
-        {
-            if (!nodesById.TryGetValue(connection.SourceNodeId, out NodeBaseViewModel? sourceNode))
-            {
-                issues.Add(Error(graphName, $"连线源节点不存在：{connection.SourceNodeId}。") with { NodeId = connection.SourceNodeId });
-                continue;
-            }
-            if (!nodesById.TryGetValue(connection.TargetNodeId, out NodeBaseViewModel? targetNode))
-            {
-                issues.Add(Error(graphName, $"连线目标节点不存在：{connection.TargetNodeId}。") with { NodeId = connection.TargetNodeId });
-                continue;
-            }
-
-            PinViewModel? sourcePin = sourceNode.OutputPins.FirstOrDefault(pin => pin.Name == connection.SourcePinName);
-            PinViewModel? targetPin = targetNode.InputPins.FirstOrDefault(pin => pin.Name == connection.TargetPinName);
-            if (sourcePin is null)
-            {
-                issues.Add(Error(graphName, $"连线源引脚不存在：{connection.SourceNodeId}.{connection.SourcePinName}。") with { NodeId = connection.SourceNodeId });
-                continue;
-            }
-            if (targetPin is null)
-            {
-                issues.Add(Error(graphName, $"连线目标引脚不存在：{connection.TargetNodeId}.{connection.TargetPinName}。") with { NodeId = connection.TargetNodeId });
-                continue;
-            }
-            if (!GraphEditorService.CompatibleKinds(sourcePin.Kind, targetPin.Kind))
-            {
-                issues.Add(Error(
-                    graphName,
-                    $"非法连线类型：{connection.SourceNodeId}.{connection.SourcePinName}({sourcePin.Kind}) -> {connection.TargetNodeId}.{connection.TargetPinName}({targetPin.Kind})。"));
-            }
-            validConnections.Add((connection, sourcePin.Kind, targetPin.Kind));
-        }
-
-        if (variables.Count > 0 || validConnections.Any(c => c.SourceKind == PinKind.Array) ||
-            nodesById.Values.Any(node => NodeTraits.IsPure(node.NodeKind) || FlowCatalog.Find(node.NodeKind) != null ||
-            node.NodeKind is NodeKind.SetVariable or NodeKind.Increment or NodeKind.Decrement or NodeKind.Reroute
-            or NodeKind.MouseClick or NodeKind.MouseMove or NodeKind.MultiThread or NodeKind.ToDo
-            or NodeKind.If or NodeKind.ForLoop or NodeKind.WhileLoop
-            or NodeKind.ForRange or NodeKind.ForEachLoop or NodeKind.LoopBreak or NodeKind.LoopContinue
-            or NodeKind.FunctionCall or NodeKind.FunctionEntry or NodeKind.FunctionReturn or NodeKind.CustomEvent or NodeKind.CustomEventCall))
-        {
-            var plan = new Runtime.GraphExecutionPlan(nodesById.Values.Select(NodeSerializer.ToRuntimeNode).ToArray(),
-                validConnections.Select(c => new Runtime.GraphRuntimeConnection(
-                    c.File.SourceNodeId, c.File.SourcePinName, c.SourceKind, c.File.TargetNodeId, c.File.TargetPinName, c.TargetKind)).ToArray()) { Variables = variables };
-            var dataIssues = new List<GraphValidationIssue>();
-            GraphValidator.ValidateDataFlow(plan, dataIssues);
-            foreach (var issue in dataIssues)
-                issues.Add(issue with { Message = $"{graphName}: {issue.Message}" });
-        }
-
-        foreach (var group in validConnections
-                     .Where(connection => connection.SourceKind == PinKind.Execution)
-                     .GroupBy(connection => (connection.File.SourceNodeId, connection.File.SourcePinName))
-                     .Where(group => group.Count() > 1))
-        {
-            issues.Add(Error(graphName, $"执行输出引脚存在多条连线：{group.Key.SourceNodeId}.{group.Key.SourcePinName}。") with { NodeId = group.Key.SourceNodeId });
-        }
-
-        foreach (var group in validConnections
-                     .Where(connection => connection.TargetKind != PinKind.Execution)
-                     .GroupBy(connection => (connection.File.TargetNodeId, connection.File.TargetPinName))
-                     .Where(group => group.Count() > 1))
-        {
-            issues.Add(Error(graphName, $"数据输入引脚存在多条入线：{group.Key.TargetNodeId}.{group.Key.TargetPinName}。") with { NodeId = group.Key.TargetNodeId });
         }
     }
 

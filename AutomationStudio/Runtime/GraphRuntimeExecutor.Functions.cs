@@ -5,89 +5,34 @@ namespace AutomationStudioWpf.Runtime;
 
 public sealed partial class GraphRuntimeExecutor
 {
-    private NodeExecutionResult ExecuteFunctionCall(
+    private NodeExecutionResult ExecuteCall(
         GraphExecutionPlan callerPlan,
-        GraphRuntimeNode callNode,
-        RuntimeContext callerContext,
-        string baseDirectory,
+        GraphRuntimeNode node,
+        RuntimeContext caller,
+        string directory,
         RuntimeAssetLibrary assets,
         RuntimeExecutionState state,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(callNode.FunctionId) || !assets.Functions.TryGetValue(callNode.FunctionId, out var functionPlan))
-            return NodeExecutionResult.Fatal($"函数不存在：{callNode.Title}");
-        if (!state.CallStack.Add($"function:{callNode.FunctionId}"))
-            return NodeExecutionResult.Fatal($"检测到函数递归调用：{callNode.Title}");
-
+        if (!FlowCall.Resolve(callerPlan, node, assets, out var call, out var error))
+            return NodeExecutionResult.Fatal(error);
+        if (call.Enter(state.CallStack, node.Title) is { } problem)
+            return NodeExecutionResult.Fatal(problem);
         try
         {
-            var entry = functionPlan.Index.FirstNode(NodeKind.FunctionEntry);
-            var ret = functionPlan.Index.FirstNode(NodeKind.FunctionReturn);
-            if (entry is null || ret is null)
-                return NodeExecutionResult.Fatal($"函数结构无效：{callNode.Title}");
-
-            using var childContext = callerContext.CreateChild();
-            try { childContext.Variables.Initialize(functionPlan.Variables); }
-            catch (FormatException error) { return NodeExecutionResult.Fatal(error.Message); }
-            CopyCallInputsToEntry(callerPlan, callNode, callerContext, entry, childContext);
-            var result = ExecuteChain(functionPlan, entry.Id, "exec_out", childContext, baseDirectory, assets, state, ct, out _);
-            if (!result.ContinueExecution)
-                return NodeExecutionResult.Fatal(result.Message);
-
-            CopyReturnInputsToCallOutputs(functionPlan, ret, childContext, callNode, callerContext);
-            Logger.Info($"函数调用完成：{callNode.Title}");
-            return NodeExecutionResult.Ok($"函数调用完成：{callNode.Title}", "exec_out");
+            using var child = caller.CreateChild();
+            try { child.Variables.Initialize(call.Plan.Variables); }
+            catch (FormatException e) { return NodeExecutionResult.Fatal(e.Message); }
+            CopyCallInputsToEntry(callerPlan, node, caller, call.Entry, child);
+            var result = ExecuteChain(call.Plan, call.Entry.Id, FlowSemantics.Out, child, directory, assets, state, ct, out _);
+            if (!result.ContinueExecution) return NodeExecutionResult.Fatal(result.Message);
+            if (call.Return != null)
+                CopyReturnInputsToCallOutputs(call.Plan, call.Return, child, node, caller);
+            string message = $"{call.Label}调用完成：{node.Title}";
+            Logger.Info(message);
+            return NodeExecutionResult.Ok(message, FlowSemantics.Out);
         }
-        finally
-        {
-            state.CallStack.Remove($"function:{callNode.FunctionId}");
-        }
-    }
-
-    private NodeExecutionResult ExecuteCustomEventCall(
-        GraphExecutionPlan plan,
-        GraphRuntimeNode callNode,
-        RuntimeContext context,
-        string baseDirectory,
-        RuntimeAssetLibrary assets,
-        RuntimeExecutionState state,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(callNode.CustomEventId))
-            return NodeExecutionResult.Fatal($"自定义事件不存在：{callNode.Title}");
-
-        GraphExecutionPlan eventPlan = plan;
-        GraphRuntimeNode? entry = null;
-        if (assets.CustomEvents.TryGetValue(callNode.CustomEventId, out var target))
-        {
-            eventPlan = target.Plan;
-            entry = eventPlan.Index.GetNode(target.EntryNodeId);
-        }
-        entry ??= plan.Index.GetCustomEvent(callNode.CustomEventId);
-        if (entry is null)
-            return NodeExecutionResult.Fatal($"自定义事件不存在：{callNode.Title}");
-
-        string stackKey = $"custom_event:{callNode.CustomEventId}";
-        if (!state.CallStack.Add(stackKey))
-            return NodeExecutionResult.Fatal($"检测到自定义事件递归调用：{callNode.Title}");
-
-        try
-        {
-            using var childContext = context.CreateChild();
-            try { childContext.Variables.Initialize(eventPlan.Variables); }
-            catch (FormatException error) { return NodeExecutionResult.Fatal(error.Message); }
-            CopyCallInputsToEntry(plan, callNode, context, entry, childContext);
-            var result = ExecuteChain(eventPlan, entry.Id, "exec_out", childContext, baseDirectory, assets, state, ct, out _);
-            if (!result.ContinueExecution)
-                return NodeExecutionResult.Fatal(result.Message);
-
-            Logger.Info($"自定义事件调用完成：{callNode.Title}");
-            return NodeExecutionResult.Ok($"自定义事件调用完成：{callNode.Title}", "exec_out");
-        }
-        finally
-        {
-            state.CallStack.Remove(stackKey);
-        }
+        finally { state.CallStack.Remove(call.Key); }
     }
 
     private static void CopyCallInputsToEntry(
@@ -127,7 +72,7 @@ public sealed partial class GraphRuntimeExecutor
                 context.Set(node.Id, "__return_" + input.TargetPinName, value);
         }
         context.Set(node.Id, "__returned", true);
-        context.Returned = true;
+        context.Signal = FlowSemantics.Signal(node.NodeKind);
         return NodeExecutionResult.Ok(string.Empty, null);
     }
 
@@ -140,7 +85,7 @@ public sealed partial class GraphRuntimeExecutor
     {
         // Only a genuinely unwired legacy return may be evaluated implicitly.
         // A skipped return (or one inside a fork) does not return for the caller.
-        if (!childContext.Returned)
+        if (childContext.Signal != FlowSignal.Return)
         {
             if (assetPlan.Connections.Any(c => c.TargetNodeId == returnNode.Id && c.TargetPinKind == PinKind.Execution))
             {

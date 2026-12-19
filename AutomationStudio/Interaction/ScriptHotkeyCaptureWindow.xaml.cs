@@ -28,7 +28,7 @@ internal partial class ScriptHotkeyCaptureWindow : Window
         Title = keyboardOnly ? "录入按键" : test == null ? "设置全局热键" : "试按快捷键";
         Description.Text = keyboardOnly ? "按下一个键填入节点。多键输入请使用「组合键」。" :
             test == null ? "按下键盘键，或在下方区域单击鼠标、滚动滚轮。" :
-            "只检测本窗口的按键和连按次数，不执行脚本。";
+            "试按不执行脚本。单键启动时请松开其他修饰键；终止键优先。";
         Footer.Text = test == null ? "Esc 取消" : "全局监听请看「响应中」。Esc 退出";
         Outcome.Text = "等待按键";
         Hint.Text = keyboardOnly ? "需要 Esc 时请从下拉列表选择" : "按键或在此区域操作鼠标";
@@ -103,6 +103,11 @@ internal partial class ScriptHotkeyCaptureWindow : Window
         var address = new HotkeyAddress(kind, key);
         if (_trial != null)
         {
+            if (_trial.IsStart(address) && HasOtherModifier(kind, key, Keyboard.Modifiers))
+            {
+                Feedback("未匹配", "请松开 Ctrl、Alt、Shift 或 Win 后单独按启动键。", "CompileDirtyBorderBrush");
+                return;
+            }
             if (!_trial.HasKey(address))
             {
                 Feedback("未匹配", _trial.HasPending ? "该键不打断已开始的连按。" : "请按上方列出的启动键或终止键。", "CompileDirtyBorderBrush");
@@ -135,5 +140,19 @@ internal partial class ScriptHotkeyCaptureWindow : Window
         }
         Result = captured;
         DialogResult = true;
+    }
+
+    internal static bool HasOtherModifier(ScriptHotkeyInputKind kind, string key, ModifierKeys held)
+    {
+        if (kind == ScriptHotkeyInputKind.Keyboard && Enum.TryParse<Key>(key, out var typed))
+            held &= ~(typed switch
+            {
+                Key.LeftCtrl or Key.RightCtrl => ModifierKeys.Control,
+                Key.LeftAlt or Key.RightAlt => ModifierKeys.Alt,
+                Key.LeftShift or Key.RightShift => ModifierKeys.Shift,
+                Key.LWin or Key.RWin => ModifierKeys.Windows,
+                _ => ModifierKeys.None
+            });
+        return held != ModifierKeys.None;
     }
 }

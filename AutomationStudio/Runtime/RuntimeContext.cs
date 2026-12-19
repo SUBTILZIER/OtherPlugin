@@ -24,11 +24,13 @@ public sealed class RuntimeContext : IDisposable
     private readonly RandomStreams _streams;
     private readonly RandomSamples _rootSamples;
     public RuntimeContext() : this(new RandomStreams(), new FlowScope()) { }
-    private RuntimeContext(RandomStreams streams, FlowScope flow)
+    private RuntimeContext(RandomStreams streams, FlowScope flow, RuntimeContext? forkParent = null)
     {
         _streams = streams;
-        _rootSamples = new RandomSamples(streams);
         _flow = flow;
+        _forkParent = forkParent;
+        _invocation = forkParent?._invocation ?? flow;
+        _rootSamples = new RandomSamples(streams, _invocation, forkParent == null ? null : SampleSource);
     }
     // Bound/count/array inputs are evaluated on entry, before the first
     // iteration. They belong to the enclosing pass, not to the first guard.
@@ -44,6 +46,7 @@ public sealed class RuntimeContext : IDisposable
     internal void BeginDataEvaluation(bool freshPoll = false)
     {
         Samples.ResampleReads = freshPoll;
+        _privateSources?.Clear();
         _evaluated ??= new(StringComparer.Ordinal);
         _evaluated.Clear();
     }
@@ -58,22 +61,90 @@ public sealed class RuntimeContext : IDisposable
     internal HashSet<string> ActiveSequences { get; } = new(StringComparer.Ordinal);
     // A port has one owner per invocation. Forks run independently, but the
     // next visit to that port in a loop resumes its own gates after the join.
-    private sealed class FlowScope
+    private sealed class FlowScope(int depth = 0, string? fork = null, FlowScope? parent = null)
     {
+        internal readonly int Depth = depth;
+        private int _width;
+
+        // Only connected ports can compete. The scope is reused across
+        // iterations; nested forks inherit their parent's parallel width.
+        internal int Width(GraphExecutionPlan plan)
+        {
+            if (_width != 0) return _width;
+            if (fork == null || plan.Index.GetNode(fork) is not { } split) return 1;
+            int connected = 0;
+            for (int i = 1; i <= split.ThreadOutputCount && connected < RandomStreams.MaxVariants; i++)
+                if (plan.Index.GetExecutionConnection(fork, MultiThreadNodeViewModel.ThreadOutputPinName(i)) != null)
+                    connected++;
+            return _width = Math.Clamp((parent?.Width(plan) ?? 1) * connected, 1, RandomStreams.MaxVariants);
+        }
+
         internal readonly Dictionary<string, FlowMemory> Gates = new(StringComparer.Ordinal);
         private Dictionary<(string Node, string Port), FlowScope>? _branches;
         internal FlowScope Branch(string node, string port)
         {
             _branches ??= [];
             if (!_branches.TryGetValue((node, port), out var branch))
-                _branches.Add((node, port), branch = new());
+                _branches.Add((node, port), branch = new(Depth + 1, node, this));
             return branch;
         }
     }
     private readonly FlowScope _flow;
+    private readonly FlowScope _invocation;
+    private readonly RuntimeContext? _forkParent;
+    private Dictionary<string, (int Depth, object? Reader)>? _privateSources;
+
+    private object SampleSource(string id) => _privateSources?.GetValueOrDefault(id).Reader ?? _invocation;
+
+    // Propagate provenance along resolved inputs, not the static graph: this
+    // includes reroutes and memoized expressions but excludes inactive Select
+    // inputs. Ancestor contexts are frozen until all their workers have joined.
+    private void TrackSource(GraphExecutionPlan plan, GraphRuntimeConnection wire)
+    {
+        if (_forkParent == null || plan.Index.GetNode(wire.SourceNodeId) is not { } node) return;
+        (int Depth, object? Reader) source = default;
+        if (node.NodeKind == NodeKind.GetVariable && node.Variable is { } variable)
+        {
+            for (var c = this; c._forkParent is { } parent; c = parent)
+                if (!c.Variables.SameValue(parent.Variables, variable))
+                {
+                    source = (c._flow.Depth, new RandomStreams.Source(c._flow,
+                        c.Variables.LastWriter(variable), variable.Name, variable.Scope == VariableScope.Script,
+                        c._flow.Width(plan)));
+                    break;
+                }
+        }
+        else if (node.NodeKind == NodeKind.Reroute || NodeTraits.IsPure(node.NodeKind))
+        {
+            source = _privateSources?.GetValueOrDefault(node.Id) ?? default;
+        }
+        else
+        {
+            string key = MakeKey(node.Id, wire.SourcePinName);
+            for (var c = this; c._forkParent is { } parent; c = parent)
+                if (c._forkWrites?.Contains(key) == true)
+                {
+                    // SET/step -> output is the same logical input as SET/step
+                    // -> GET. Other actions identify a typed output port, not
+                    // the worker that happened to resolve that port first.
+                    var origin = node.Variable is { } slot && wire.SourcePinName == "value"
+                        ? new RandomStreams.Source(c._flow, node.Id, slot.Name,
+                            slot.Scope == VariableScope.Script, c._flow.Width(plan))
+                        : new RandomStreams.Source(c._flow, node.Id, wire.SourcePinName, false,
+                            c._flow.Width(plan), node.NodeKind);
+                    source = (c._flow.Depth, origin);
+                    break;
+                }
+        }
+        if (source.Reader == null) return;
+        _privateSources ??= new(StringComparer.Ordinal);
+        if (!_privateSources.TryGetValue(wire.TargetNodeId, out var prior) || prior.Depth < source.Depth ||
+            (prior.Depth == source.Depth && source.Reader is RandomStreams.Source { OutputKind: not null }))
+            _privateSources[wire.TargetNodeId] = source;
+    }
     internal Dictionary<string, FlowMemory> FlowStates => _flow.Gates;
-    internal bool Returned { get; set; }
-    internal NodeKind? LoopSignal { get; set; }
+    internal FlowSignal Signal { get; set; }
+    internal string? ReturnBeforeNode { get; set; }
 
     // Only values produced in the body expire. Inputs evaluated before the loop
     // and the variable store belong to the enclosing execution context.
@@ -99,6 +170,25 @@ public sealed class RuntimeContext : IDisposable
             for (Origin? p = this; p != null; p = p.Parent)
                 if (p.Id == id && p.IsJoin == join) return true;
             return false;
+        }
+
+        // Only merged output metadata uses this union. The active call path
+        // retains its stack order. Equal outputs may be owned by distinct
+        // joins: revisiting either one must retire the value. Keep one copy
+        // of each (entry, kind), not a tree of previous worker snapshots.
+        internal static Origin? Union(Origin? previous, Origin? next)
+        {
+            if (previous == null) return next;
+            if (next == null || ReferenceEquals(previous, next) ||
+                previous.Id == next.Id && previous.IsJoin == next.IsJoin &&
+                ReferenceEquals(previous.Parent, next.Parent)) return previous;
+
+            var seen = new HashSet<(string Id, bool Join)>();
+            for (var p = previous; p != null; p = p.Parent)
+                seen.Add((p.Id, p.IsJoin));
+            for (var p = next; p != null; p = p.Parent)
+                if (seen.Add((p.Id, p.IsJoin))) previous = new Origin(p.Id, previous, p.IsJoin);
+            return previous;
         }
     }
     private Origin? _scope;
@@ -171,7 +261,14 @@ public sealed class RuntimeContext : IDisposable
             foreach (var (key, owner) in _owners)
             {
                 if (!owner.Includes(id, join)) continue;
-                _values.Remove(key);
+                // A re-entry may invalidate a dependent action without
+                // executing it again. A failed fork must not resurrect that
+                // stale action when it discards the worker's staged values.
+                if (_values.Remove(key) && BranchActions != null)
+                {
+                    int separator = key.LastIndexOf(':');
+                    if (separator > 0) BranchActions.Add(key[..separator]);
+                }
                 _owners.Remove(key);
             }
         }
@@ -356,7 +453,7 @@ public sealed class RuntimeContext : IDisposable
     internal RuntimeContext Fork(IReadOnlyDictionary<string, object> snapshot, string? node = null, string? port = null,
         ExecutionHolds? branchHolds = null)
     {
-        var fork = new RuntimeContext(_streams, node != null && port != null ? _flow.Branch(node, port) : new FlowScope())
+        var fork = new RuntimeContext(_streams, node != null && port != null ? _flow.Branch(node, port) : new FlowScope(), this)
         {
             PureNodeResolver = PureNodeResolver,
             Variables = Variables.Fork(),
@@ -404,7 +501,7 @@ public sealed class RuntimeContext : IDisposable
             foreach (var pair in _values)
             {
                 if (_forkWrites?.Contains(pair.Key) != true &&
-                    baseline.TryGetValue(pair.Key, out object? before) && SameOutput(before, pair.Value)) continue;
+                    baseline.TryGetValue(pair.Key, out object? before) && RuntimeValueIdentity.Same(before, pair.Value)) continue;
                 if (Transient(pair.Key)) continue;
                 changes[pair.Key] = pair.Value;
                 if (_owners.TryGetValue(pair.Key, out var owner)) changes.Owners[pair.Key] = owner;
@@ -416,17 +513,6 @@ public sealed class RuntimeContext : IDisposable
             return changes;
         }
     }
-
-    private static bool SameOutput(object? a, object? b) => (a, b) switch
-    {
-        _ when ReferenceEquals(a, b) => true,
-        (ArrayValue left, ArrayValue right) => left.SameItems(right),
-        (Point[] left, Point[] right) => left.AsSpan().SequenceEqual(right),
-        (System.Text.Json.JsonElement left, System.Text.Json.JsonElement right) =>
-            System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(left.GetRawText()),
-                System.Text.Json.Nodes.JsonNode.Parse(right.GetRawText())),
-        _ => Equals(a, b)
-    };
 
     internal bool TryMergeChanges(
         IReadOnlyDictionary<string, object> changes,
@@ -448,8 +534,8 @@ public sealed class RuntimeContext : IDisposable
                 bool removesValue = ReferenceEquals(pair.Value, RemovedValueMarker);
                 bool currentExists = _values.TryGetValue(pair.Key, out object? current);
                 bool baselineExists = baseline.TryGetValue(pair.Key, out object? before);
-                bool changedSinceFork = currentExists != baselineExists || (currentExists && !SameOutput(current, before));
-                bool matchesBranch = removesValue ? !currentExists : currentExists && SameOutput(current, pair.Value);
+                bool changedSinceFork = currentExists != baselineExists || (currentExists && !RuntimeValueIdentity.Same(current, before));
+                bool matchesBranch = removesValue ? !currentExists : currentExists && RuntimeValueIdentity.Same(current, pair.Value);
                 if ((changedSinceFork || _mergedKeys!.Contains(pair.Key)) && !matchesBranch)
                 {
                     conflictKey = pair.Key;
@@ -459,7 +545,7 @@ public sealed class RuntimeContext : IDisposable
 
             foreach (var pair in changes)
             {
-                _mergedKeys!.Add(pair.Key);
+                bool firstWriter = _mergedKeys!.Add(pair.Key);
                 if (ReferenceEquals(pair.Value, RemovedValueMarker))
                 {
                     _values.Remove(pair.Key);
@@ -467,7 +553,12 @@ public sealed class RuntimeContext : IDisposable
                 }
                 else
                 {
-                    Store(pair.Key, pair.Value, (changes as OutputMap)?.Owners.GetValueOrDefault(pair.Key) ?? _scope);
+                    // The first explicit write supersedes the baseline, even
+                    // when its value is identical. Only peers in this join
+                    // contribute additional origins.
+                    var owner = (changes as OutputMap)?.Owners.GetValueOrDefault(pair.Key) ?? _scope;
+                    if (!firstWriter) owner = Origin.Union(_owners.GetValueOrDefault(pair.Key), owner);
+                    Store(pair.Key, pair.Value, owner);
                     _iteration?.Writes.Add(pair.Key);
                 }
             }
@@ -559,6 +650,7 @@ public sealed class RuntimeContext : IDisposable
             try { value = ArrayValue.Require(connection.TargetPinKind, value); }
             catch (FormatException e) { throw new PureNodeEvaluationException(e.Message); }
         }
+        TrackSource(plan, connection);
         Observation?.Read(connection, value);
         return true;
     }
@@ -672,9 +764,9 @@ public sealed class RuntimeContext : IDisposable
     {
         null => "null",
         bool b => b ? "True" : "False",
-        Point p => $"({p.X}, {p.Y})",
+        Point p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({p.X}, {p.Y})"),
         Point[] points => System.Text.Json.JsonSerializer.Serialize(points.Select(p => new[] { p.X, p.Y })),
-        Rectangle r => $"{r.X},{r.Y},{r.Width},{r.Height}",
+        Rectangle r => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{r.X},{r.Y},{r.Width},{r.Height}"),
         Color c => $"#{c.R:X2}{c.G:X2}{c.B:X2}",
         DateTimeOffset t => t.ToString("O"),
         double d => NumberText.Float(d),

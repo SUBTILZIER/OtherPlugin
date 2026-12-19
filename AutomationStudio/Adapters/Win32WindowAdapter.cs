@@ -49,6 +49,7 @@ public sealed class Win32WindowAdapter : IWindowAdapter
             return new WindowSelectionResult(false, normalized, $"未找到进程窗口：{normalized}");
 
         IntPtr hwnd = process.MainWindowHandle;
+        RuntimeShutdownGate.ThrowIfShutdownStarted();
         ShowWindow(hwnd, SW_RESTORE);
         SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         bool foreground = SetForegroundWindow(hwnd);
@@ -56,33 +57,40 @@ public sealed class Win32WindowAdapter : IWindowAdapter
         return new WindowSelectionResult(foreground, normalized, message);
     }
 
-    public WindowSelectionResult WaitWindowByProcessName(string processName, int timeoutMs, int intervalMs, CancellationToken ct)
+    public WindowSelectionResult WaitWindowByProcessName(string processName, int timeoutMs, int intervalMs, CancellationToken ct) =>
+        PollWindow(processName, timeoutMs, intervalMs, ct, ProbeWindow);
+
+    internal static WindowSelectionResult PollWindow(string processName, int timeoutMs, int intervalMs,
+        CancellationToken ct, Func<string, WindowSelectionResult> probe)
     {
+        ct.ThrowIfCancellationRequested();
         string normalized = NormalizeProcessName(processName);
         if (string.IsNullOrWhiteSpace(normalized))
             return new WindowSelectionResult(false, string.Empty, "进程名为空。");
 
         timeoutMs = timeoutMs >= 0 ? timeoutMs : 5000;
         intervalMs = Math.Max(50, intervalMs);
-        long start = Environment.TickCount64;
+        var timer = new WaitDeadline(timeoutMs);
         int attempt = 0;
         Logger.Info($"等待窗口开始：{normalized}，超时={(timeoutMs == 0 ? "不超时" : timeoutMs + "ms")}，间隔={intervalMs}ms");
 
-        while (timeoutMs == 0 || Environment.TickCount64 - start <= timeoutMs)
+        while (!timer.Expired)
         {
             ct.ThrowIfCancellationRequested();
             attempt++;
-            var exists = WindowExists(normalized);
+            var exists = probe(normalized);
+            ct.ThrowIfCancellationRequested();
+            if (timer.Expired) break;
             if (exists.Success)
                 return exists with { Message = $"已等待到窗口：{exists.ProcessName}" };
 
-            long elapsedMs = Math.Max(0, Environment.TickCount64 - start);
-            Logger.Info($"等待窗口检查 #{attempt}：未找到 {normalized}，已等待={elapsedMs}ms");
-            long sleep = timeoutMs == 0 ? intervalMs : Math.Min(intervalMs, timeoutMs - elapsedMs);
+            Logger.Info($"等待窗口检查 #{attempt}：未找到 {normalized}，已等待={timer.ElapsedMilliseconds:F0}ms");
+            int sleep = timer.Slice(intervalMs);
             if (sleep <= 0) break;
-            CancellationWait.WaitOrThrow((int)sleep, ct);
+            CancellationWait.WaitOrThrow(sleep, ct);
         }
 
+        ct.ThrowIfCancellationRequested();
         return new WindowSelectionResult(false, normalized, $"等待窗口超时：{normalized}");
     }
 
@@ -96,7 +104,9 @@ public sealed class Win32WindowAdapter : IWindowAdapter
         if (process is null)
             return new WindowSelectionResult(false, normalized, $"未找到进程窗口：{normalized}");
 
-        bool ok = PostMessage(process.MainWindowHandle, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        IntPtr hwnd = process.MainWindowHandle;
+        RuntimeShutdownGate.ThrowIfShutdownStarted();
+        bool ok = PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         return new WindowSelectionResult(ok, normalized, ok ? $"已发送关闭窗口：{normalized}" : $"关闭窗口失败：{normalized}");
     }
 
@@ -106,6 +116,11 @@ public sealed class Win32WindowAdapter : IWindowAdapter
         if (string.IsNullOrWhiteSpace(normalized))
             return new WindowSelectionResult(false, string.Empty, "进程名为空。");
 
+        return ProbeWindow(normalized);
+    }
+
+    private static WindowSelectionResult ProbeWindow(string normalized)
+    {
         using Process? process = FindWindowProcess(normalized);
         bool exists = process is not null;
         return new WindowSelectionResult(exists, normalized, exists ? $"窗口存在：{normalized}" : $"窗口不存在：{normalized}");

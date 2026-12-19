@@ -348,6 +348,15 @@
                             <Trigger Property="Content" Value="热键冲突">
                                 <Setter Property="Foreground" Value="{DynamicResource LogErrorBrush}"/>
                             </Trigger>
+                            <Trigger Property="Content" Value="热键无效">
+                                <Setter Property="Foreground" Value="{DynamicResource LogErrorBrush}"/>
+                            </Trigger>
+                            <Trigger Property="Content" Value="图表错误">
+                                <Setter Property="Foreground" Value="{DynamicResource LogErrorBrush}"/>
+                            </Trigger>
+                            <Trigger Property="Content" Value="缺终止键">
+                                <Setter Property="Foreground" Value="{DynamicResource LogErrorBrush}"/>
+                            </Trigger>
                             <Trigger Property="Content" Value="未设热键">
                                 <Setter Property="Foreground" Value="{DynamicResource EditorMutedTextBrush}"/>
                             </Trigger>

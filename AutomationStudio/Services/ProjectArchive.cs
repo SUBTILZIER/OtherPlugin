@@ -10,7 +10,10 @@ internal sealed record ProjectManifest(string Format, string RootId, List<Conten
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<GraphLibraryItem> Graphs => Assets.SelectMany(a => a.EventGraphs.Concat(a.Functions));
-    public IEnumerable<ImageReference> References() => Graphs.SelectMany(g => GraphResources.Images(g.Graph));
+    // Review and writing must use exactly the same list, including defaults
+    // that become visible again when a user disconnects a manual image pin.
+    public IEnumerable<ImageReference> References() =>
+        Graphs.SelectMany(g => GraphResources.Images(g.Graph, includeWiredDefaults: true));
 }
 
 internal sealed record ImportedProject(ProjectManifest Manifest, Dictionary<string, byte[]> Images);
@@ -59,14 +62,14 @@ internal static class ProjectArchive
             model.IsScriptEnabled = false;
         }
         var manifest = new ProjectManifest(Format, script.Id, models);
-        Validate(manifest);
+        PrepareManifest(manifest);
         return manifest;
     }
 
     public static int Write(string path, ProjectManifest project, string directory)
     {
         var manifest = JsonSerializer.Deserialize<ProjectManifest>(JsonSerializer.SerializeToUtf8Bytes(project, Json), Json)!;
-        Validate(manifest);
+        PrepareManifest(manifest);
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var mapped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         long size = 0;
@@ -128,7 +131,7 @@ internal static class ProjectArchive
             throw new InvalidDataException("项目清单缺失或文件数量超限。");
         using var input = header.Open();
         var manifest = JsonSerializer.Deserialize<ProjectManifest>(ReadBounded(input, header.Length, MaxJson), Json);
-        Validate(manifest);
+        PrepareManifest(manifest);
         var images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         long size = 0;
         foreach (var item in zip.Entries)
@@ -147,7 +150,19 @@ internal static class ProjectArchive
             images.Add(uri, bytes);
             size += bytes.Length;
         }
-        var references = manifest!.References().Select(r => r.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToHashSet();
+        var references = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reference in manifest!.References())
+        {
+            if (string.IsNullOrWhiteSpace(reference.Path)) continue;
+            // Older projects did not package wired defaults. Never resolve a
+            // foreign local path against this computer when disconnecting a pin.
+            if (reference.WiredDefault && !images.ContainsKey(reference.Path))
+            {
+                reference.Replace("");
+                continue;
+            }
+            references.Add(reference.Path);
+        }
         if (!references.SetEquals(images.Keys)) throw new InvalidDataException("项目包含缺失、多余或外部引用的图片。");
         return new(manifest, images);
     }
@@ -185,7 +200,7 @@ internal static class ProjectArchive
         return cloned;
     }
 
-    private static void Validate(ProjectManifest? manifest)
+    private static void PrepareManifest(ProjectManifest? manifest)
     {
         if (manifest is not { Format: Format, Assets.Count: > 0 and <= 128 } ||
             manifest.Assets.Any(a => a is null || a.EventGraphs is null || a.Functions is null ||
@@ -210,6 +225,7 @@ internal static class ProjectArchive
                     !NodeDescriptorCatalog.TryFromTypeKey(n.NodeTypeKey, out var kind) ||
                     !NodeDescriptorCatalog.Get(kind).HasSerializer))
                 throw new InvalidDataException($"不支持的节点或重复编号：{item.Name}");
+            GraphResources.ClearInactiveProjectSources(item.Graph);
         }
     }
 

@@ -11,6 +11,8 @@ internal static partial class Program
 {
     private static void CheckHotkeyConflicts(MainWindow window)
     {
+        CheckSingleKeyModifiers(window);
+        CheckModelessTools(window);
         var lesson = Lessons.All.Single(l => l.Number == 7);
         window.OpenLesson(lesson, true);
         Idle(window);
@@ -75,9 +77,14 @@ internal static partial class Program
         Idle(window);
         var count = Visuals<TextBox>(summary).Single(x =>
             System.Windows.Automation.AutomationProperties.GetName(x) == "启动按下次数");
+        count.Text = "11";
+        Idle(window);
+        Require(b.RunEditError?.Contains("1～10") == true && Links().Length == 0 &&
+            Visuals<TextBlock>(summary).Any(t => t.Text.Contains("1～10")),
+            "An invalid repeat count must explain the range, not report a collision.");
         count.Text = "2";
         Idle(window);
-        Require(Links().Length == 0, "Single and double starts must coexist");
+        Require(b.RunEditError == null && Links().Length == 0, "Single and double starts must coexist");
         Record();
         foreach (var theme in new[] { AppThemeMode.Light, AppThemeMode.Dark })
         {
@@ -102,6 +109,85 @@ internal static partial class Program
         Idle(window);
         Require(Links().Length == 0 && window.Journal.Snapshot().Length == 0, "Stale collision or unexpected execution");
         Console.WriteLine("PASS immediate draft conflicts, press counts, stop exclusivity, both themes, inspector and modal jumps, clear");
+    }
+
+    private sealed class SimulatedTool : Window
+    {
+        internal void Enter() => OnActivated(EventArgs.Empty);
+        internal void Leave() => OnDeactivated(EventArgs.Empty);
+    }
+
+    // Simulate WPF activation and the queued logical presses only. Never
+    // activate a native window, register a listener or execute a script.
+    private static void CheckModelessTools(MainWindow host)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.NonPublic;
+        List<ScriptHotkeyTrigger> events = [];
+        using var service = new ScriptHotkeyService(host, events.Add, _ => false, () => true);
+        var sequence = (HotkeySequence)typeof(ScriptHotkeyService).GetField("_sequence", flags)!.GetValue(service)!;
+        var a = new ContentAssetViewModel { IsScriptEnabled = true, RunSettings = new()
+        {
+            StartHotkey = new() { Key = "F5" },
+            StopHotkey = new() { Key = "F6", PressCount = 2, TriggerWindowMs = 10000 }
+        } };
+        var b = new ContentAssetViewModel { IsScriptEnabled = true, RunSettings = new()
+            { StartHotkey = new() { Key = "Left", InputKind = ScriptHotkeyInputKind.Mouse } } };
+        sequence.Replace(ScriptHotkeyPlan.Build([a, b]).Bindings, s => s == a);
+        void Queue(ScriptHotkeySettings key) => typeof(ScriptHotkeyService).GetMethod("QueuePress", flags)!
+            .Invoke(service, [HotkeyAddress.Resolve(key)!.Value, Environment.TickCount64]);
+        var first = service.TrackTool(new SimulatedTool());
+        var next = service.TrackTool(new SimulatedTool());
+        Queue(a.RunSettings.StopHotkey);
+        Idle(host);
+        Queue(a.RunSettings.StartHotkey); // queued just before activation
+        first.Enter();
+        next.Enter();
+        first.Leave();
+        Queue(a.RunSettings.StartHotkey);
+        Queue(b.RunSettings.StartHotkey);
+        Queue(a.RunSettings.StopHotkey);
+        next.Leave();
+        Idle(host);
+        Require(events.Count == 1 && events[0] == new ScriptHotkeyTrigger(a, ScriptHotkeyAction.Stop),
+            "A tool activation must cancel starts, never an active script's stop gesture.");
+        Queue(a.RunSettings.StartHotkey);
+        Queue(b.RunSettings.StartHotkey);
+        Idle(host);
+        Require(events.Count == 3 && events[1].Asset == a && events[2].Asset == b,
+            "Start bindings did not resume outside the tool.");
+        first.Close();
+        next.Close();
+        Console.WriteLine("PASS modeless keyboard/mouse, queued starts, active stops and reactivation");
+    }
+
+    // Test the actual dispatch path without installing a hook, starting an
+    // automation or sending input to the operating system.
+    private static void CheckSingleKeyModifiers(MainWindow host)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.NonPublic;
+        foreach (bool foreground in new[] { true, false })
+        foreach (var mod in new[] { Key.None, Key.LeftCtrl, Key.RightCtrl, Key.LeftAlt, Key.LeftShift, Key.LWin })
+        {
+            var owner = new Window();
+            var seen = new List<ScriptHotkeyAction>();
+            using var service = new ScriptHotkeyService(owner, t => seen.Add(t.Action), _ => false, () => foreground);
+            var sequence = (HotkeySequence)typeof(ScriptHotkeyService).GetField("_sequence", flags)!.GetValue(service)!;
+            var asset = new ContentAssetViewModel { IsScriptEnabled = true, RunSettings = new()
+                { StartHotkey = new() { Key = "S" }, StopHotkey = new() { Key = "F9" } } };
+            sequence.Replace(ScriptHotkeyPlan.Build([asset]).Bindings, _ => true);
+            void Down(Key key) => typeof(ScriptHotkeyService).GetMethod("KeyDown", flags)!
+                .Invoke(service, [KeyInterop.VirtualKeyFromKey(key)]);
+            if (mod != Key.None) Down(mod);
+            Down(Key.S);
+            Down(Key.F9);
+            Idle(host);
+            Require(seen.Count == (mod == Key.None ? 2 : 1) && seen.Last() == ScriptHotkeyAction.Stop,
+                $"Wrong single-key handling: foreground={foreground}, modifier={mod}");
+            owner.Close();
+        }
+        Console.WriteLine("PASS foreground/background single-key starts, modified keys ignored, stop still active");
     }
 
     // Opt in to a brief registration over the isolated log-only lesson. No physical input is sent.

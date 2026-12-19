@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using AutomationStudioWpf.Adapters;
@@ -48,6 +47,8 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
 
     private static NodeExecutionResult ExecuteWaitImage(NodeExecutionRequest request, bool waitDisappear)
     {
+        var sourceMode = ImageSearchSources.Parse(request.Node.Text2);
+        if (!ImageSearchSources.IsValid(sourceMode)) return NodeExecutionResult.Fatal(ImageSearchSources.Error);
         request.Context.Remove(request.Node.Id, "center");
         string rawPath = ResolveString(request, "image_path", request.Node.Text, out bool missingInput);
         if (missingInput)
@@ -59,7 +60,6 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
         if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
             return WarnResult(request, $"图像节点：查找目标不存在：{imagePath}。继续执行。");
 
-        ImageSearchSourceMode sourceMode = ParseImageSourceMode(request.Node.Text2);
         string rawSourcePath = ResolveString(request, "source_image_path", request.Node.Text3, out bool missingSourceInput);
         if (sourceMode == ImageSearchSourceMode.ManualImage && missingSourceInput)
             return WarnResult(request, "图像节点：查找源输入已连接，但上游没有输出。继续执行。");
@@ -70,25 +70,29 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
 
         // Sample once per wait action, never on each polling attempt.
         var (timeoutMs, intervalMs) = ReadWaitInputs(request);
+        using var guard = timeoutMs == 0 ? request.Context.Holds.WatchWait(request.Node.Title) : null;
         int threshold = NumericEvaluator.ReadWhole(request.Plan, request.Node, request.Context, WaitInputs.Threshold,
             WaitInputs.ThresholdOrDefault(request.Node.Number3), 1, 100, round: true);
         Rectangle? region = ImageInputs.Region(request.Plan,request.Node,request.Context);
-        var clock = Stopwatch.StartNew();
+        // An image probe itself may take up to 30 seconds. In an unlimited
+        // wait do not leave an input down even for the initial external call.
+        guard?.Begin();
+        var clock = new WaitDeadline(timeoutMs);
         double bestScore = 0;
         int attempt = 0;
         string sourceLabel = sourceMode == ImageSearchSourceMode.RealtimeScreenshot ? "实时截屏" : sourcePath;
         Logger.Info($"等待图片开始：源={sourceLabel}，目标={imagePath}，超时={(timeoutMs == 0 ? "不超时" : timeoutMs + "ms")}，间隔={intervalMs}ms，阈值={threshold}%");
 
-        while (timeoutMs == 0 || clock.ElapsedMilliseconds < timeoutMs)
+        while (!clock.Expired)
         {
             request.CancellationToken.ThrowIfCancellationRequested();
             attempt++;
-            long remaining = timeoutMs == 0 ? 30000 : timeoutMs - (clock.ElapsedMilliseconds);
+            int remaining = clock.Slice(int.MaxValue);
             if (remaining <= 0) break;
             var match = RunFindImage(request, imagePath, sourceMode, sourcePath, threshold, region,
                 TimeSpan.FromMilliseconds(Math.Min(30000, remaining)));
             request.CancellationToken.ThrowIfCancellationRequested();
-            if (timeoutMs != 0 && (clock.ElapsedMilliseconds >= timeoutMs || match.TimedOut && remaining <= 30000)) break;
+            if (clock.Expired || match.TimedOut && remaining <= 30000) break;
             if (!match.ScriptSuccess)
             {
                 request.Context.Set(request.Node.Id, "result", false);
@@ -97,7 +101,7 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
             }
             bestScore = Math.Max(bestScore, match.Score);
 
-            double elapsedMs = Math.Round(clock.Elapsed.TotalMilliseconds, 3);
+            double elapsedMs = Math.Round(clock.ElapsedMilliseconds, 3);
             string checkState = waitDisappear
                 ? (match.Found ? "图片仍存在" : "图片已消失")
                 : (match.Found ? "图片已命中" : "图片未命中");
@@ -122,13 +126,13 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
                 return NodeExecutionResult.Ok("图像节点完成。");
             }
 
-            long sleep = timeoutMs == 0 ? intervalMs : Math.Min(intervalMs, timeoutMs - (clock.ElapsedMilliseconds));
+            int sleep = clock.Slice(intervalMs);
             if (sleep <= 0) break;
-            CancellationWait.WaitOrThrow((int)sleep, request.CancellationToken);
+            CancellationWait.WaitOrThrow(sleep, request.CancellationToken);
         }
 
         request.Context.Set(request.Node.Id, "result", false);
-        request.Context.Set(request.Node.Id, WaitInputs.Elapsed, Math.Round(clock.Elapsed.TotalMilliseconds, 3));
+        request.Context.Set(request.Node.Id, WaitInputs.Elapsed, Math.Round(clock.ElapsedMilliseconds, 3));
         string msg = waitDisappear ? "等待图片消失超时。" : "等待图片超时。";
         Logger.Warn($"{msg} 最高相似度：{bestScore:P1}，阈值：{threshold}%。继续执行。");
         return NodeExecutionResult.Warn(msg);
@@ -200,9 +204,14 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
             return WarnResult(request, "等待窗口：进程名输入已连接，但上游没有输出。继续执行。");
 
         var (timeout, interval) = ReadWaitInputs(request);
-        long began = Stopwatch.GetTimestamp();
+        using var guard = timeout == 0 ? request.Context.Holds.WatchWait(request.Node.Title) : null;
+        guard?.Begin();
+        var timer = new WaitDeadline(timeout);
         var result = request.Adapters.Window.WaitWindowByProcessName(processName, timeout, interval, request.CancellationToken);
-        request.Context.Set(request.Node.Id, WaitInputs.Elapsed, Math.Round(Stopwatch.GetElapsedTime(began).TotalMilliseconds, 3));
+        request.CancellationToken.ThrowIfCancellationRequested();
+        if (result.Success && timer.Expired)
+            result = new WindowSelectionResult(false, result.ProcessName, $"等待窗口超时：{processName}");
+        request.Context.Set(request.Node.Id, WaitInputs.Elapsed, Math.Round(timer.ElapsedMilliseconds, 3));
         SetWindowResult(request, result);
         return result.Success ? NodeExecutionResult.Ok(result.Message) : NodeExecutionResult.Warn(result.Message);
     }
@@ -283,7 +292,27 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
             return WarnResult(request, "弹窗提示：文本输入已连接，但上游没有输出。继续执行。");
 
         string title = string.IsNullOrWhiteSpace(request.Node.Text2) ? "自动化提示" : request.Node.Text2;
-        request.Adapters.Ui.ShowMessage(message, title);
+        var token = request.CancellationToken;
+        token.ThrowIfCancellationRequested();
+        using var wait = request.Context.Holds.WatchWait(request.Node.Title);
+        wait?.Begin();
+        // The UI lane is shared across scripts; this one is scoped to this
+        // invocation. Stop all sibling prompts before letting the next in.
+        var lane = request.Context.Holds.PromptLane;
+        lane.Wait(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var choice = request.Adapters.Ui.ShowMessage(message, title, token);
+            token.ThrowIfCancellationRequested();
+            if (choice != RuntimeMessageChoice.Confirmed)
+            {
+                // A normal failure could continue on a parallel recovery pin.
+                request.Context.Holds.CancelRun();
+                throw new OperationCanceledException("已停止本次运行。", token);
+            }
+        }
+        finally { lane.Release(); }
         request.Context.Set(request.Node.Id, "result", true);
         return NodeExecutionResult.Ok("弹窗提示完成。");
     }
@@ -363,11 +392,6 @@ public sealed class CommonNodeExecutor(NodeKind nodeKind) : INodeExecutor
 
     private static bool ParseBool(string? value) =>
         bool.TryParse(value, out bool result) && result;
-
-    private static ImageSearchSourceMode ParseImageSourceMode(string? value) =>
-        Enum.TryParse(value, true, out ImageSearchSourceMode mode)
-            ? mode
-            : ImageSearchSourceMode.RealtimeScreenshot;
 
     private static ImageMatchResult RunFindImage(
         NodeExecutionRequest request,

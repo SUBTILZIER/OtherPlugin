@@ -24,6 +24,7 @@ internal sealed class GraphExecutionIndex
     // A chain can re-enter through a merge, a ToDo jump, or a selected debug entry.
     private readonly HashSet<string> _joins = new(StringComparer.Ordinal);
     internal bool IsJoin(string id) => _joins.Contains(id);
+    internal bool HasJoins => _joins.Count != 0;
     internal bool CanReenter(string id) => _joins.Contains(id) || _firstNodeByKind.ContainsKey(NodeKind.ToDo);
     private readonly Dictionary<ConnectionKey, GraphRuntimeConnection> _inputByTarget = [];
     private readonly Dictionary<TypedConnectionKey, GraphRuntimeConnection> _inputByTargetAndSourceKind = [];
@@ -538,6 +539,13 @@ public sealed record GraphExecutionResult
     public bool Success => Status == GraphExecutionStatus.Completed;
 
     public bool ContinueExecution => Status != GraphExecutionStatus.FatalStop;
+
+    // Cleanup can fail after a stop has already been acknowledged. Preserve
+    // that distinction without matching localized diagnostic strings.
+    internal bool InputFailure { get; private init; }
+
+    internal static GraphExecutionResult InputFault(string message) =>
+        new(GraphExecutionStatus.FatalStop, message) { InputFailure = true };
 
     public static GraphExecutionResult Completed(string message) =>
         new(GraphExecutionStatus.Completed, message);

@@ -15,6 +15,27 @@ public partial class MainWindow
 {
     private sealed record TrashRow(Guid Id, string Title, string Info, string Details, bool Recoverable);
 
+    private bool _trashRefreshQueued;
+
+    // Store() runs before removing the live item. Refresh after the whole
+    // transaction, coalescing batch changes and keeping each dock's own filter.
+    private void QueueTrashRefresh()
+    {
+        if (_trashRefreshQueued || _isClosing) return;
+        _trashRefreshQueued = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _trashRefreshQueued = false;
+            if (_isClosing) return;
+            EachBank(() =>
+            {
+                if (!_showTrash || LibraryShelf.Visibility != Visibility.Visible) return;
+                ReloadTrash();
+                FilterShelf();
+            });
+        }, System.Windows.Threading.DispatcherPriority.DataBind);
+    }
+
     private void RefreshShelfVisibility() =>
         DemoShelfButton.Visibility = _appSettings.HideDemoFolder ? Visibility.Collapsed : Visibility.Visible;
 
@@ -223,7 +244,12 @@ public partial class MainWindow
         if (ShelfCards.Children.Count == 0)
             ShelfCards.Children.Add(ShelfText(term.Length > 0 ? "没有匹配项。" : "回收站为空。", "EditorMutedTextBrush"));
         ShelfScroll.ScrollToTop();
-        Dispatcher.InvokeAsync(SizeShelfCards, System.Windows.Threading.DispatcherPriority.Loaded);
+        var bank = Bank(Drawer.Assets);
+        Dispatcher.InvokeAsync(() =>
+        {
+            using var scope = InBank(bank);
+            SizeShelfCards();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void EmptyTrash_Click(object sender, RoutedEventArgs e) => PurgeTrash(null);
@@ -241,13 +267,12 @@ public partial class MainWindow
         {
             foreach (var target in targets)
             {
-                Trash.Purge(target.Id);
+                if (!Trash.Purge(target.Id)) continue;
                 _assetHistory.Forget(target.Id);
                 ForgetGraphDeletion(target.Id);
             }
         }
         catch (Exception ex) { AssetFailure(ex); }
-        ReloadTrash();
-        FilterShelf();
+        QueueTrashRefresh();
     }
 }

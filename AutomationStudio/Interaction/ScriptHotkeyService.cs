@@ -45,7 +45,8 @@ internal sealed class ScriptHotkeyService : IDisposable
     private IntPtr _mouseHook;
     private int _triggerSuspendCount;
     private long _inputEpoch;
-    private long _modalEpoch;
+    private long _startEpoch;
+    private Window? _activeTool;
     private bool _disposed;
 
     public ScriptHotkeyService(Window owner, Action<ScriptHotkeyTrigger> onTrigger, Func<Key, bool>? localCommand = null,
@@ -62,18 +63,41 @@ internal sealed class ScriptHotkeyService : IDisposable
             Interval = TimeSpan.FromMilliseconds(80),
         };
         _flushTimer.Tick += (_, _) => FlushReadyPresses();
-        ComponentDispatcher.EnterThreadModal += EnterModal;
+        ComponentDispatcher.EnterThreadModal += CancelQueuedStarts;
     }
 
     // Owner dialogs have their own shortcuts. A key used to edit a shortcut
     // must not also start a script, even if the dialog closes before dispatch.
     // Stop commands for already running scripts remain available.
-    private void EnterModal(object? sender, EventArgs args)
+    private void CancelQueuedStarts(object? sender, EventArgs args)
     {
-        _modalEpoch++;
+        _startEpoch++;
         _sequence.CancelStarts();
         if (!_sequence.HasPending) _flushTimer.Stop();
     }
+
+    // Modeless tools do not enter ComponentDispatcher's modal loop. Treat
+    // their active lifetime like a dialog, not like the canvas or an external
+    // program. A queued tap must not leak across a brief activation either.
+    internal T TrackTool<T>(T tool) where T : Window
+    {
+        tool.Activated += (_, _) =>
+        {
+            if (_disposed) return;
+            _activeTool = tool;
+            CancelQueuedStarts(tool, EventArgs.Empty);
+        };
+        tool.Deactivated += Leave;
+        tool.Closed += Leave;
+        return tool;
+
+        void Leave(object? sender, EventArgs args)
+        {
+            if (ReferenceEquals(_activeTool, tool)) _activeTool = null;
+        }
+    }
+
+    private bool SuppressStarts => _activeTool != null || ComponentDispatcher.IsThreadModal;
 
     public ScriptHotkeyRefreshResult Refresh(
         IEnumerable<ContentAssetViewModel> assets,
@@ -123,7 +147,7 @@ internal sealed class ScriptHotkeyService : IDisposable
 
     public void Dispose()
     {
-        ComponentDispatcher.EnterThreadModal -= EnterModal;
+        ComponentDispatcher.EnterThreadModal -= CancelQueuedStarts;
         if (_disposed)
             return;
 
@@ -145,32 +169,33 @@ internal sealed class ScriptHotkeyService : IDisposable
         if (_disposed || _triggerSuspendCount != 0 || _keyboardHook == IntPtr.Zero) return false;
         if (_claimedStops.Contains(KeyInterop.VirtualKeyFromKey(key))) return true;
         var address = new HotkeyAddress(ScriptHotkeyInputKind.Keyboard, key.ToString());
-        if (!_sequence.IsStart(address)) return _sequence.Handles(address);
-        return !debugging && modifiers == ModifierKeys.None && !ComponentDispatcher.IsThreadModal &&
+        if (!_sequence.IsStart(address)) return _sequence.Handles(address, Environment.TickCount64);
+        return !debugging && modifiers == ModifierKeys.None && !SuppressStarts &&
             _localCommand?.Invoke(key) != true;
     }
 
     internal bool IsListeningForStart(ContentAssetViewModel saved) => !_disposed && _sequence.HasStart(saved);
 
-    private void QueuePress(HotkeyAddress key)
+    private void QueuePress(HotkeyAddress key, long now)
     {
         if (_triggerSuspendCount > 0 || !_sequence.HasKey(key)) return;
         bool start = _sequence.IsStart(key);
-        if (start && ComponentDispatcher.IsThreadModal) return;
-        long modal = _modalEpoch;
-        long now = Environment.TickCount64;
+        if (start && SuppressStarts) return;
+        long epoch = _startEpoch;
         PostToOwner(() =>
         {
-            if (_triggerSuspendCount > 0 || start && (modal != _modalEpoch || ComponentDispatcher.IsThreadModal)) return;
+            if (_triggerSuspendCount > 0 || start && (epoch != _startEpoch || SuppressStarts)) return;
             _sequence.Press(key, now);
             if (!_disposed && _sequence.HasPending && !_flushTimer.IsEnabled) _flushTimer.Start();
         });
     }
 
-    // A letter bound to a script must not turn editor commands (e.g. Ctrl+S)
-    // into script starts. A stop always wins, even with a modifier held.
+    // A single-key start is not a combination, even in another program.
+    // A stop always wins, including while modifiers are held.
+    private static readonly int[] ModifierKeysVk = [0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5];
+
     private bool AnotherModifierDown(int vk) =>
-        _pressedKeys.Count > 1 && _pressedKeys.Any(k => k != vk && k is
+        _pressedKeys.Any(k => k != vk && k is
             0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5);
 
     private void KeyDown(int vk)
@@ -179,10 +204,12 @@ internal sealed class ScriptHotkeyService : IDisposable
         var key = KeyInterop.KeyFromVirtualKey(vk);
         var address = new HotkeyAddress(ScriptHotkeyInputKind.Keyboard, key.ToString());
         // Decide before posting: the local command can close the asset page.
-        if (_sequence.IsStart(address) && (_owner.IsActive || _detachedActive?.Invoke() == true) &&
-            (AnotherModifierDown(vk) || _localCommand?.Invoke(key) == true)) return;
-        if (!_sequence.IsStart(address) && _sequence.Handles(address)) _claimedStops.Add(vk);
-        QueuePress(address);
+        bool start = _sequence.IsStart(address);
+        if (start && (AnotherModifierDown(vk) ||
+            ((_owner.IsActive || _detachedActive?.Invoke() == true) && _localCommand?.Invoke(key) == true))) return;
+        long now = Environment.TickCount64;
+        if (!start && _sequence.Handles(address, now)) _claimedStops.Add(vk);
+        QueuePress(address, now);
     }
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -231,7 +258,14 @@ internal sealed class ScriptHotkeyService : IDisposable
                     WM_MOUSEWHEEL => (short)(info.mouseData >> 16) > 0 ? "WheelForward" : "WheelBackward",
                     _ => null,
                 };
-                if (key is not null) QueuePress(new HotkeyAddress(ScriptHotkeyInputKind.Mouse, key));
+                if (key is not null)
+                {
+                    var address = new HotkeyAddress(ScriptHotkeyInputKind.Mouse, key);
+                    // A mouse-only binding does not require a keyboard hook.
+                    if (!_sequence.IsStart(address) || !(_keyboardHook != IntPtr.Zero
+                        ? AnotherModifierDown(0) : ModifierKeysVk.Any(Down)))
+                        QueuePress(address, Environment.TickCount64);
+                }
             }
         }
         catch (Exception ex)
@@ -284,6 +318,10 @@ internal sealed class ScriptHotkeyService : IDisposable
             _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, moduleHandle, 0);
             if (_keyboardHook == IntPtr.Zero)
                 keyboardError = Marshal.GetLastWin32Error();
+            else
+                // A modifier may already be held when the first script is enabled.
+                foreach (int modifier in ModifierKeysVk)
+                    if (Down(modifier)) _pressedKeys.Add(modifier);
         }
 
         int mouseError = 0;
@@ -423,6 +461,11 @@ internal sealed class ScriptHotkeyService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    private static bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vk);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);

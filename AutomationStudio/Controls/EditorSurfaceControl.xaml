@@ -2258,8 +2258,9 @@
                                             Click="BrowseStartProgramPath_Click" />
                                 </Grid>
 
-                                <TextBlock Text="待响应时长 (ms)" Foreground="{DynamicResource EditorTextBrush}" />
-                                <TextBox x:Name="StartProgramWaitTimeoutTextBox" Margin="0,4,0,10" TextChanged="InspectorField_TextChanged" />
+                                <TextBlock Text="待响应时长 (ms) · 0 使用默认 60000" Foreground="{DynamicResource EditorTextBrush}" />
+                                <TextBox x:Name="StartProgramWaitTimeoutTextBox" Margin="0,4,0,10" TextChanged="InspectorField_TextChanged"
+                                         ToolTip="启动后检查进程状态。等待期间不会独占键鼠；该参数不限制操作系统显示确认窗口的时间。" />
 
                                 <TextBlock Text="失败后操作" Foreground="{DynamicResource EditorTextBrush}" />
                                 <ComboBox x:Name="StartProgramFailureActionComboBox" Margin="0,4,0,10" SelectionChanged="InspectorField_SelectionChanged">
@@ -2267,8 +2268,9 @@
                                     <ComboBoxItem Content="尝试重启" Tag="Retry" />
                                 </ComboBox>
 
-                                <TextBlock x:Name="StartProgramRetryCountLabel" Text="重启次数" Foreground="{DynamicResource EditorTextBrush}" />
-                                <TextBox x:Name="StartProgramRetryCountTextBox" Margin="0,4,0,12" TextChanged="InspectorField_TextChanged" />
+                                <TextBlock x:Name="StartProgramRetryCountLabel" Text="重启次数 · 0 不重试" Foreground="{DynamicResource EditorTextBrush}" />
+                                <TextBox x:Name="StartProgramRetryCountTextBox" Margin="0,4,0,12" TextChanged="InspectorField_TextChanged"
+                                         ToolTip="仅在选择「尝试重启」且确认启动失败后重试。正常退出或无法判断状态时不会重复启动。" />
                             </StackPanel>
 
                             <StackPanel x:Name="PrintLogInspectorPanel" Style="{StaticResource EditorInspectorPanelSectionStyle}" Visibility="Collapsed" Margin="0,0,0,12">

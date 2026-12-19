@@ -1,5 +1,6 @@
 using AutomationStudioWpf.Graph;
 using System.Drawing;
+using System.Numerics;
 
 namespace AutomationStudioWpf.Runtime;
 
@@ -67,26 +68,46 @@ internal static partial class ValueToolEvaluator
             return checked((int)value);
         }
 
-        // Compensated sum. If the intermediate sum overflows, normalize by
-        // the largest magnitude first (mean of two MaxValues is still finite).
-        double Total(double scale)
+        // Stay on the usual compensated path unless intermediate overflow
+        // occurs. Scaling by the largest magnitude can erase the entire
+        // residual when the large terms cancel.
+        double total = 0, compensation = 0;
+        for (int i = 0; i < data.Count; i++)
         {
-            double total = 0, compensation = 0;
-            for (int i = 0; i < data.Count; i++)
-            {
-                double x = (double)data[i] / scale;
-                double next = total + x;
-                compensation += Math.Abs(total) >= Math.Abs(x) ? (total - next) + x : (x - next) + total;
-                total = next;
-            }
-            return total + compensation;
+            double x = (double)data[i];
+            double next = total + x;
+            compensation += Math.Abs(total) >= Math.Abs(x) ? (total - next) + x : (x - next) + total;
+            total = next;
         }
-        double result = Total(1);
+        double result = total + compensation;
         if (double.IsFinite(result)) return average ? result / data.Count : result;
-        double largest = 0;
-        for (int i = 0; i < data.Count; i++) largest = Math.Max(largest, Math.Abs((double)data[i]));
-        result = Total(largest) / (average ? data.Count : 1) * largest;
+        result = WideTotal(data, average ? data.Count : 1);
         if (!double.IsFinite(result)) throw new FormatException("数组求和结果超出浮点范围。");
         return result;
+    }
+
+    // Every finite double is an integer multiple of 2^-1074. At most 4096
+    // values need at most 2110 magnitude bits, regardless of literal spelling.
+    private static double WideTotal(ArrayValue data, int divisor)
+    {
+        BigInteger units = BigInteger.Zero;
+        for (int i = 0; i < data.Count; i++)
+        {
+            long bits = BitConverter.DoubleToInt64Bits((double)data[i]);
+            int exponent = (int)((bits >> 52) & 0x7ff);
+            long significand = bits & ((1L << 52) - 1);
+            if (exponent != 0) significand |= 1L << 52;
+            units += new BigInteger(bits < 0 ? -significand : significand) << Math.Max(0, exponent - 1);
+        }
+
+        // Divide and round once, including subnormals and exact half-way ties.
+        var magnitude = BigInteger.Abs(units);
+        int shift = Math.Max(0, (int)(magnitude / divisor).GetBitLength() - 53);
+        BigInteger quantum = (BigInteger)divisor << shift;
+        var rounded = BigInteger.DivRem(magnitude, quantum, out var remainder);
+        int cmp = (remainder << 1).CompareTo(quantum);
+        if (cmp > 0 || cmp == 0 && !rounded.IsEven) rounded++;
+        double result = Math.ScaleB((double)rounded, shift - 1074);
+        return units.Sign < 0 ? -result : result;
     }
 }

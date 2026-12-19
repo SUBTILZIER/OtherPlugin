@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace AutomationStudioWpf.Interaction;
 
@@ -17,7 +18,16 @@ public static class ThemedDialog
     }
 
     public static MessageBoxResult ShowCustom(Window? owner, string message, string title, MessageBoxImage image, params ThemedDialogButton[] buttons)
+        => ShowCore(owner, message, title, image, buttons, CancellationToken.None);
+
+    internal static MessageBoxResult ShowRuntime(Window owner, string message, string title, CancellationToken token)
+        => ShowCore(owner, message, title, MessageBoxImage.None,
+            [new("停止本次", MessageBoxResult.Cancel), new("确定", MessageBoxResult.OK, true)], token, runtime: true);
+
+    private static MessageBoxResult ShowCore(Window? owner, string message, string title, MessageBoxImage image,
+        ThemedDialogButton[] buttons, CancellationToken token, bool runtime = false)
     {
+        token.ThrowIfCancellationRequested();
         if (buttons.Length == 0)
             buttons = [new ThemedDialogButton("确定", MessageBoxResult.OK, true)];
 
@@ -77,6 +87,28 @@ public static class ThemedDialog
         };
         symbol.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, accent);
         titleRow.Children.Add(symbol);
+        if (runtime)
+        {
+            // The owner is disabled while modal. Only an explicit OK should
+            // proceed: Escape, title close and Alt+F4 all keep the Cancel result.
+            var close = new System.Windows.Controls.Button
+            {
+                Content = "×", FontSize = 18, MinWidth = 28, MinHeight = 28,
+                Margin = new Thickness(12, 0, 0, 0), Padding = new Thickness(0),
+                ToolTip = "停止本次运行（Esc）"
+            };
+            close.SetResourceReference(FrameworkElement.StyleProperty, "PlainAction");
+            System.Windows.Automation.AutomationProperties.SetName(close, "关闭并停止本次运行");
+            DockPanel.SetDock(close, Dock.Right);
+            titleRow.Children.Add(close);
+            close.Click += (_, _) => window.Close();
+            window.PreviewKeyDown += (_, args) =>
+            {
+                if (args.Key != Key.Escape) return;
+                args.Handled = true;
+                window.Close();
+            };
+        }
         var titleText = new TextBlock
         {
             Text = title, TextWrapping = TextWrapping.Wrap,
@@ -119,6 +151,11 @@ public static class ThemedDialog
                 Margin = new Thickness(6, 4, 0, 0), IsDefault = item.IsPrimary, IsCancel = item.Result == MessageBoxResult.Cancel,
             };
             if (item.IsPrimary) button.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryAction");
+            if (runtime && item.Result == MessageBoxResult.Cancel)
+            {
+                button.ToolTip = "停止本次运行及其并行分支，不影响其他脚本";
+                button.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "LogErrorBrush");
+            }
             button.Click += (_, _) =>
             {
                 result = item.Result;
@@ -132,10 +169,34 @@ public static class ThemedDialog
         window.Content = root;
         window.Loaded += (_, _) =>
         {
+            if (token.IsCancellationRequested)
+            {
+                CloseOnDispatcher(window);
+                return;
+            }
             buttonPanel.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault(button => button.IsDefault)?.Focus();
         };
+        // The registration belongs to this window, not the active editor or
+        // the currently focused application dialog. Never block Cancel() on UI.
+        using var stop = token.UnsafeRegister(static state => CloseOnDispatcher((Window)state!), window);
+        if (token.IsCancellationRequested)
+        {
+            window.Close();
+            token.ThrowIfCancellationRequested();
+        }
         window.ShowDialog();
+        token.ThrowIfCancellationRequested();
         return result;
+    }
+
+    private static void CloseOnDispatcher(Window dialog)
+    {
+        var dispatcher = dialog.Dispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+        dispatcher.InvokeAsync(() =>
+        {
+            if (dialog.IsVisible) dialog.Close();
+        }, DispatcherPriority.Send);
     }
 
     private static ThemedDialogButton[] BuildButtons(MessageBoxButton buttons) => buttons switch

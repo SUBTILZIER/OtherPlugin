@@ -20,9 +20,10 @@ public sealed class StartProgramNodeExecutor : INodeExecutor
             return NodeExecutionResult.Warn("启动程序未执行：程序路径为空。");
         }
 
-        int waitTimeoutMs = node.WaitTimeoutMs > 0 ? node.WaitTimeoutMs : 60000;
-        int retryCount = node.RetryCount > 0 ? node.RetryCount : 3;
-        var result = request.Adapters.Process.StartProgram(programPath, waitTimeoutMs, node.FailureAction, retryCount, request.CancellationToken);
+        int waitTimeoutMs = node.WaitTimeoutMs > 0 ? node.WaitTimeoutMs : StartProgramNodeViewModel.DefaultTimeoutMs;
+        var result = request.Adapters.Process.StartProgram(programPath, waitTimeoutMs, node.FailureAction,
+            Math.Max(0, node.RetryCount), request.CancellationToken, request.Gesture);
+        request.CancellationToken.ThrowIfCancellationRequested();
         request.Context.Set(node.Id, "result", result.Success);
         request.Context.Set(node.Id, "process_name", result.ProcessName);
 

@@ -8,7 +8,7 @@ public partial class MainWindow
 {
     private readonly AssetHistory _assetHistory = new();
     private AssetRecovery? _trash;
-    private AssetRecovery Trash => _trash ??= new AssetRecovery(_graphLibraryService.LibraryPath);
+    private AssetRecovery Trash => _trash ??= new AssetRecovery(_graphLibraryService.LibraryPath, QueueTrashRefresh);
 
     private void RefreshAssetUndo() => EachBank(RefreshBankUndo);
 
@@ -74,7 +74,7 @@ public partial class MainWindow
             child.ParentFolderId = parent.Id;
             child.IsDirty = true;
         }
-        Trash.MarkRestored(id);
+        Trash.MarkRestored(batch);
         return rows;
     }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using AutomationStudioWpf.Adapters;
 using AutomationStudioWpf.Logging;
+using AutomationStudioWpf.Runtime;
 
 namespace AutomationStudioWpf.Services;
 
@@ -59,7 +60,11 @@ internal sealed class PythonEnvironmentService : IDisposable
 
     public async Task<bool> EnsureReadyAsync(IProgress<string> progress, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        ThrowIfProcessStartBlocked();
         var (result, _) = await GetEnvironmentResultAsync(progress, ct);
+        ct.ThrowIfCancellationRequested();
+        ThrowIfProcessStartBlocked();
         if (result.IsAvailable) return true;
 
         if (result.BundledRuntimeExpected)
@@ -111,9 +116,16 @@ internal sealed class PythonEnvironmentService : IDisposable
         }
     }
 
-    internal OwnedProcessHandle StartOwnedProcess(ProcessStartInfo startInfo, string purpose)
+    internal OwnedProcessHandle StartOwnedProcess(ProcessStartInfo startInfo, string purpose,
+        WaitDeadline deadline, CancellationToken ct)
     {
-        ThrowIfProcessStartBlocked();
+        void Check()
+        {
+            ct.ThrowIfCancellationRequested();
+            ThrowIfProcessStartBlocked();
+            if (deadline.Expired) throw new TimeoutException("启动识别进程超时。");
+        }
+        Check();
         ConfigureIsolatedPythonStartInfo(startInfo);
         OwnedProcessHandle owned = OwnedProcessHandle.Launch(startInfo);
         IDisposable? registration = null;
@@ -122,6 +134,9 @@ internal sealed class PythonEnvironmentService : IDisposable
             registration = RegisterProcess(owned.Process, purpose);
             owned.AttachRegistration(registration);
             registration = null;
+            // Creation is suspended. Do not start work if queuing, process
+            // creation or Job registration consumed the remaining budget.
+            Check();
             owned.Resume();
             return owned;
         }
@@ -281,6 +296,8 @@ internal sealed class PythonEnvironmentService : IDisposable
 
             progress.Report("正在检查 Python 环境...");
             PythonEnvironmentResult checkedResult = await Task.Run(() => CheckEnvironment(ct), ct);
+            ct.ThrowIfCancellationRequested();
+            ThrowIfProcessStartBlocked();
             lock (_cacheGate)
             {
                 if (checkedResult.IsAvailable)
@@ -451,28 +468,28 @@ internal sealed class PythonEnvironmentService : IDisposable
 
         try
         {
-            using OwnedProcessHandle owned = StartOwnedProcess(startInfo, "Python path lookup");
+            var deadline = new WaitDeadline(5000);
+            using OwnedProcessHandle owned = StartOwnedProcess(startInfo, "Python path lookup", deadline, ct);
             Task<string> outputTask = owned.StandardOutput!.ReadToEndAsync();
             Task<string> errorTask = owned.StandardError!.ReadToEndAsync();
-            while (!owned.Process.WaitForExit(100))
+            try
             {
-                if (ct.IsCancellationRequested)
+                if (!deadline.WaitFor(owned.Process.WaitForExit, ct, 100) ||
+                    !TryDrainOutput(outputTask, errorTask, deadline, ct, out string output, out _))
                 {
                     TerminateProcess(owned.Process);
-                    ct.ThrowIfCancellationRequested();
+                    return [];
                 }
-            }
 
-            if (owned.Process.ExitCode != 0)
-                return [];
-            if (!TryDrainOutput(outputTask, errorTask, TimeSpan.FromSeconds(2), out string output, out _))
+                return owned.Process.ExitCode == 0
+                    ? output.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    : [];
+            }
+            catch
             {
                 TerminateProcess(owned.Process);
-                return [];
+                throw;
             }
-
-            return output
-                .Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         }
         catch (OperationCanceledException)
         {
@@ -505,23 +522,14 @@ internal sealed class PythonEnvironmentService : IDisposable
 
         try
         {
+            var deadline = new WaitDeadline(timeout);
             owned = StartOwnedProcess(
                 startInfo,
-                $"Python 环境探测：{Path.GetFileName(executable)} {string.Join(' ', arguments)}");
-            long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
-            while (!owned.Process.WaitForExit(100))
+                $"Python 环境探测：{Path.GetFileName(executable)} {string.Join(' ', arguments)}", deadline, ct);
+            if (!deadline.WaitFor(owned.Process.WaitForExit, ct, 100))
             {
-                if (ct.IsCancellationRequested)
-                {
-                    TerminateProcess(owned.Process);
-                    ct.ThrowIfCancellationRequested();
-                }
-
-                if (Environment.TickCount64 >= deadline)
-                {
-                    TerminateProcess(owned.Process);
-                    return false;
-                }
+                TerminateProcess(owned.Process);
+                return false;
             }
 
             return owned.Process.ExitCode == 0;
@@ -544,10 +552,11 @@ internal sealed class PythonEnvironmentService : IDisposable
         }
     }
 
-    private static bool TryDrainOutput(
+    internal static bool TryDrainOutput(
         Task<string> outputTask,
         Task<string> errorTask,
-        TimeSpan timeout,
+        WaitDeadline deadline,
+        CancellationToken ct,
         out string output,
         out string error)
     {
@@ -555,14 +564,21 @@ internal sealed class PythonEnvironmentService : IDisposable
         error = string.Empty;
         try
         {
-            if (!Task.WaitAll([outputTask, errorTask], timeout))
+            // Both pipes share the original request budget and a 2s drain
+            // ceiling. Neither a late EOF nor a late exit counts as success.
+            ct.ThrowIfCancellationRequested();
+            int remaining = deadline.Slice(2000);
+            if (remaining <= 0) return false;
+            var drain = new WaitDeadline(remaining);
+            Task[] streams = [outputTask, errorTask];
+            if (!drain.WaitFor(ms => Task.WaitAll(streams, ms, ct), ct) || deadline.Expired)
                 return false;
 
             output = outputTask.Result;
             error = errorTask.Result;
             return true;
         }
-        catch
+        catch (AggregateException)
         {
             return false;
         }

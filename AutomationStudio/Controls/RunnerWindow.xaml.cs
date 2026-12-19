@@ -236,6 +236,6 @@ public partial class RunnerWindow : Window
     {
         try { _cancel?.Cancel(); } catch (ObjectDisposedException) { }
         _python.TerminateAllProcessesImmediately();
-        _executor.ReleaseAllInputs();
+        _executor.ReleaseInputsForShutdown();
     }
 }

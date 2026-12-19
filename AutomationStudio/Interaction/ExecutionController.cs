@@ -108,7 +108,7 @@ public sealed class ExecutionController
                 await _owner.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle, ct);
             _setStatus("执行开始...");
             var result = await Task.Run(() => _runtimeExecutor.Execute(plan, baseDirectory, assetLibrary, ct, debug), ct);
-            ct.ThrowIfCancellationRequested();
+            if (!result.InputFailure) ct.ThrowIfCancellationRequested();
             _setStatus(result.Message);
         }
         catch (OperationCanceledException)
@@ -170,7 +170,7 @@ public sealed class ExecutionController
         ExecutionStateChanged?.Invoke(false);
     }
 
-    public void ReleaseAllInputs() => _runtimeExecutor.ReleaseAllInputs();
+    public void ReleaseAllInputs() => _runtimeExecutor.ReleaseInputsForShutdown();
 
     public Action<bool>? ExecutionStateChanged;
     public bool IsManualDebugRunning => _executionCts is not null;

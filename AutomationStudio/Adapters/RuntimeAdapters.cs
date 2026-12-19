@@ -52,11 +52,21 @@ public sealed class RuntimeAdapters
 
     public IRuntimeUiAdapter Ui { get; }
 
-    internal IDisposable BeginExecutionInputScope()
+    internal bool TracksDeviceState => Keyboard is IInputRecovery || Mouse is IInputRecovery;
+
+    // A failed mouse-up also affects the next keyboard gesture (and vice
+    // versa). Repair both devices before granting a new physical gesture.
+    internal void RecoverPendingReleases()
+    {
+        try { (Keyboard as IInputRecovery)?.RecoverPendingReleases(); }
+        finally { (Mouse as IInputRecovery)?.RecoverPendingReleases(); }
+    }
+
+    internal IDisposable BeginExecutionInputScope(CancellationToken token, Runtime.ExecutionHolds holds)
     {
         RuntimeShutdownGate.ThrowIfShutdownStarted();
         Guid executionId = Guid.NewGuid();
-        IDisposable ambientScope = RuntimeExecutionInputContext.Enter(executionId);
+        IDisposable ambientScope = RuntimeExecutionInputContext.Enter(executionId, token, holds);
         return new ExecutionInputScope(executionId, ambientScope, Keyboard, Mouse);
     }
 

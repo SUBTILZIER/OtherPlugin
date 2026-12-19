@@ -2,6 +2,7 @@
 param(
     [string]$ManifestPath,
     [string]$CacheDirectory,
+    [switch]$Offline,
     [Parameter(Mandatory = $true)]
     [string]$OutputDirectory
 )
@@ -33,6 +34,8 @@ function Get-Artifact($Artifact) {
     if (Assert-Artifact $target $Artifact.sha256) {
         return $target
     }
+
+    if ($Offline) { throw "Offline: missing or mismatched cache file: $target" }
 
     if (Test-Path -LiteralPath $target) {
         Remove-Item -LiteralPath $target -Force

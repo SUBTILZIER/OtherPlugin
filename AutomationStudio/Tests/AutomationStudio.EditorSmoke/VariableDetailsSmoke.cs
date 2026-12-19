@@ -7,6 +7,7 @@ using AutomationStudioWpf;
 using AutomationStudioWpf.Controls;
 using AutomationStudioWpf.Graph;
 using AutomationStudioWpf.Help;
+using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
 
 internal static partial class Program
@@ -280,6 +281,22 @@ internal static partial class Program
         Require(ctx.ActiveAssetController?.ActiveItem == function && session.Nodes.OfType<VariableNodeViewModel>().Single().IsSelected,
             "Cross graph reference location failed");
         Console.WriteLine("PASS shared variable read-only, jump to owner, cross-graph reference protection and backlink");
+
+        // Simulate an older GET fallback in a detached plan; do not start
+        // the image matcher or edit the graph that the undo tests exercise.
+        var preview = view.PreviewPlan();
+        var stale = preview.Nodes.Single(n => n.NodeKind == NodeKind.GetVariable) with
+        {
+            Variable = sharedNow with { Literal = "74" }
+        };
+        var find = GraphRuntimeNode.ForFindImage("image", "找图", "", "", ImageSearchSourceMode.ManualImage,
+            80, false, 0, 0, 0, 0);
+        var sample = new GraphExecutionPlan([stale, find],
+            [new(stale.Id, "value", PinKind.Integer, find.Id, AutomationStudioWpf.GraphCore.WaitInputs.Threshold, PinKind.Float)])
+            { Variables = preview.Variables };
+        Require(GraphRuntimeExecutor.PreviewImageInputs(sample, find.Id, default).SimilarityThresholdPercent == 17,
+            "Image preview used a stale GET instead of the script declaration.");
+        Console.WriteLine("PASS function image preview: live script threshold 17, not stale 74");
 
         void OpenRow(ListBox list, GraphListItemViewModel item)
         {

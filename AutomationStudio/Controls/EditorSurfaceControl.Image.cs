@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows.Controls;
 using AutomationStudioWpf.Runtime;
 using AutomationStudioWpf.Services;
@@ -177,10 +178,11 @@ public partial class EditorSurfaceControl
             valid = true;
         }
         bool manual = FindImageSourceModeComboBox.SelectedIndex == 0;
+        bool validSource = FindImageSourceModeComboBox.SelectedIndex is 0 or 1;
         string target = FindImagePathTextBox.Text.Trim();
         CaptureTemplateButton.Content = string.IsNullOrWhiteSpace(target) ? "屏幕框选" : "重新框选";
         CaptureRegionButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
-        bool ready = !provided && valid && ValidImageRegion() && target.Length > 0 &&
+        bool ready = validSource && !provided && valid && ValidImageRegion() && target.Length > 0 &&
             (!manual || !string.IsNullOrWhiteSpace(FindImageSourcePathTextBox.Text));
         CaptureTemplateButton.SetResourceReference(BackgroundProperty, target.Length == 0 && !connected ?
             "EditorSectionHeaderAccentBrush" : "PanelAltBackgroundBrush");
@@ -194,20 +196,28 @@ public partial class EditorSurfaceControl
             TestImageButton.ClearValue(ForegroundProperty);
         }
         TestImageButton.ToolTip = provided ? "图片取自上游，请试跑整条流程。" : "只测试当前找图，不触发点击动作。";
-        ImageHint.Text = !valid ? "相似度应为 1 到 100 的整数。" :
+        ImageHint.Text = !validSource ? ImageSearchSources.Error :
+            !valid ? "相似度应为 1 到 100 的整数。" :
             !ValidImageRegion() ? "范围使用整数坐标，宽度和高度必须为正整数。" :
             provided ? "图片由上游节点提供，需在流程中测试。" :
             manual && string.IsNullOrWhiteSpace(FindImageSourcePathTextBox.Text) ? "请选择源图片。" : "";
         ImageHint.Visibility = ImageHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (_imageTest is null)
         {
-            TestImageButton.Content = manual ? "用源图片测试" : "截屏并测试识别";
+            TestImageButton.Content = ImageTestLabel();
             ImageTestResult.Text = RepeatImageTest.IsChecked == true
                 ? "连续测试最多 60 秒，再次点击停止。不执行后续节点。"
                 : manual ? "仅比较指定的两张图片，不执行后续节点。" : "点击后读取一次当前屏幕，不执行后续节点。";
         }
         if (reload) LoadThumbnail(connected ? "" : target, connected);
     }
+
+    private string ImageTestLabel() => FindImageSourceModeComboBox.SelectedIndex switch
+    {
+        0 => "用源图片测试",
+        1 => "截屏并测试识别",
+        _ => "请选择查找源"
+    };
 
     private void RegionLocate_Click(object sender, RoutedEventArgs e)
     {
@@ -283,7 +293,8 @@ public partial class EditorSurfaceControl
         }
     }
 
-    internal static BitmapSource? ReadLocalThumbnail(string path, Action<int, int>? size = null)
+    internal static BitmapSource? ReadLocalThumbnail(string path, Action<int, int>? size = null,
+        string? expectedHash = null)
     {
         bool managed = ImageAssetStore.TryGetName(path, out _);
         if (managed) path = ImageAssetStore.Resolve(path, Environment.CurrentDirectory);
@@ -294,9 +305,26 @@ public partial class EditorSurfaceControl
         var drive = new DriveInfo(path[..3]);
         if (drive.DriveType != DriveType.Fixed) return null;
         var file = new FileInfo(path);
-        if (file.Length > (managed ? ImageAssetStore.MaxAssetBytes : 16 * 1024 * 1024) || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+        int limit = managed ? ImageAssetStore.MaxAssetBytes : 16 * 1024 * 1024;
+        if (file.Length > limit || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
 
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (expectedHash == null) return DecodeThumbnail(stream, size);
+
+        // External files can change between matching and UI decode. Verify
+        // the same snapshot we pass to WPF; never draw hits on a newer file.
+        long length = stream.Length;
+        if (length <= 0 || length > limit) return null;
+        byte[] bytes = new byte[(int)length];
+        stream.ReadExactly(bytes);
+        if (!Convert.ToHexString(SHA256.HashData(bytes)).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+            return null;
+        using var snapshot = new MemoryStream(bytes, writable: false);
+        return DecodeThumbnail(snapshot, size);
+    }
+
+    private static BitmapSource? DecodeThumbnail(Stream stream, Action<int, int>? size)
+    {
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
         var first = decoder.Frames[0];
         if ((long)first.PixelWidth * first.PixelHeight > 40_000_000) return null;
@@ -317,6 +345,7 @@ public partial class EditorSurfaceControl
     {
         if (_imageTest is not null) { _imageTest.Cancel(); return; }
         if (_displayed is not FindImageNodeViewModel node || SurfaceContext is null || IsExecutionFrozen) return;
+        if (!ImageSearchSources.IsValid(node.SourceMode)) { UpdateImageControls(); return; }
         if (node.FindPin(GraphCore.WaitInputs.Threshold)?.HasConnection != true && !ValidThreshold(out _))
         {
             FindImageThresholdTextBox.Focus();
@@ -327,14 +356,22 @@ public partial class EditorSurfaceControl
         SurfaceContext.ApplyInspectorChanges();
         if (Window.GetWindow(this) is { } owner) ImageHitMarker.Clear(owner);
         ClearRecognitionPreview();
-        using var request = new CancellationTokenSource();
-        _imageTest = request;
         var context = SurfaceContext;
         bool realtime = node.SourceMode == ImageSearchSourceMode.RealtimeScreenshot;
         bool repeat = RepeatImageTest.IsChecked == true;
+        const int limitMs = 60_000;
+        var deadline = new WaitDeadline(repeat ? limitMs : 0);
+        using var timeout = repeat ? new CancellationTokenSource(limitMs) : null;
+        using var request = timeout == null ? new CancellationTokenSource() :
+            CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        _imageTest = request;
         RepeatImageTest.IsEnabled = false;
-        long start = Environment.TickCount64;
         int count = 0;
+        void CheckActive()
+        {
+            if (deadline.Expired) timeout?.Cancel();
+            request.Token.ThrowIfCancellationRequested();
+        }
         // Do not find our own template on screen.
         if (node.SourceMode == ImageSearchSourceMode.RealtimeScreenshot)
             FindImageThumbnail.Visibility = Visibility.Hidden;
@@ -343,17 +380,28 @@ public partial class EditorSurfaceControl
         try
         {
             BitmapSource? source = null;
-            if (!realtime && !string.IsNullOrWhiteSpace(node.SourceImagePath))
-            {
-                string path = node.SourceImagePath;
-                try { source = await Task.Run(() => ReadLocalThumbnail(path), request.Token); }
-                catch (Exception ex) when (ex is not OperationCanceledException) { /* The executor reports file errors. */ }
-            }
+            string? sourceHash = null;
             do
             {
+                CheckActive();
                 ImageRecognitionReport? report = null;
                 string result = await context.TestImageAsync(node, request.Token, r => report = r);
-                request.Token.ThrowIfCancellationRequested();
+                CheckActive();
+                if (!realtime && report is { Found: true } && (source == null || sourceHash != report.SourceHash))
+                {
+                    string path = node.SourceImagePath;
+                    sourceHash = report.SourceHash;
+                    source = null;
+                    try
+                    {
+                        if (sourceHash.Length > 0)
+                            source = await Task.Run(() => ReadLocalThumbnail(path, expectedHash: sourceHash), request.Token);
+                    }
+                    catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or
+                        UnauthorizedAccessException or FormatException or System.Runtime.InteropServices.COMException)
+                    { /* Show coordinates only when the verified preview cannot be decoded. */ }
+                    CheckActive();
+                }
                 if (!ReferenceEquals(node, _displayed) || IsExecutionFrozen || !IsLoaded) return;
                 count++;
                 _lastReport = report;
@@ -367,14 +415,10 @@ public partial class EditorSurfaceControl
                     else ImageTestResult.BringIntoView();
                     break;
                 }
-                if (Environment.TickCount64 - start >= 60_000) { ImageTestResult.Text += " · 已到 60 秒"; break; }
                 await Task.Delay(300, request.Token);
             } while (IsLoaded && !IsExecutionFrozen && ReferenceEquals(node, _displayed));
         }
-        catch (OperationCanceledException)
-        {
-            if (ReferenceEquals(node, _displayed)) ImageTestResult.Text = "测试已取消。";
-        }
+        catch (OperationCanceledException) { request.Cancel(); }
         catch (Exception ex)
         {
             if (ReferenceEquals(node, _displayed)) ImageTestResult.Text = $"测试失败：{ex.Message}";
@@ -386,12 +430,13 @@ public partial class EditorSurfaceControl
             if (request.IsCancellationRequested && _displayed is FindImageNodeViewModel)
             {
                 UpdateImageControls();
-                if (ReferenceEquals(node, _displayed)) ImageTestResult.Text = "测试已取消。";
+                if (ReferenceEquals(node, _displayed))
+                    ImageTestResult.Text = timeout?.IsCancellationRequested == true ? "连续测试已到 60 秒。" : "测试已取消。";
             }
             if (ReferenceEquals(node, _displayed) && !request.IsCancellationRequested &&
                 realtime && _lastReport is { Found: true }) LocateImageButton.Visibility = Visibility.Visible;
             UpdateExecutionPreview();
-            TestImageButton.Content = FindImageSourceModeComboBox.SelectedIndex == 0 ? "用源图片测试" : "截屏并测试识别";
+            TestImageButton.Content = ImageTestLabel();
         }
     }
 

@@ -8,6 +8,10 @@ internal sealed record ImageRecognitionReport(
     bool Found, double Score, ImageHit[] Hits, int OriginX, int OriginY, int SourceWidth, int SourceHeight,
     string Method, bool Flat, bool Masked, string Reason, double ElapsedMs)
 {
+    internal string SourceHash { get; init; } = "";
+    internal static string Similarity(double score) =>
+        score is >= 0.9995 and < 1 ? ">99.9%（非满分）" : $"{score * 100:0.0}%";
+
     public bool TooLarge => Reason == "template_larger_than_region";
     public string MethodLabel => Flat ? "低纹理 · 颜色" : Masked ? "透明蒙版 · 颜色" :
         Method == "color" ? "颜色" : "结构";
@@ -16,7 +20,7 @@ internal sealed record ImageRecognitionReport(
         get
         {
             if (TooLarge) return "模板大于查找范围，请扩大选区或缩小模板。";
-            var score = Score is > 0.9995 and < 1 ? "相似度 >99.9%（非满分）" : $"相似度 {Score * 100:0.0}%";
+            var score = "相似度 " + Similarity(Score);
             if (!Found) return $"未命中 · {score} · {MethodLabel}";
             var hit = Hits[0];
             var count = Hits.Length > 1 ? $" {Hits.Length} 处" : "";
@@ -42,7 +46,8 @@ internal sealed record ImageRecognitionReport(
         }
         return new(found, Number(root, "score"), hits,
             Int(root, "originX"), Int(root, "originY"), Int(root, "sourceWidth"), Int(root, "sourceHeight"),
-            Text("method"), Flag("flat"), Flag("masked"), Text("reason"), Number(root, "elapsedMs"));
+            Text("method"), Flag("flat"), Flag("masked"), Text("reason"), Number(root, "elapsedMs"))
+            { SourceHash = Text("sourceHash") };
 
         string Text(string key) => root.TryGetProperty(key, out var p) ? p.GetString() ?? "" : "";
         bool Flag(string key) => root.TryGetProperty(key, out var p) && p.GetBoolean();

@@ -8,7 +8,7 @@ public enum NodeExecutionStatus
     FatalStop,
 }
 
-internal enum LoopExitReason { Exhausted, Condition, Break, Return }
+internal enum LoopExitReason { Exhausted, Condition, Break, Return, JumpReturn }
 
 public sealed record NodeExecutionResult(
     NodeExecutionStatus Status,

@@ -5,13 +5,35 @@ using AutomationStudioWpf.GraphCore;
 
 namespace AutomationStudioWpf.Services;
 
-internal sealed record ImageReference(NodeFileModel Node, string Label, string Path, Action<string> Replace);
+internal sealed record ImageReference(NodeFileModel Node, string Label, string Path, Action<string> Replace,
+    bool WiredDefault = false);
 
 internal static class GraphResources
 {
+    private static bool IsManual(string? mode) =>
+        ImageSearchSources.Parse(mode) == ImageSearchSourceMode.ManualImage;
+
+    // Only call on a detached project DTO. An inactive mode has no source
+    // input. A connected manual input, however, still owns its editable default.
+    internal static void ClearInactiveProjectSources(GraphFileModel graph)
+    {
+        foreach (var node in graph.Nodes)
+        {
+            switch (NodeDescriptorCatalog.FromTypeKey(node.NodeTypeKey))
+            {
+                case NodeKind.FindImage when !IsManual(node.ImageSearchSourceMode):
+                    node.SourceImagePath = null;
+                    break;
+                case NodeKind.WaitImage or NodeKind.WaitImageDisappear when !IsManual(node.Text2):
+                    node.Text3 = null;
+                    break;
+            }
+        }
+    }
+
     // Enumerate only fields whose semantics are images, never arbitrary text,
     // program paths, or files created by a running script.
-    internal static IEnumerable<ImageReference> Images(GraphFileModel graph)
+    internal static IEnumerable<ImageReference> Images(GraphFileModel graph, bool includeWiredDefaults = false)
     {
         if (graph.Variables is { } declarations)
         {
@@ -33,14 +55,17 @@ internal static class GraphResources
             if (kind is NodeKind.FindImage or NodeKind.WaitImage or NodeKind.WaitImageDisappear)
             {
                 bool find = kind == NodeKind.FindImage;
-                if (!connected.Contains((n.Id, "image_path")))
-                    yield return new(n, "目标图片", (find ? n.ImagePath : n.Text) ?? "",
-                        path => { if (find) n.ImagePath = path; else n.Text = path; });
-                string? mode = find ? n.ImageSearchSourceMode : n.Text2;
-                if (string.Equals(mode, "ManualImage", StringComparison.OrdinalIgnoreCase) &&
-                    !connected.Contains((n.Id, "source_image_path")))
-                    yield return new(n, "源图片", (find ? n.SourceImagePath : n.Text3) ?? "",
-                        path => { if (find) n.SourceImagePath = path; else n.Text3 = path; });
+                bool targetWired = connected.Contains((n.Id, "image_path"));
+                string target = (find ? n.ImagePath : n.Text) ?? "";
+                if (!targetWired || includeWiredDefaults && !string.IsNullOrWhiteSpace(target))
+                    yield return new(n, "目标图片", target,
+                        path => { if (find) n.ImagePath = path; else n.Text = path; }, targetWired);
+                bool sourceWired = connected.Contains((n.Id, "source_image_path"));
+                string source = (find ? n.SourceImagePath : n.Text3) ?? "";
+                if (IsManual(find ? n.ImageSearchSourceMode : n.Text2) &&
+                    (!sourceWired || includeWiredDefaults && !string.IsNullOrWhiteSpace(source)))
+                    yield return new(n, "源图片", source,
+                        path => { if (find) n.SourceImagePath = path; else n.Text3 = path; }, sourceWired);
             }
             if (n.Variable is { Type: PinKind.Image or PinKind.ImageArray, Literal.Length: > 0 } v)
                 foreach (var image in ImageValues(n, "图片变量", v.Type, v.Literal, path => n.Variable = v with { Literal = path }))

@@ -307,6 +307,28 @@ public enum ImageSearchSourceMode
 {
     ManualImage,
     RealtimeScreenshot,
+    Invalid = -1,
+}
+
+internal static class ImageSearchSources
+{
+    internal const string Error = "查找源无效，请重新选择本地图片或实时截屏。";
+
+    // An omitted source in an old graph meant a screen. A damaged explicit
+    // choice must not silently opt into capture. Enum.TryParse also accepts
+    // undefined numbers and comma-separated combinations, so be explicit.
+    internal static ImageSearchSourceMode Parse(string? raw)
+    {
+        string? value = raw?.Trim();
+        if (value is null or "" or "1" ||
+            value.Equals(nameof(ImageSearchSourceMode.RealtimeScreenshot), StringComparison.OrdinalIgnoreCase))
+            return ImageSearchSourceMode.RealtimeScreenshot;
+        return value == "0" || value.Equals(nameof(ImageSearchSourceMode.ManualImage), StringComparison.OrdinalIgnoreCase)
+            ? ImageSearchSourceMode.ManualImage : ImageSearchSourceMode.Invalid;
+    }
+
+    internal static bool IsValid(ImageSearchSourceMode mode) =>
+        mode is ImageSearchSourceMode.ManualImage or ImageSearchSourceMode.RealtimeScreenshot;
 }
 
 public enum CompareOperator

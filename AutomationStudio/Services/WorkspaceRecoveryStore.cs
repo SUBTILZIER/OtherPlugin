@@ -7,7 +7,7 @@ using AutomationStudioWpf.Interaction;
 namespace AutomationStudioWpf.Services;
 
 internal sealed record WorkspaceDraft(int Version, DateTime SavedUtc, string BaseHash, GraphLibraryState Library,
-    Dictionary<string, ScriptRunEdit>? PendingRunEdits = null);
+    Dictionary<string, ScriptRunEdit>? PendingRunEdits = null, Dictionary<Guid, string>? PendingRestores = null);
 
 internal sealed record WorkspaceRevision(string Path, string Kind, bool IsDraft)
 {
@@ -67,21 +67,24 @@ internal sealed class WorkspaceRecoveryStore
         return draft;
     }
 
-    public void Write(GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending = null) =>
-        Write(Interlocked.Increment(ref _revision), state, pending);
+    public void Write(GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending = null,
+        Dictionary<Guid, string>? restores = null) =>
+        Write(Interlocked.Increment(ref _revision), state, pending, restores);
 
-    public Task WriteAsync(GraphLibraryState snapshot, Dictionary<string, ScriptRunEdit>? pending = null)
+    public Task WriteAsync(GraphLibraryState snapshot, Dictionary<string, ScriptRunEdit>? pending = null,
+        Dictionary<Guid, string>? restores = null)
     {
         var revision = Interlocked.Increment(ref _revision);
-        return Task.Run(() => Write(revision, snapshot, pending));
+        return Task.Run(() => Write(revision, snapshot, pending, restores));
     }
 
-    private void Write(long revision, GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending)
+    private void Write(long revision, GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending,
+        Dictionary<Guid, string>? restores)
     {
         lock (_gate)
         {
             if (revision != Volatile.Read(ref _revision)) return;
-            var draft = new WorkspaceDraft(1, DateTime.UtcNow, _baseHash, state, pending);
+            var draft = new WorkspaceDraft(1, DateTime.UtcNow, _baseHash, state, pending, restores);
             AtomicJsonFileStore.Write(DraftPath, draft, _options);
         }
     }
@@ -137,12 +140,13 @@ internal sealed class WorkspaceRecoveryStore
                 @"^safety-\d{8}-\d{6}-\d{7}-(compile|restore|delete)-[a-f0-9]{32}\.json$"))
             .OrderDescending(StringComparer.Ordinal);
 
-    internal void Checkpoint(GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending, bool beforeCompile, bool beforeDelete = false)
+    internal void Checkpoint(GraphLibraryState state, Dictionary<string, ScriptRunEdit>? pending, bool beforeCompile,
+        bool beforeDelete = false, Dictionary<Guid, string>? restores = null)
     {
         var now = DateTime.UtcNow;
         string reason = beforeDelete ? "delete" : beforeCompile ? "compile" : "restore";
         string path = Path.Combine(Copies, $"safety-{now:yyyyMMdd-HHmmss-fffffff}-{reason}-{Guid.NewGuid():N}.json");
-        AtomicJsonFileStore.Write(path, new WorkspaceDraft(1, now, _baseHash, state, pending), _options);
+        AtomicJsonFileStore.Write(path, new WorkspaceDraft(1, now, _baseHash, state, pending, restores), _options);
         try
         {
             foreach (var old in Checkpoints().Skip(12)) File.Delete(old);

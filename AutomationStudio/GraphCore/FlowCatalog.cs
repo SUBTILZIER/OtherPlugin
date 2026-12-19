@@ -183,7 +183,7 @@ internal static class FlowCatalog
         new(NodeKind.MultiGate,"multi_gate","多路门控","multi gate multigate 轮流分配 随机分支",
             "每次进入选一个未用出口，按序或随机。出口用完后按设置循环，重置从头开始。起始索引 −1 表示自动。", Flag("random","随机顺序"), Flag("loop","循环使用"), Int("start","起始索引",-1,-1,false)),
         new(NodeKind.WaitUntil,"wait_until","等待条件成立","wait until condition 等待判断 等待布尔 超时",
-            "反复读取布尔条件，为真时通过，超时走「已超时」。每次重新求值纯节点，例如文件是否存在；不会重复执行上游动作。超时 0 表示不限时，可手动停止。",
+            "到期前读到真时通过；到期后才返回的结果也走「已超时」。每次重新求值纯节点，不会重复执行上游动作。超时 0 表示不限时，可手动停止。",
             Flag("condition","判断条件",false,true), Int(WaitInputs.Timeout,"超时 (ms)",5000,0), Int(WaitInputs.Interval,"间隔 (ms)",50,10)),
     ];
     private static readonly Dictionary<NodeKind, FlowSpec> Map = All.ToDictionary(s => s.Kind);

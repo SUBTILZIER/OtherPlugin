@@ -3,49 +3,46 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 using AutomationStudioWpf.Graph;
-using AutomationStudioWpf.Logging;
 using AutomationStudioWpf.Runtime;
 using MouseButton = AutomationStudioWpf.Graph.MouseButton;
 
 namespace AutomationStudioWpf.Adapters;
 
-public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdapter
+public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdapter, IInputRecovery
 {
-    private readonly object _gate = new();
-    private readonly Dictionary<Guid, HashSet<MouseButton>> _pressedButtonsByExecution = [];
-    private readonly Dictionary<MouseButton, int> _buttonHoldCounts = [];
+    private readonly PhysicalInputLedger<MouseButton> _buttons;
+    private readonly Action<Point> _move;
+    private readonly Action<int> _scroll;
+
+    public Win32MouseAdapter() : this(SendButton, MoveCursor,
+        delta => SendMouseInput(MOUSEEVENTF_WHEEL, unchecked((uint)delta))) { }
+
+    internal Win32MouseAdapter(Action<MouseButton, bool> send, Action<Point> move,
+        Action<int> scroll, Action? delay = null)
+    {
+        _buttons = new(send, delay);
+        _move = move;
+        _scroll = scroll;
+    }
 
     public void MoveTo(Point point)
     {
         RuntimeShutdownGate.ThrowIfShutdownStarted();
+        _buttons.RecoverPendingReleases();
+        _move(point);
+    }
+
+    private static void MoveCursor(Point point)
+    {
         if (!SetCursorPos(point.X, point.Y))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "SetCursorPos failed.");
         // Windows can report success while clipping an off-screen or
         // constrained cursor. Never send the button at the clipped point.
-        if (!TryGetPosition(out var actual) || actual != point)
+        if (!GetCursorPos(out POINT actual) || actual.X != point.X || actual.Y != point.Y)
             throw new InvalidOperationException($"鼠标未到达目标 ({point.X},{point.Y})，已停止后续操作。");
     }
 
-    public void ExecuteButton(MouseButton button, PressReleaseMode mode)
-    {
-        if (mode != PressReleaseMode.Release)
-            RuntimeShutdownGate.ThrowIfShutdownStarted();
-
-        (uint downFlag, uint upFlag, uint xButtonData) = GetMouseEventFlags(button);
-
-        switch (mode)
-        {
-            case PressReleaseMode.Click:
-                ClickButton(button, downFlag, upFlag, xButtonData);
-                break;
-            case PressReleaseMode.Press:
-                PressButton(RuntimeExecutionInputContext.CurrentExecutionId, button, downFlag, xButtonData);
-                break;
-            case PressReleaseMode.Release:
-                ReleaseButton(RuntimeExecutionInputContext.CurrentExecutionId, button, upFlag, xButtonData);
-                break;
-        }
-    }
+    public void ExecuteButton(MouseButton button, PressReleaseMode mode) => _buttons.Apply(button, mode);
 
     public Point GetPosition()
     {
@@ -70,7 +67,8 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
         ct.ThrowIfCancellationRequested();
         RuntimeShutdownGate.ThrowIfShutdownStarted();
         int delta = action == ScrollWheelAction.ScrollForward ? speed : -speed;
-        SendMouseInput(MOUSEEVENTF_WHEEL, unchecked((uint)delta));
+        _buttons.RecoverPendingReleases();
+        _scroll(delta);
     }
 
     public void ExecuteScroll(ScrollWheelAction action, int speed, int intervalMs, int durationMs, CancellationToken ct)
@@ -81,135 +79,37 @@ public sealed class Win32MouseAdapter : IMouseAdapter, IExecutionScopedInputAdap
         switch (action)
         {
             case ScrollWheelAction.Press:
-                PressButton(RuntimeExecutionInputContext.CurrentExecutionId, MouseButton.Middle, MOUSEEVENTF_MIDDLEDOWN, 0);
+                ExecuteButton(MouseButton.Middle, PressReleaseMode.Press);
                 break;
             case ScrollWheelAction.Release:
-                ReleaseButton(RuntimeExecutionInputContext.CurrentExecutionId, MouseButton.Middle, MOUSEEVENTF_MIDDLEUP, 0);
+                ExecuteButton(MouseButton.Middle, PressReleaseMode.Release);
                 break;
             case ScrollWheelAction.ScrollForward:
             case ScrollWheelAction.ScrollBackward:
             {
-                int delta = action == ScrollWheelAction.ScrollForward ? speed : -speed;
-                int elapsed = 0;
-                int lastLog = 0;
-                string direction = action == ScrollWheelAction.ScrollForward ? "前滚" : "后滚";
-                Logger.Info($"滚轮开始：{direction}，速度={speed}，间隔={intervalMs}ms，持续={durationMs}ms");
-
-                while (durationMs == 0 || elapsed < durationMs)
+                if (durationMs < 0) throw new ArgumentOutOfRangeException(nameof(durationMs));
+                if (intervalMs <= 0) throw new ArgumentOutOfRangeException(nameof(intervalMs));
+                var deadline = new WaitDeadline(durationMs);
+                while (!deadline.Expired)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    RuntimeShutdownGate.ThrowIfShutdownStarted();
-                    SendMouseInput(MOUSEEVENTF_WHEEL, unchecked((uint)delta));
-                    CancellationWait.WaitOrThrow(intervalMs, ct);
-                    if (durationMs > 0)
-                        elapsed += intervalMs;
-                    if (elapsed - lastLog >= 500 || (durationMs > 0 && elapsed >= durationMs))
-                    {
-                        Logger.Info($"滚轮滚动中：{direction}，已滚动 {elapsed}ms / {durationMs}ms");
-                        lastLog = elapsed;
-                    }
+                    ScrollOnce(action, speed, ct);
+                    int slice = deadline.Slice(intervalMs);
+                    if (slice <= 0) break;
+                    CancellationWait.WaitOrThrow(slice, ct);
                 }
-                Logger.Info($"滚轮完成：{direction}，总耗时 {elapsed}ms");
                 break;
             }
         }
     }
 
-    void IExecutionScopedInputAdapter.ReleaseExecution(Guid executionId) => ReleaseExecution(executionId);
+    void IExecutionScopedInputAdapter.ReleaseExecution(Guid id) => _buttons.ReleaseExecution(id);
+    void IExecutionScopedInputAdapter.ReleaseAllExecutions() => _buttons.ReleaseAll();
+    void IInputRecovery.RecoverPendingReleases() => _buttons.RecoverPendingReleases();
 
-    void IExecutionScopedInputAdapter.ReleaseAllExecutions() => ReleaseAllExecutions();
-
-    private void ClickButton(MouseButton button, uint downFlag, uint upFlag, uint xButtonData)
+    private static void SendButton(MouseButton button, bool up)
     {
-        lock (_gate)
-        {
-            RuntimeShutdownGate.ThrowIfShutdownStarted();
-            SendMouseInput(downFlag, xButtonData);
-            Thread.Sleep(50);
-            SendMouseInput(upFlag, xButtonData);
-            if (!RuntimeShutdownGate.IsShutdownStarted && _buttonHoldCounts.GetValueOrDefault(button) > 0)
-                SendMouseInput(downFlag, xButtonData);
-        }
-    }
-
-    private void PressButton(Guid executionId, MouseButton button, uint downFlag, uint xButtonData)
-    {
-        lock (_gate)
-        {
-            RuntimeShutdownGate.ThrowIfShutdownStarted();
-            if (!_pressedButtonsByExecution.TryGetValue(executionId, out var pressedButtons))
-            {
-                pressedButtons = [];
-                _pressedButtonsByExecution[executionId] = pressedButtons;
-            }
-
-            if (!pressedButtons.Add(button))
-            {
-                SendMouseInput(downFlag, xButtonData);
-                return;
-            }
-
-            int holdCount = _buttonHoldCounts.GetValueOrDefault(button);
-            if (holdCount == 0)
-                SendMouseInput(downFlag, xButtonData);
-            _buttonHoldCounts[button] = holdCount + 1;
-        }
-    }
-
-    private void ReleaseButton(Guid executionId, MouseButton button, uint upFlag, uint xButtonData)
-    {
-        lock (_gate)
-        {
-            if (_pressedButtonsByExecution.TryGetValue(executionId, out var pressedButtons) && pressedButtons.Remove(button))
-            {
-                if (pressedButtons.Count == 0)
-                    _pressedButtonsByExecution.Remove(executionId);
-                DecrementHold(button);
-                return;
-            }
-
-            if (_buttonHoldCounts.GetValueOrDefault(button) == 0)
-                SendMouseInput(upFlag, xButtonData);
-        }
-    }
-
-    private void ReleaseExecution(Guid executionId)
-    {
-        lock (_gate)
-        {
-            if (!_pressedButtonsByExecution.Remove(executionId, out var pressedButtons))
-                return;
-
-            RuntimeExecutionInputContext.ReleaseEach(pressedButtons, DecrementHold);
-        }
-    }
-
-    private void ReleaseAllExecutions()
-    {
-        lock (_gate)
-        {
-            _pressedButtonsByExecution.Clear();
-            RuntimeExecutionInputContext.ReleaseEach(_buttonHoldCounts.Keys.ToArray(), button =>
-            {
-                var (_, upFlag, xButtonData) = GetMouseEventFlags(button);
-                SendMouseInput(upFlag, xButtonData);
-                _buttonHoldCounts.Remove(button);
-            });
-        }
-    }
-
-    private void DecrementHold(MouseButton button)
-    {
-        int holdCount = _buttonHoldCounts.GetValueOrDefault(button);
-        if (holdCount <= 1)
-        {
-            var (_, upFlag, xButtonData) = GetMouseEventFlags(button);
-            SendMouseInput(upFlag, xButtonData);
-            _buttonHoldCounts.Remove(button);
-            return;
-        }
-
-        _buttonHoldCounts[button] = holdCount - 1;
+        var (downFlag, upFlag, data) = GetMouseEventFlags(button);
+        SendMouseInput(up ? upFlag : downFlag, data);
     }
 
     private static (uint downFlag, uint upFlag, uint xButtonData) GetMouseEventFlags(MouseButton button)

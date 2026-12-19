@@ -27,10 +27,14 @@ public partial class MainWindow
     {
         _dirtyTimer.Stop();
         if (_loadingWorkspace || _isClosing || _recoveryPending) return;
+        // Restoring before the deletion was saved can produce identical bytes.
+        // The receipt is still pending until the user confirms the restore.
+        var restoring = _trash?.PendingOwners();
         foreach (var a in ContentBrowserItems)
         {
             var session = _editorSessions.FirstOrDefault(s => s.ContentAsset == a);
-            if (!a.IsDirty && session?.IsDirty != true && !a.EventGraphs.Concat(a.Functions).Any(g => g.IsDirty)) continue;
+            bool pendingRestore = restoring?.Contains(a.Id) == true;
+            if (!pendingRestore && !a.IsDirty && session?.IsDirty != true && !a.EventGraphs.Concat(a.Functions).Any(g => g.IsDirty)) continue;
             if (session is not null)
             {
                 var controller = GetSessionActiveAssetController(session);
@@ -42,7 +46,7 @@ public partial class MainWindow
                 controller?.SnapshotActive();
                 session.SaveToAsset();
             }
-            a.IsDirty = !_savedAssets.Matches(a);
+            a.IsDirty = pendingRestore || !_savedAssets.Matches(a);
             if (!a.IsDirty) foreach (var g in a.EventGraphs.Concat(a.Functions)) g.IsDirty = false;
             session?.RefreshDirtyState();
         }
@@ -106,6 +110,7 @@ public partial class MainWindow
 
     private void SaveCurrentAsset(bool fromDetached)
     {
+        if (RequireFullSaveAfterRecovery()) return;
         var session = GetOperationEditorSession();
         if (!fromDetached && (AssetsMaximized || session is null && (ContentBrowserListBox.IsKeyboardFocusWithin || ContentFolderListBox.IsKeyboardFocusWithin)))
         {
@@ -127,9 +132,17 @@ public partial class MainWindow
         SaveAssets([target]);
     }
 
+    private bool RequireFullSaveAfterRecovery()
+    {
+        if (!_restoredWorkspace) return false;
+        SetStatus("当前是恢复草稿，正式库未改变。请核对内容后使用「保存全部」；保存当前或所选不会发布草稿。");
+        return true;
+    }
+
     internal bool SaveAssets(IEnumerable<ContentAssetViewModel> selection)
     {
         if (IsExecuting || _loadingWorkspace || _recoveryPending || _isClosing) return false;
+        if (RequireFullSaveAfterRecovery()) return false;
         var selected = selection.Where(a => ContentBrowserItems.Contains(a) && !a.IsPractice)
             .DistinctBy(a => a.Id).ToList();
         if (selected.Count == 0) { SetStatus("请先选择要保存的资产。"); return false; }
@@ -153,6 +166,9 @@ public partial class MainWindow
         try
         {
             merged = _savedAssets.Merge(ContentBrowserItems, ids);
+            // Merge may add a new ancestor folder to the selection. Check
+            // the effective transaction before writing either draft or library.
+            _trash?.ValidateSelection(ids);
             var plan = ScriptHotkeyPlan.Build(merged, a => a.RunSettings);
             if (plan.Issues.FirstOrDefault() is { } conflict)
             {
@@ -171,6 +187,7 @@ public partial class MainWindow
             Logging.Logger.Error($"保存所选失败：{ex.Message}");
             return false;
         }
+        _trash?.CompleteSave(merged, ids);
         _savedAssets.Capture(merged);
         _published.Publish(merged);
         _savedStructure = WorkspaceKeys(merged).ToArray();
@@ -198,7 +215,7 @@ public partial class MainWindow
             SetStatus("所选资产已保存，但其余修改的恢复草稿写入失败，请及时保存。");
             return true;
         }
-        SetStatus($"已保存 {ids.Count} 项" + (_restoredWorkspace ? " · 恢复模式下保存全部后才启用热键。" : "。"));
+        SetStatus($"已保存 {ids.Count} 项。");
         return true;
     }
 }

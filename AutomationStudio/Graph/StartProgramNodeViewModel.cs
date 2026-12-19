@@ -4,10 +4,12 @@ namespace AutomationStudioWpf.Graph;
 
 public sealed class StartProgramNodeViewModel : NodeBaseViewModel
 {
+    internal const int DefaultTimeoutMs = 60000;
+    internal const int DefaultRetryCount = 3;
     private string _programPath = string.Empty;
-    private int _waitTimeoutMs = 60000;
+    private int _waitTimeoutMs = DefaultTimeoutMs;
     private ProgramStartFailureAction _failureAction = ProgramStartFailureAction.None;
-    private int _retryCount = 3;
+    private int _retryCount = DefaultRetryCount;
 
     public StartProgramNodeViewModel(string id) : base(id, "启动程序")
     {
@@ -32,7 +34,7 @@ public sealed class StartProgramNodeViewModel : NodeBaseViewModel
         get => _waitTimeoutMs;
         set
         {
-            int clamped = Math.Max(0, value);
+            int clamped = value > 0 ? value : DefaultTimeoutMs;
             if (SetProperty(ref _waitTimeoutMs, clamped)) RefreshDescription();
         }
     }

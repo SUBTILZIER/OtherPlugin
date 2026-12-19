@@ -14,6 +14,7 @@ internal sealed class WorkspacePersistenceService
     private readonly Action _afterCommit;
     private readonly Func<Dictionary<string, ScriptRunEdit>>? _pending;
     internal WorkspaceRecoveryStore Recovery { get; }
+    internal Func<Dictionary<Guid, string>?>? CapturePendingRestores { get; set; }
 
     public WorkspacePersistenceService(
         GraphLibraryService repository,
@@ -39,15 +40,15 @@ internal sealed class WorkspacePersistenceService
     };
 
     internal void Checkpoint(bool beforeCompile, bool beforeDelete = false) =>
-        Recovery.Checkpoint(Snapshot(), _pending?.Invoke(), beforeCompile, beforeDelete);
+        Recovery.Checkpoint(Snapshot(), _pending?.Invoke(), beforeCompile, beforeDelete, CapturePendingRestores?.Invoke());
 
-    internal Task WriteDraftAsync() => Recovery.WriteAsync(Snapshot(), _pending?.Invoke());
+    internal Task WriteDraftAsync() => Recovery.WriteAsync(Snapshot(), _pending?.Invoke(), CapturePendingRestores?.Invoke());
 
     internal void PersistSelection(IReadOnlyList<ContentAssetViewModel> merged, string selectedId)
     {
         // Flush all other drafts before replacing the official revision. Keep
         // that recovery point until the UI has rebased the outstanding edits.
-        Recovery.Write(Snapshot(), _pending?.Invoke());
+        Recovery.Write(Snapshot(), _pending?.Invoke(), CapturePendingRestores?.Invoke());
         _repository.SaveContentLibrary(merged, selectedId);
         Recovery.OnCommitted(preserveDraft: true);
     }
@@ -61,7 +62,7 @@ internal sealed class WorkspacePersistenceService
                 _repository.SaveContentLibrary(_getAssets(), _getSelectedAssetId());
                 Recovery.OnCommitted();
             }
-            else Recovery.Write(Snapshot(), _pending?.Invoke());
+            else Recovery.Write(Snapshot(), _pending?.Invoke(), CapturePendingRestores?.Invoke());
             if (commit)
             {
                 try { _afterCommit(); }

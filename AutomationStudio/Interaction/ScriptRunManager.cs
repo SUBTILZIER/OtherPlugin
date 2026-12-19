@@ -60,12 +60,18 @@ internal sealed class ScriptRunManager : IDisposable
 
         var settings = asset.RunSettings.Clone();
         settings.Normalize();
-        if (fromHotkey && settings.LoopMode == ScriptLoopMode.UntilStopped && !settings.StopHotkey.IsConfigured)
+        if (fromHotkey)
         {
-            string message = $"脚本未启动：{asset.Name} 的循环到终止键模式必须配置终止热键。";
-            Logger.Warn(message);
-            PublishStatus(message);
-            return;
+            string? problem = ScriptRunEdit.CheckBindings(settings, true)?.Message;
+            if (settings.LoopMode == ScriptLoopMode.UntilStopped && !settings.StopHotkey.IsConfigured)
+                problem ??= "循环到终止键模式必须配置终止热键。";
+            if (problem != null)
+            {
+                string message = $"脚本未启动：{asset.Name} · {problem}";
+                Logger.Warn(message);
+                PublishStatus(message);
+                return;
+            }
         }
 
         ScriptRunState? existing;
@@ -275,8 +281,9 @@ internal sealed class ScriptRunManager : IDisposable
             return;
 
         // Recheck the exact compiled snapshot even for a queued/restarted hotkey.
-        if (fromHotkey && ContinuousInputs.NeedsStop(settings) &&
-            ContinuousInputs.Find(readModel, asset.Id) is { } input)
+        bool needsProtection = fromHotkey && ContinuousInputs.NeedsStop(settings);
+        Runtime.LoopBounds? proof = null;
+        if (needsProtection && ContinuousInputs.Find(readModel, asset.Id, out proof) is { } input)
         {
             string message = ContinuousInputs.Message(asset.Name, input);
             Logger.Warn(message);
@@ -284,15 +291,12 @@ internal sealed class ScriptRunManager : IDisposable
             return;
         }
 
-        TimeSpan duration = GetDuration(settings);
-        using var durationCancellation = settings.LoopMode == ScriptLoopMode.Duration
-            ? CancellationTokenSource.CreateLinkedTokenSource(ct)
-            : null;
-        if (durationCancellation is not null)
-            durationCancellation.CancelAfter(duration);
-        CancellationToken runToken = durationCancellation?.Token ?? ct;
+        using var budget = new Runtime.ExecutionBudget(
+            settings.LoopMode == ScriptLoopMode.Duration ? GetDuration(settings) : null, ct);
+        using var guard = new Runtime.HotkeyInputGuard(needsProtection, budget.Token,
+            needsProtection ? (plan, library) => ContinuousInputs.ResolveBounds(proof, plan, library) : null);
+        CancellationToken runToken = guard.Token;
 
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
         long iteration = 0;
         long lastYield = 0;
         Logger.Info($"正式版本开始：{asset.Name} · {asset.RunSummary}");
@@ -305,11 +309,10 @@ internal sealed class ScriptRunManager : IDisposable
                 if (settings.LoopMode == ScriptLoopMode.Count && iteration > settings.LoopCount)
                     break;
 
-                if (settings.LoopMode == ScriptLoopMode.Duration && elapsed.Elapsed >= duration)
-                    break;
+                if (budget.Expired) break;
 
                 if (iteration == 1 || iteration % 100 == 0) PublishStatus($"正在运行：{asset.Name} · 第 {iteration} 次");
-                runToken.ThrowIfCancellationRequested();
+                Runtime.ExecutionBudget.Checkpoint(runToken);
                 var result = await _runOnce(asset, readModel, runToken);
                 if (!result.Success)
                 {
@@ -322,25 +325,42 @@ internal sealed class ScriptRunManager : IDisposable
                 // Very short graphs can continuously enqueue normal-priority continuations.
                 // Periodically let input/stop commands and paint work drain, without adding
                 // a fixed sleep to the user's per-iteration timing.
-                if (elapsed.ElapsedMilliseconds - lastYield >= 12 &&
+                if (budget.ElapsedMilliseconds - lastYield >= 12 &&
                     SynchronizationContext.Current is System.Windows.Threading.DispatcherSynchronizationContext)
                 {
                     await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
-                    lastYield = elapsed.ElapsedMilliseconds;
+                    lastYield = budget.ElapsedMilliseconds;
                 }
             }
         }
-        catch (OperationCanceledException) when (durationCancellation?.IsCancellationRequested == true && !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (guard.Reason != null)
         {
-            Logger.Info($"脚本运行时长已到：{asset.Name}");
-            PublishStatus($"脚本运行时长已到：{asset.Name}");
+            // The execution scope has now cleaned up all its held input.
+        }
+        catch (OperationCanceledException) when (budget.Expired && !ct.IsCancellationRequested)
+        {
+            // Share the completion status with an expiry between iterations.
+        }
+
+        if (fatalResult is { InputFailure: true })
+        {
+            // Already logged by the executor. A late release fault must be
+            // visible even when a user stop or deadline caused the cleanup.
+            PublishStatus($"脚本执行失败：{asset.Name}：{fatalResult.Message}");
+            return;
+        }
+        if (guard.Reason is { } reason)
+        {
+            string message = $"「{asset.Name}」{reason}";
+            Logger.Error(message);
+            PublishStatus(message);
             return;
         }
 
         if (ct.IsCancellationRequested)
             ct.ThrowIfCancellationRequested();
 
-        if (durationCancellation?.IsCancellationRequested == true)
+        if (budget.Expired)
         {
             Logger.Info($"脚本运行时长已到：{asset.Name}");
             PublishStatus($"脚本运行时长已到：{asset.Name}");

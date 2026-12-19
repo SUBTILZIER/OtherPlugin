@@ -116,7 +116,8 @@ public sealed partial class InspectorController
                                           parameter.DefaultValue == GraphParameterDefinition.DefaultValueForType(oldType) ||
                                           type is GraphParameterType.Integer or GraphParameterType.Real &&
                                           !GraphParameterDefinition.TryNumber(type, parameter.DefaultValue, out _);
-                ClearConnectionsForParameter(node, parameter.Id);
+                if (parameter.ToPinKind() != GraphParameterDefinition.PinFor(type))
+                    ClearConnectionsForParameter(node, parameter.Id);
                 parameter.Type = type;
                 if (shouldResetDefault)
                     parameter.DefaultValue = GraphParameterDefinition.DefaultValueForType(type);

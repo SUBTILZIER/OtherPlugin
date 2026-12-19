@@ -3,7 +3,7 @@ namespace AutomationStudioWpf.Runtime;
 // One lease covers a single gesture (including reposition + click or an
 // entire chord), never a repeat interval. A held input reserves the device
 // for its script until it is released, including run-level cleanup.
-internal sealed class DeviceGate
+internal sealed class DeviceGate(Action? beforeGesture = null)
 {
     internal const int QueueLifetimeMs = 500;
     private readonly object _sync = new();
@@ -33,8 +33,9 @@ internal sealed class DeviceGate
     internal void Run(ExecutionHolds holds, CancellationToken token, Action action,
         Action<string>? progress = null, bool cleanup = false)
     {
-        long deadline = Environment.TickCount64 + QueueLifetimeMs;
-        token.ThrowIfCancellationRequested();
+        var deadline = new WaitDeadline(QueueLifetimeMs);
+        if (!cleanup) ExecutionBudget.Checkpoint(token);
+        else token.ThrowIfCancellationRequested();
         using var registration = token.UnsafeRegister(static gate => ((DeviceGate)gate!).Wake(), this);
         lock (_sync)
         {
@@ -47,18 +48,32 @@ internal sealed class DeviceGate
                 token.ThrowIfCancellationRequested();
                 if (!waiting) progress?.Invoke($"等待输入设备 · 排队上限 {QueueLifetimeMs} ms");
                 waiting = true;
-                long remaining = deadline - Environment.TickCount64;
+                int remaining = deadline.Slice(QueueLifetimeMs);
                 if (!cleanup && remaining <= 0) throw Expired();
-                Monitor.Wait(_sync, cleanup ? Timeout.Infinite : (int)remaining);
+                Monitor.Wait(_sync, cleanup ? Timeout.Infinite : remaining);
             }
             token.ThrowIfCancellationRequested();
-            if (!cleanup && Environment.TickCount64 >= deadline) throw Expired();
+            if (!cleanup && deadline.Expired) throw Expired();
             _busy = true;
         }
         try
         {
             token.ThrowIfCancellationRequested();
+            if (!cleanup && beforeGesture != null)
+            {
+                beforeGesture();
+                token.ThrowIfCancellationRequested();
+                if (deadline.Expired) throw Expired();
+            }
+            if (!cleanup) ExecutionBudget.Checkpoint(token);
             action();
+        }
+        catch (Exception error) when (Adapters.InputStateException.Find(error) is { } fault)
+        {
+            // A recovery path must not continue with an unconfirmed key-up.
+            // Sibling workers share only this execution's cancellation source.
+            holds.AbortInput(fault);
+            throw;
         }
         finally
         {

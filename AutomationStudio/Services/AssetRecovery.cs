@@ -19,14 +19,17 @@ internal sealed record TrashBatch(Guid Id, DateTimeOffset DeletedAt, string Loca
 
 /// <summary>Keep one independent, atomically published snapshot per delete. Only user-confirmed
 /// permanent deletion, or a completed save after restore, removes a snapshot.</summary>
-internal sealed class AssetRecovery
+internal sealed partial class AssetRecovery
 {
     private readonly string _folder;
+    private readonly Action? _changed;
     private static readonly JsonSerializerOptions Json = new() { MaxDepth = 96 };
-    private readonly HashSet<Guid> _restored = [];
 
-    internal AssetRecovery(string libraryPath) =>
+    internal AssetRecovery(string libraryPath, Action? changed = null)
+    {
         _folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(libraryPath))!, "RecycleBin");
+        _changed = changed;
+    }
 
     private string FileFor(Guid id) => Path.Combine(_folder, $"{id:N}.json");
 
@@ -38,6 +41,7 @@ internal sealed class AssetRecovery
         var batch = new TrashBatch(Guid.NewGuid(), DateTimeOffset.Now, location,
             items.Select(GraphLibraryMapper.ToContentAssetModel).ToList(), children.Select(AssetPlace.Of).ToList(), pending, promotedAs);
         AtomicJsonFileStore.Write(FileFor(batch.Id), batch, Json);
+        _changed?.Invoke();
         return batch;
     }
 
@@ -46,6 +50,7 @@ internal sealed class AssetRecovery
         graph.Validate();
         var batch = new TrashBatch(Guid.NewGuid(), DateTimeOffset.Now, location, [], [], Graph: graph);
         AtomicJsonFileStore.Write(FileFor(batch.Id), batch, Json);
+        _changed?.Invoke();
         return batch.Id;
     }
 
@@ -90,7 +95,7 @@ internal sealed class AssetRecovery
     {
         if (!Directory.Exists(_folder)) yield break;
         foreach (var file in Directory.EnumerateFiles(_folder, "*.json"))
-            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) && !_restored.Contains(id))
+            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) && !_restored.ContainsKey(id))
                 yield return id;
     }
 
@@ -132,22 +137,14 @@ internal sealed class AssetRecovery
         return restored;
     }
 
-    internal void MarkRestored(Guid id) => _restored.Add(id);
-    internal void ForgetPending() => _restored.Clear();
-    internal void CompleteSave()
+    // A second dock may still hold a stale command when a restore finishes.
+    // Pending receipts are owned by the save transaction, not by the shelf.
+    internal bool Purge(Guid id)
     {
-        foreach (var id in _restored.ToArray())
-        {
-            try { Purge(id); }
-            catch (Exception e) { Logging.Logger.Warn("清理已恢复副本失败：" + e.Message); }
-        }
-        _restored.Clear();
-    }
-
-    internal void Purge(Guid id)
-    {
+        if (_restored.ContainsKey(id)) return false;
         File.Delete(FileFor(id));
-        _restored.Remove(id);
+        _changed?.Invoke();
+        return true;
     }
 }
 

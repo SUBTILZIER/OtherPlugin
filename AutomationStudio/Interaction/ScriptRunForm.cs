@@ -18,6 +18,18 @@ internal sealed record HotkeyEdit(ScriptHotkeyInputKind Kind, string Key, string
     public static HotkeyEdit From(ScriptHotkeySettings hotkey) =>
         new(hotkey.InputKind, hotkey.Key, hotkey.PressCount.ToString(), hotkey.TriggerWindowMs.ToString());
 
+    internal ScriptHotkeySettings Read()
+    {
+        var key = new ScriptHotkeySettings
+        {
+            InputKind = Kind, Key = Key,
+            PressCount = int.TryParse(Count, out int count) ? count : 0,
+            TriggerWindowMs = int.TryParse(Milliseconds, out int ms) ? ms : 0
+        };
+        key.NormalizeUnused();
+        return key;
+    }
+
     public void CopyKey(ScriptHotkeySettings target)
     {
         target.Key = Key;
@@ -66,24 +78,37 @@ internal sealed record ScriptRunEdit(ScriptLoopMode Mode, string Count, string H
 
     internal RunProblem? CheckHotkeys(ScriptRunSettings proposed, bool hotkeysEnabled)
     {
-        if (ValidateKey(Start, proposed.StartHotkey, true) is { } startError) return startError;
-        if (ValidateKey(Stop, proposed.StopHotkey, false) is { } stopError) return stopError;
+        proposed.LoopMode = Mode;
+        proposed.StartHotkey = Start.Read();
+        proposed.StopHotkey = Stop.Read();
+        return CheckBindings(proposed, hotkeysEnabled);
+    }
+
+    internal static RunProblem? CheckBindings(ScriptRunSettings proposed, bool hotkeysEnabled)
+    {
+        if (ValidateKey(proposed.StartHotkey, true) is { } startError) return startError;
+        if (ValidateKey(proposed.StopHotkey, false) is { } stopError) return stopError;
         if (hotkeysEnabled && proposed.RequiresStopHotkey) return new(RunField.Stop, "持续运行并绑定启动热键时，还需设置终止热键。");
         if (hotkeysEnabled && ScriptHotkeyService.SameHotkey(proposed.StartHotkey, proposed.StopHotkey))
             return new(RunField.Stop, "终止键须独占，与启动键不能共用，即使连按次数不同。");
         return null;
     }
 
-    private static RunProblem? ValidateKey(HotkeyEdit edit, ScriptHotkeySettings key, bool start)
+    internal static RunProblem? ValidateKey(ScriptHotkeySettings key, bool start) => ValidateKey(key, start, out _);
+
+    internal static RunProblem? ValidateKey(ScriptHotkeySettings key, bool start, out HotkeyAddress? address)
     {
+        address = null;
+        if (string.IsNullOrWhiteSpace(key.Key)) return null;
         string label = start ? "启动" : "终止";
-        edit.CopyKey(key);
-        if (!int.TryParse(edit.Count, out int count) || count < 1) return new(start ? RunField.StartCount : RunField.StopCount, $"{label}热键的按下次数需为正整数。");
-        if (!int.TryParse(edit.Milliseconds, out int ms) || ms is < 100 or > 10000)
-            return new(start ? RunField.StartWindow : RunField.StopWindow, $"{label}热键的时间窗需为 100～10000 毫秒的整数。");
-        key.PressCount = count;
-        key.TriggerWindowMs = ms;
-        if (key.IsConfigured && HotkeyAddress.Resolve(key) == null)
+        if (!key.ValidCount)
+            return new(start ? RunField.StartCount : RunField.StopCount,
+                $"{label}热键的按下次数需为 1～{ScriptHotkeySettings.MaximumPressCount} 次。");
+        if (!key.ValidWindow)
+            return new(start ? RunField.StartWindow : RunField.StopWindow,
+                $"{label}热键的时间窗需为 {ScriptHotkeySettings.MinimumWindowMs}～{ScriptHotkeySettings.MaximumWindowMs} 毫秒的整数。");
+        address = HotkeyAddress.Resolve(key);
+        if (address == null)
             return new(start ? RunField.Start : RunField.Stop, $"{label}热键「{key.Key}」无效，请重新设置。");
         return null;
     }

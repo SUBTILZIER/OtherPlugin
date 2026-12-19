@@ -63,6 +63,7 @@ internal static partial class Program
         Point FromDock(double x) => w.DrawerBody.TranslatePoint(new Point(w.DrawerBody.ActualWidth * x, w.DrawerBody.ActualHeight / 2), w);
         void Drag(Button button, double x, bool cancel = false)
         {
+            PreparePointerSource(button);
             button.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
                 { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
             Require(button.IsMouseCaptured, "Dock handle did not capture.");

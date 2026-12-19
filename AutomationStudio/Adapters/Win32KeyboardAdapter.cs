@@ -4,131 +4,26 @@ using AutomationStudioWpf.Graph;
 
 namespace AutomationStudioWpf.Adapters;
 
-public sealed class Win32KeyboardAdapter : IKeyboardAdapter, IExecutionScopedInputAdapter
+public sealed class Win32KeyboardAdapter : IKeyboardAdapter, IExecutionScopedInputAdapter, IInputRecovery
 {
-    private readonly object _gate = new();
-    private readonly Dictionary<Guid, HashSet<byte>> _pressedKeysByExecution = [];
-    private readonly Dictionary<byte, int> _keyHoldCounts = [];
+    private readonly PhysicalInputLedger<byte> _keys;
+
+    public Win32KeyboardAdapter() : this(SendKey) { }
+
+    internal Win32KeyboardAdapter(Action<byte, bool> send, Action? delay = null) =>
+        _keys = new(send, delay);
 
     public void ExecuteKey(string key, PressReleaseMode mode)
     {
-        if (mode != PressReleaseMode.Release)
-            RuntimeShutdownGate.ThrowIfShutdownStarted();
-
-        byte vkCode = KeyboardKeys.PhysicalKey(key);
-        if (vkCode == 0)
-            throw new ArgumentException($"不支持的键盘按键：{key}", nameof(key));
-
-        switch (mode)
-        {
-            case PressReleaseMode.Click:
-                ClickKey(vkCode);
-                break;
-            case PressReleaseMode.Press:
-                PressKey(RuntimeExecutionInputContext.CurrentExecutionId, vkCode);
-                break;
-            case PressReleaseMode.Release:
-                ReleaseKey(RuntimeExecutionInputContext.CurrentExecutionId, vkCode);
-                break;
-        }
+        byte code = KeyboardKeys.PhysicalKey(key);
+        if (code == 0) throw new ArgumentException($"不支持的键盘按键：{key}", nameof(key));
+        _keys.Apply(code, mode);
     }
 
-    public void ReleaseAllKeys() => ReleaseAllExecutions();
-
-    void IExecutionScopedInputAdapter.ReleaseExecution(Guid executionId) => ReleaseExecution(executionId);
-
-    void IExecutionScopedInputAdapter.ReleaseAllExecutions() => ReleaseAllExecutions();
-
-    private void ClickKey(byte vkCode)
-    {
-        lock (_gate)
-        {
-            RuntimeShutdownGate.ThrowIfShutdownStarted();
-            SendKey(vkCode, false);
-            Thread.Sleep(50);
-            SendKey(vkCode, true);
-            if (!RuntimeShutdownGate.IsShutdownStarted && _keyHoldCounts.GetValueOrDefault(vkCode) > 0)
-                SendKey(vkCode, false);
-        }
-    }
-
-    private void PressKey(Guid executionId, byte vkCode)
-    {
-        lock (_gate)
-        {
-            RuntimeShutdownGate.ThrowIfShutdownStarted();
-            if (!_pressedKeysByExecution.TryGetValue(executionId, out var pressedKeys))
-            {
-                pressedKeys = [];
-                _pressedKeysByExecution[executionId] = pressedKeys;
-            }
-
-            if (!pressedKeys.Add(vkCode))
-            {
-                SendKey(vkCode, false);
-                return;
-            }
-
-            int holdCount = _keyHoldCounts.GetValueOrDefault(vkCode);
-            if (holdCount == 0)
-                SendKey(vkCode, false);
-            _keyHoldCounts[vkCode] = holdCount + 1;
-        }
-    }
-
-    private void ReleaseKey(Guid executionId, byte vkCode)
-    {
-        lock (_gate)
-        {
-            if (_pressedKeysByExecution.TryGetValue(executionId, out var pressedKeys) && pressedKeys.Remove(vkCode))
-            {
-                if (pressedKeys.Count == 0)
-                    _pressedKeysByExecution.Remove(executionId);
-                DecrementHold(vkCode);
-                return;
-            }
-
-            if (_keyHoldCounts.GetValueOrDefault(vkCode) == 0)
-                SendKey(vkCode, true);
-        }
-    }
-
-    private void ReleaseExecution(Guid executionId)
-    {
-        lock (_gate)
-        {
-            if (!_pressedKeysByExecution.Remove(executionId, out var pressedKeys))
-                return;
-
-            RuntimeExecutionInputContext.ReleaseEach(pressedKeys, DecrementHold);
-        }
-    }
-
-    private void ReleaseAllExecutions()
-    {
-        lock (_gate)
-        {
-            _pressedKeysByExecution.Clear();
-            RuntimeExecutionInputContext.ReleaseEach(_keyHoldCounts.Keys.ToArray(), vkCode =>
-            {
-                SendKey(vkCode, true);
-                _keyHoldCounts.Remove(vkCode);
-            });
-        }
-    }
-
-    private void DecrementHold(byte vkCode)
-    {
-        int holdCount = _keyHoldCounts.GetValueOrDefault(vkCode);
-        if (holdCount <= 1)
-        {
-            SendKey(vkCode, true);
-            _keyHoldCounts.Remove(vkCode);
-            return;
-        }
-
-        _keyHoldCounts[vkCode] = holdCount - 1;
-    }
+    public void ReleaseAllKeys() => _keys.ReleaseAll();
+    void IExecutionScopedInputAdapter.ReleaseExecution(Guid id) => _keys.ReleaseExecution(id);
+    void IExecutionScopedInputAdapter.ReleaseAllExecutions() => _keys.ReleaseAll();
+    void IInputRecovery.RecoverPendingReleases() => _keys.RecoverPendingReleases();
 
     private static void SendKey(byte vkCode, bool keyUp)
     {

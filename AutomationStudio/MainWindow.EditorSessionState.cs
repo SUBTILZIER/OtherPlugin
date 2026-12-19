@@ -186,7 +186,7 @@ public partial class MainWindow
         CommitAllSessionsToAssets(applyInspectorForActive: true);
         if (!PersistIncludingRunEdits())
             return false;
-        _trash?.CompleteSave();
+        _trash?.CompleteSave(ContentBrowserItems);
         _draftTimer.Stop();
         _savedStructure = WorkspaceKeys().ToArray();
         if (_restoredWorkspace)

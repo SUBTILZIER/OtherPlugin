@@ -17,6 +17,7 @@ public sealed class FindImageNodeExecutor : INodeExecutor
     internal NodeExecutionResult Execute(NodeExecutionRequest request, Action<ImageRecognitionReport>? report)
     {
         GraphRuntimeNode node = request.Node;
+        if (!ImageSearchSources.IsValid(node.ImageSearchSourceMode)) return NodeExecutionResult.Fatal(ImageSearchSources.Error);
         // A miss in a later loop iteration must not reuse the last hit.
         request.Context.Remove(node.Id, "center");
         request.Context.Remove(node.Id, "score");
@@ -100,6 +101,7 @@ public sealed class FindImageNodeExecutor : INodeExecutor
             new
             {
                 template_path = imagePath,
+                preview = report != null && node.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage,
                 source_mode = node.ImageSearchSourceMode.ToString(),
                 source_image_path = sourcePath,
                 threshold_percent = threshold,

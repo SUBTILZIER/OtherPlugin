@@ -39,7 +39,7 @@ jobs:
           $results = Join-Path $PWD 'artifacts/tests'
           New-Item -ItemType Directory -Force -Path $results | Out-Null
           $failed = @()
-          foreach ($suite in 'variables', 'docks', 'workbench', 'recovery', 'logs', 'picker', 'keyboard', 'hotkey-conflicts', 'blueprints', 'ime', 'loops') {
+          foreach ($suite in 'variables', 'call-signatures', 'docks', 'workbench', 'recovery', 'save-recovery', 'runtime-dialog', 'shutdown-guard', 'run-clock', 'logs', 'picker', 'keyboard', 'hotkey-conflicts', 'blueprints', 'ime', 'loops') {
             Write-Host "::group::EditorSmoke --$suite"
             $arguments = @('run', '--project', 'Tests/AutomationStudio.EditorSmoke', '-c', 'Release', '--no-build', '--', "--$suite")
             & dotnet @arguments 2>&1 | Tee-Object -FilePath (Join-Path $results "$suite.log")

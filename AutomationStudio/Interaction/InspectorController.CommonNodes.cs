@@ -322,7 +322,13 @@ public sealed partial class InspectorController
             _commonEnumLabel.Text = "查找源";
             AddCommonEnumOption("实时截屏", ImageSearchSourceMode.RealtimeScreenshot.ToString());
             AddCommonEnumOption("手动配置图像", ImageSearchSourceMode.ManualImage.ToString());
-            SelectCommonEnumValue(ParseImageSearchSourceMode(node.Text2).ToString());
+            var mode = ImageSearchSources.Parse(node.Text2);
+            if (mode == ImageSearchSourceMode.Invalid)
+                _commonEnumComboBox.Items.Add(new WpfComboBoxItem
+                {
+                    Content = "查找源无效，请重新选择", Tag = nameof(ImageSearchSourceMode.Invalid), IsEnabled = false
+                });
+            SelectCommonEnumValue(mode.ToString());
             return;
         }
 

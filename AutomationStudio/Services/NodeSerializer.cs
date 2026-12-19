@@ -235,9 +235,7 @@ public static class NodeSerializer
                 Y = file.Y,
                 ImagePath = file.ImagePath ?? string.Empty,
                 SourceImagePath = file.SourceImagePath ?? string.Empty,
-                SourceMode = Enum.TryParse<ImageSearchSourceMode>(file.ImageSearchSourceMode, true, out var sourceMode)
-                    ? sourceMode
-                    : ImageSearchSourceMode.RealtimeScreenshot,
+                SourceMode = ImageSearchSources.Parse(file.ImageSearchSourceMode),
                 SimilarityThresholdPercent = file.SimilarityThresholdPercent,
                 UseRegion = file.UseFindImageRegion,
                 RegionX = file.FindImageRegionX,
@@ -255,9 +253,12 @@ public static class NodeSerializer
                 X = file.X,
                 Y = file.Y,
                 ProgramPath = file.ProgramPath ?? file.ImagePath ?? string.Empty,
-                WaitTimeoutMs = file.WaitTimeoutMs > 0 ? file.WaitTimeoutMs : (file.DelayMs > 0 ? file.DelayMs : 60000),
+                WaitTimeoutMs = file.WaitTimeoutMs > 0 ? file.WaitTimeoutMs :
+                    LegacyLaunch(file) && file.DelayMs > 0 ? file.DelayMs : StartProgramNodeViewModel.DefaultTimeoutMs,
                 FailureAction = Enum.TryParse<ProgramStartFailureAction>(file.FailureAction ?? file.ScrollAction, true, out var fa) ? fa : ProgramStartFailureAction.None,
-                RetryCount = file.RetryCount > 0 ? file.RetryCount : (file.ScrollSpeed > 0 ? file.ScrollSpeed : 3),
+                RetryCount = LegacyLaunch(file) && file.RetryCount == 0
+                    ? (file.ScrollAction == null ? StartProgramNodeViewModel.DefaultRetryCount : Math.Max(0, file.ScrollSpeed))
+                    : Math.Max(0, file.RetryCount),
             },
 
             NodeKind.MouseClick => new MouseClickNodeViewModel(file.Id)
@@ -731,6 +732,11 @@ public static class NodeSerializer
             ? GraphParameterDefinition.DefaultValueForType(parameter.Type)
             : parameter.DefaultValue,
     };
+
+    // Older graphs stored launch configuration in image/delay/wheel fields.
+    // Modern graphs always write ProgramPath and FailureAction, including
+    // explicit zero retries. A default ScrollSpeed (120) is not a retry count.
+    private static bool LegacyLaunch(NodeFileModel file) => file.ProgramPath == null && file.FailureAction == null;
 
     private static PressReleaseMode DeserializeOperationMode(string? mode)
     {

@@ -163,7 +163,8 @@ public partial class MainWindow
             asset.UpdateResponse(listening ? saved!.RunSettings : null,
                 reason ?? (configured && !listening ? "全局快捷键监听失败，请检查设备和日志。" : null),
                 blocked: reason != null, published: SavedFor(asset)?.RunSettings,
-                publishedInput: SavedFor(asset)?.PublishedInput);
+                publishedInput: SavedFor(asset)?.PublishedInput,
+                invalidGraph: refreshResult.Plan?.HasGraphError(asset) == true);
         }
 
         if (AssetsMaximized) RefreshAssetDetails();

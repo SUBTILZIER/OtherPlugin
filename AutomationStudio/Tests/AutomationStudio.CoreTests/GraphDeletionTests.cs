@@ -83,10 +83,10 @@ public sealed class GraphDeletionTests
             Assert.HasCount(2, restored.Graph.Nodes);
             owner.Functions.Add(restored);
             Assert.ThrowsExactly<InvalidOperationException>(() => snapshot.Restore(owner, [owner]));
-            bin.MarkRestored(id);
+            bin.MarkGraphRestored(id, snapshot);
             Assert.IsEmpty(bin.Ids().ToList());
             Assert.AreEqual(id, new AssetRecovery(path).Ids().Single());
-            bin.CompleteSave();
+            bin.CompleteSave([owner]);
             Assert.IsEmpty(new AssetRecovery(path).Ids().ToList());
         }
         finally { folder.Delete(true); }

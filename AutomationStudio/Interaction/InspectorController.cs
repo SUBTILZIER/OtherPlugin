@@ -152,12 +152,16 @@ public sealed partial class InspectorController : IDisposable
     private NodeBaseViewModel? _displayedNode;
     private bool _isLoading;
 
+    internal Action? SignatureChanged { get; set; }
+
     private void EditStructure(string name, Action edit)
     {
+        bool definition = _displayedNode is ParameterNodeBaseViewModel;
         if (Commands is not null)
             Commands.Execute(name, () => _editorService.RunBatchedEdit(edit));
         else
             _editorService.RunBatchedEdit(edit);
+        if (definition) SignatureChanged?.Invoke();
     }
 
     private void EditValue(Action edit)
@@ -1051,6 +1055,7 @@ public sealed partial class InspectorController : IDisposable
             _ => null,
         };
         Commands?.RecordNodeEdit(before, node, group);
+        if (node is ParameterNodeBaseViewModel) SignatureChanged?.Invoke();
         _markDirty();
         _hintTextBlock.Text = $"当前选中：{node.Title}";
         _setStatus($"已修改：{node.Title}");

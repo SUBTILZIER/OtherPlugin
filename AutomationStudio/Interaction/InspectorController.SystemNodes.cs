@@ -208,14 +208,11 @@ public sealed partial class InspectorController
             }
         }
 
-        _findImageSourceModeComboBox.SelectedIndex = 1;
+        _findImageSourceModeComboBox.SelectedIndex = -1;
     }
 
-    private ImageSearchSourceMode GetFindImageSourceMode()
-    {
-        string tag = GetSelectedComboTag(_findImageSourceModeComboBox, ImageSearchSourceMode.RealtimeScreenshot.ToString());
-        return Enum.TryParse(tag, true, out ImageSearchSourceMode mode) ? mode : ImageSearchSourceMode.RealtimeScreenshot;
-    }
+    private ImageSearchSourceMode GetFindImageSourceMode() =>
+        ImageSearchSources.Parse(GetSelectedComboTag(_findImageSourceModeComboBox, nameof(ImageSearchSourceMode.Invalid)));
 
     private void UpdateFindImageSourcePathVisibility(ImageSearchSourceMode mode)
     {
@@ -230,22 +227,14 @@ public sealed partial class InspectorController
         return Enum.TryParse(tag, true, out WindowInputMode mode) ? mode : WindowInputMode.Manual;
     }
 
-    private ImageSearchSourceMode GetCommonImageSearchSourceMode()
-    {
-        string tag = GetSelectedComboTag(_commonEnumComboBox, ImageSearchSourceMode.RealtimeScreenshot.ToString());
-        return Enum.TryParse(tag, true, out ImageSearchSourceMode mode) ? mode : ImageSearchSourceMode.RealtimeScreenshot;
-    }
+    private ImageSearchSourceMode GetCommonImageSearchSourceMode() =>
+        ImageSearchSources.Parse(GetSelectedComboTag(_commonEnumComboBox, nameof(ImageSearchSourceMode.Invalid)));
 
     private ScreenshotSaveMode GetCommonScreenshotSaveMode()
     {
         string tag = GetSelectedComboTag(_commonEnumComboBox, ScreenshotSaveMode.Auto.ToString());
         return Enum.TryParse(tag, true, out ScreenshotSaveMode mode) ? mode : ScreenshotSaveMode.Auto;
     }
-
-    private static ImageSearchSourceMode ParseImageSearchSourceMode(string? mode) =>
-        Enum.TryParse(mode, true, out ImageSearchSourceMode parsed)
-            ? parsed
-            : ImageSearchSourceMode.RealtimeScreenshot;
 
     private static ScreenshotSaveMode ParseScreenshotSaveMode(string? mode) =>
         Enum.TryParse(mode, true, out ScreenshotSaveMode parsed)
@@ -255,7 +244,7 @@ public sealed partial class InspectorController
     private static string GetCommonEnumFallback(NodeKind kind) =>
         kind switch
         {
-            NodeKind.WaitImage or NodeKind.WaitImageDisappear => ImageSearchSourceMode.RealtimeScreenshot.ToString(),
+            NodeKind.WaitImage or NodeKind.WaitImageDisappear => nameof(ImageSearchSourceMode.Invalid),
             NodeKind.SaveScreenshot => ScreenshotSaveMode.Auto.ToString(),
             _ => string.Empty,
         };

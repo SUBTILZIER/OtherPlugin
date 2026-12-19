@@ -40,7 +40,7 @@ public partial class MainWindow
     {
         if (_helpCenter is null)
         {
-            _helpCenter = new HelpCenter(this);
+            _helpCenter = _scriptHotkeyService.TrackTool(new HelpCenter(this));
             _helpCenter.Closed += (_, _) => _helpCenter = null;
             _helpCenter.Show();
         }

@@ -127,7 +127,7 @@ internal static class NumericEvaluator
             NodeKind.MathLerp => Interpolate(a, b, c),
             NodeKind.NormalizeRange => Fraction(a, b, c),
             NodeKind.MapRangeClamped => Interpolate(values[3], values[4], Math.Clamp(Fraction(a, b, c), 0, 1)),
-            NodeKind.SnapToStep => Math.Round(a / b, MidpointRounding.AwayFromZero) * b,
+            NodeKind.SnapToStep => DecimalRounding.Snap(a, b),
             NodeKind.MathTruncate => AsInt(node, Math.Truncate(a)),
             NodeKind.MathRound => AsInt(node, Math.Round(a, MidpointRounding.AwayFromZero)),
             NodeKind.MathFloor => AsInt(node, Math.Floor(a)),
@@ -162,7 +162,7 @@ internal static class NumericEvaluator
             NodeKind.EaseInOut => Interpolate(a, b, c < .5 ? .5 * Math.Pow(2 * c, values[3]) :
                 1 - .5 * Math.Pow(2 - 2 * c, values[3])),
             NodeKind.MillisecondsToSeconds => a / 1000d,
-            NodeKind.SecondsToMs => AsInt(node, Math.Round(a * 1000, MidpointRounding.AwayFromZero)),
+            NodeKind.SecondsToMs => AsInt(node, DecimalRounding.Milliseconds(a)),
             NodeKind.MakePoint => PixelCoordinates.TryCreate(a, b, out var point) ? point : throw Error(node, PixelCoordinates.Error),
             _ => throw Error(node, "未注册的数学运算。"),
         };

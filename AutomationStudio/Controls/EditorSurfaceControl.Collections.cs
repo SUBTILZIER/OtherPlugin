@@ -41,7 +41,7 @@ public partial class EditorSurfaceControl
         return declaration?.Type == binding.Type ? declaration : null;
     }
 
-    private GraphExecutionPlan PreviewPlan()
+    internal GraphExecutionPlan PreviewPlan()
     {
         var plan = Session!.EditorService.BuildExecutionPlan();
         if (IsMain) return plan;

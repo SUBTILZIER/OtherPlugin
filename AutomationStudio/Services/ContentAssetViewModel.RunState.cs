@@ -16,8 +16,7 @@ public sealed partial class ContentAssetViewModel
     private string? _listeningKey;
     private string? _activeBindings;
     private string? _registrationError;
-    private bool _blocked;
-    private bool _missingStop;
+    private string? _blockedLabel;
     private string? _publishedMode;
 
     [JsonIgnore]
@@ -62,17 +61,21 @@ public sealed partial class ContentAssetViewModel
     // Only a successful registration supplies a live key. A draft or disabled
     // binding must never appear as an active keyboard shortcut.
     internal void UpdateResponse(ScriptRunSettings? listening, string? error = null, bool blocked = false,
-        ScriptRunSettings? published = null, string? publishedInput = null)
+        ScriptRunSettings? published = null, string? publishedInput = null, bool invalidGraph = false)
     {
         string? key = listening?.StartHotkey.ToString();
         string? summary = listening == null ? null : Shortcuts(listening);
         published ??= listening;
         string? mode = published == null ? null : ModeText(published, publishedInput != null);
-        bool missingStop = blocked && publishedInput != null && published != null && ContinuousInputs.NeedsStop(published);
-        if ((_listeningKey, _activeBindings, _registrationError, _blocked, _publishedMode, _missingStop) ==
-            (key, summary, error, blocked, mode, missingStop)) return;
-        _missingStop = missingStop;
-        (_listeningKey, _activeBindings, _registrationError, _blocked, _publishedMode) = (key, summary, error, blocked, mode);
+        string? blockedLabel = !blocked ? null : invalidGraph ? "图表错误" :
+            published != null && (ScriptRunEdit.ValidateKey(published.StartHotkey, true) != null ||
+                                  ScriptRunEdit.ValidateKey(published.StopHotkey, false) != null) ? "热键无效" :
+            published != null && (published.RequiresStopHotkey ||
+                publishedInput != null && ContinuousInputs.NeedsStop(published)) ? "缺终止键" : "热键冲突";
+        if ((_listeningKey, _activeBindings, _registrationError, _blockedLabel, _publishedMode) ==
+            (key, summary, error, blockedLabel, mode)) return;
+        (_listeningKey, _activeBindings, _registrationError, _blockedLabel, _publishedMode) =
+            (key, summary, error, blockedLabel, mode);
         NotifyRunSettingsChanged();
     }
 
@@ -103,7 +106,8 @@ public sealed partial class ContentAssetViewModel
         _ => $"运行 {settings.LoopCount} 次",
     });
 
-    internal string? PublishedInput { get; init; }
+    internal ScriptActivation? PublishedCheck { get; init; }
+    internal string? PublishedInput => PublishedCheck?.ContinuousInput;
 
     [JsonIgnore]
     public string RunSummary
@@ -153,7 +157,7 @@ public sealed partial class ContentAssetViewModel
 
     [JsonIgnore]
     public string ResponseLabel => !IsScriptEnabled ? "禁止响应" :
-        _missingStop ? "缺终止键" : _blocked ? "热键冲突" :
+        _blockedLabel != null ? _blockedLabel :
         _registrationError != null ? "监听失败" : _listeningKey != null ? "响应中" :
         EditingSettings.StartHotkey.IsConfigured ? "待生效" : "未设热键";
 

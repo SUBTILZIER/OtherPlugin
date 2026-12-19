@@ -141,14 +141,9 @@ public sealed class FunctionCallNodeViewModel : NodeBaseViewModel
 
     public void SyncPins()
     {
-        InputPins.Clear();
-        OutputPins.Clear();
-        AddInput("exec_in", "执行输入", PinKind.Execution);
-        foreach (var input in InputParameters)
-            AddInput(input.Id, input.Name, input.ToPinKind());
-        AddOutput("exec_out", "执行输出", PinKind.Execution);
-        foreach (var output in OutputParameters)
-            AddOutput(output.Id, output.Name, output.ToPinKind());
+        CallNodeParameterSync.SyncPins(this, PinDirection.Input, InputParameters);
+        CallNodeParameterSync.SyncPins(this, PinDirection.Output, OutputParameters);
+        OnPropertyChanged(nameof(Height));
         RefreshDescription();
     }
 
@@ -157,6 +152,35 @@ public sealed class FunctionCallNodeViewModel : NodeBaseViewModel
 
 internal static class CallNodeParameterSync
 {
+    // Labels and ordering can change while an external caller is still open.
+    // Keep connected endpoints by identity instead of replacing the entire wire set.
+    internal static void SyncPins(NodeBaseViewModel owner, PinDirection direction,
+        IReadOnlyList<GraphParameterDefinition> parameters)
+    {
+        bool input = direction == PinDirection.Input;
+        var pins = input ? owner.InputPins : owner.OutputPins;
+        if (pins.Count == 0)
+            pins.Add(new PinViewModel(owner, input ? "exec_in" : "exec_out",
+                input ? "执行输入" : "执行输出", direction, PinKind.Execution));
+        int index = 1;
+        foreach (var parameter in parameters)
+        {
+            var kind = parameter.ToPinKind();
+            int next = index;
+            while (next < pins.Count && (pins[next].Name != parameter.Id || pins[next].Kind != kind)) next++;
+            if (next == pins.Count)
+                pins.Insert(index, new(owner, parameter.Id, parameter.Name, direction, kind));
+            else
+            {
+                if (next != index) pins.Move(next, index);
+                pins[index].UpdateDisplayName(parameter.Name);
+                pins[index].AnchorPoint = default;
+            }
+            index++;
+        }
+        while (pins.Count > index) pins.RemoveAt(pins.Count - 1);
+    }
+
     public static void Merge(
         ObservableCollection<GraphParameterDefinition> target,
         IEnumerable<GraphParameterDefinition> signature,
@@ -171,7 +195,7 @@ internal static class CallNodeParameterSync
             var next = parameter.Clone();
             if (preserveDefaultValue &&
                 oldById.TryGetValue(parameter.Id, out var old) &&
-                old.Type == parameter.Type)
+                old.ToPinKind() == parameter.ToPinKind())
             {
                 next.DefaultValue = old.DefaultValue;
             }

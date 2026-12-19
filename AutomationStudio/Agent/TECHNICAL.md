@@ -8,6 +8,19 @@
 
 ## 大纲 / 索引
 
+- 1.8.8：GraphRuntimePlanBuilder.Assemble 与 GraphValidator.ValidateDataFlow 供编辑器编译、保存版本预检共用，不再按节点清单跳检。ConditionRoutes 检查必读数据来源；区分可选输入、惰性选择、控制口与执行口。ScriptFlow 复用 FlowSemantics、FlowCall 和 GateRule 进行结构检查与输入保护；While 先查上限再做条件预检，失败重试保留已消费的门控，普通汇合不是回边。只在终止路径对当前检查无影响时合并，不提高状态预算，也不执行适配器。
+- 执行帧只消费属于自己的信号。ToDo 返源在同一上下文中穿过顺序和循环，工作线程与子调用各有上下文。并行等值写入合并所有有效来源；覆盖、删除和失败回滚都需处理来源失效。随机流按实际值、写入源与轮次分配，抽样成功才提交。并行冲突比较用 RuntimeValueIdentity，区别于用户的数值比较。
+- ExecutionBudget 使用单调计时，计时线程不依赖脚本工作池，进入动作前再次复核。WaitDeadline 控制查询与返回两端，超时不再补轮询。RuntimeShutdownGate 通知所有运行，清理与正常输入分道。PhysicalInputLedger 按原持有者的取消域判断是否恢复；最终释放错误优先于正常停止提示。EditorSmoke 的 --run-clock、--shutdown-guard 必须独立进程运行。
+- 运行弹窗可取消，帮助和色盘处于前台时允许终止、不启动。热键连按次数、时窗、修饰键与失效手势共享校验；编译失败可保存，不发布启动绑定。函数和事件签名变化按依赖更新已打开和关闭的调用方，历史/粘贴先校验；回收恢复凭据只随对应资产成功落盘后提交。EditorSmoke --call-signatures、--save-recovery、--runtime-dialog、--hotkey-conflicts 均使用隔离库。
+- 识别使用同一来源模式、模板内容和时间预算。跨进程只继承本次指定的标准流，迟到结果不回写。100% 阈值验证有效像素，按全局排序和重叠去重后确定目标数。运行包测试须核对实际装入的 DLL 及 Python/find_image.py；旧用例若期望在 80 ms 超时后再进行第二次 200 ms 轮询，现应只检查一次并走超时出口。
+
+- 1.8.7：FlowSemantics 和 GateRule 为执行器与 ContinuousInputs.PathAnalysis 共用的端口、信号和状态转移规则。检查器对未知条件枚举出口（包括未连线的出口），按执行帧传递持有与门控历史；普通链迭代、嵌套结构有界。Break / Continue 在最内层循环消费，Return 由调用者消费，成功汇合只取各工作线程的最终状态。ControlFlowParityTests 用有界实跑的前缀对比注册结果。
+- 未配置独立终止键或限时的热键运行使用 HotkeyInputGuard；无界等待登记在每次执行的 ExecutionHolds 上，与兄弟线程完成时相互检查。保护触发直接取消根令牌，不能当作普通失败路由。手动运行、其他运行及已设保护的任务保持独立。RuntimeHoldGuardTests 负责模拟设备与清理验证。
+- 随机流按实际取值依赖与分支快照辨认来源，不以是否写过变量或线程抵达顺序分类；多个来源同轮共享的样本保护原有序列。保留动态变界、换种、惰性选择与扇出回归。
+
+- 1.8.6：ContinuousInputs.PathAnalysis 在绑定、正式快照和实际启动共用。按执行入口及后续路径合并可能持有的物理键位；控制入口只改状态，初始关闭的执行口等可达的打开/重置指令。检查跨顺序、函数、循环和并行等待；未知时限按可能无限处理。刷新时不要把发布快照降级成无图信息的草稿。回归见 InputRouteGuardTests。
+- 随机流先按参数命中，缺失时只复用当前 FlowScope 的空闲序列，传递原始读取者而非共享缓存对象。分支写入快照后有独立的读取标识。ParameterRoutingTests 同时覆盖迟到、首次同值后分化及动态上界。热键的修饰键判断独立于窗口激活态，终止指令不受限制；EditorSmoke --hotkey-conflicts 使用进程内事件验证。
+
 - 1.8.5：每个 MultiThread 端口独立持有输入。DeviceGate 在空闲时核对所有有效持有者是否位于请求者的祖先链；成功汇合后在锁内转移所有权，失败只回收组内新增持有。失效拖动目标是例外：必须释放继承的鼠标键。滚轮在拿到设备后复核时限。并行随机流按同轮占用选择独立序列，不以并行状态或新范围作为重新播种条件。FlowSpec.Match 供实际执行与静态持续输入检查共用；不确定的路径保留保护。
 - 热键：停止时切断本脚本尚未完成的连按；保留其他脚本已取得的匹配和较短的待匹配手势，避免终止三击脚本时吞掉双击的第一次。全局与试按均忽略无关按键。LocalKeyLabel 同时用于前台按键分流和设置提示，主窗口与独立图表共用判断。HotkeyPriorityTests、GestureSafetyTests、ParameterRoutingTests、ContinuousInputTests、EditorSmoke --hotkey-conflicts 覆盖。非交互桌面可单独运行 --no-pointer-capture，但该结果不代表鼠标捕获通过。
 
@@ -603,7 +616,7 @@ ExecuteChain() → ExecuteNode() → NodeRegistry → INodeExecutor → Adapter
 - `WarnButContinue`：业务未命中或参数可退化，写 Warn，继续后续节点。
 - `FatalStop`：依赖缺失、脚本崩溃、Win32 异常、超时、执行环路等，写 Error，停止执行。
 - `ToDo` 节点通过 `NodeExecutionResult.Jump(...)` 改变执行位置；`ReturnAfterJump` 为 true 时，目标链结束后继续 `ToDo.exec_out`。
-- Return-after-target 的目标链由 `ExecuteReturnJump(...)` 调用 `ExecuteFromNode(..., stopBeforeNodeId: sourceToDo.Id)` 执行。目标链如果自然走回源 ToDo，会在执行源 ToDo 前停下并返回，然后继续源 ToDo 的 `exec_out`；这不是编译错误，也不是递归。
+- Return-after-target 由 `ExecuteReturnJump(...)` 设置本帧的 `ReturnBeforeNode`。目标链走回源 ToDo 时，在执行源 ToDo 前产生 `JumpReturn`，结束目标链并继续源 ToDo 的 `exec_out`；这不是编译错误，也不是递归。
 - 真正的 ToDo 返回递归由 `ActiveToDoReturnJumps` 和 `MaxNestedToDoReturnJumps` 防护；重复的 source-target return jump 或超过 256 层嵌套会 `FatalStop`。
 
 #### 多线程节点

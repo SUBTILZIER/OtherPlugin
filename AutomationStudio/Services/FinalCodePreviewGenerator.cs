@@ -30,7 +30,7 @@ internal sealed partial class FinalCodePreviewGenerator
             AppendLine(builder, $"# asset: {assetName}");
             AppendLine(builder, $"# graph kind: {graphKind}");
             if (plan.Nodes.Any(n => GraphCore.NumericCatalog.Find(n.NodeKind) is not null))
-                AppendLine(builder, "# 同一步共用的输入只求值一次（v := 值）；不同步骤或下一轮会重新求值。");
+                AppendLine(builder, "# 同一步共用的输入只求值一次（v := 值）；同轮复用的随机值标记为 sample_once_per_pass。");
             AppendLine(builder, string.Empty);
 
             foreach (var declaration in plan.Variables)
@@ -53,12 +53,12 @@ internal sealed partial class FinalCodePreviewGenerator
 
                 if (entry.NodeKind == NodeKind.FunctionEntry)
                 {
-                    EmitChain(plan, "current", entry, "exec_out", builder, state, 0, new HashSet<string>(StringComparer.Ordinal));
+                    EmitChain(plan, "current", entry, FlowSemantics.Out, builder, state, 0, []);
                 }
                 else
                 {
                     EmitLine(builder, state, 0, DescribeEntry(entry));
-                    EmitNextChain(plan, "current", entry, "exec_out", builder, state, 0, new HashSet<string>(StringComparer.Ordinal));
+                    EmitNextChain(plan, "current", entry, FlowSemantics.Out, builder, state, 0, []);
                 }
 
                 EmitLine(builder, state, 0, string.Empty);
@@ -82,6 +82,18 @@ internal sealed partial class FinalCodePreviewGenerator
         _ => FormatNode(node),
     };
 
+    // A new mouse node retains convenience coordinates in the editor model,
+    // but they are not a usable position until explicitly selected.
+    private static string? SkipReason(GraphExecutionPlan plan, GraphRuntimeNode node) => node.NodeKind switch
+    {
+        NodeKind.MouseClick or NodeKind.MouseMove when !node.HasManualPosition &&
+            !plan.Index.HasInputConnection(node.Id, "position") => "未设置坐标；若正在拖动则先抬起鼠标并停止",
+        NodeKind.Keyboard when string.IsNullOrWhiteSpace(node.Key) => "未设置按键",
+        NodeKind.KeyChord when string.IsNullOrWhiteSpace(node.Text) => "未设置组合键",
+        NodeKind.StartProgram when string.IsNullOrWhiteSpace(node.ProgramPath) => "未设置程序路径",
+        _ => null,
+    };
+
     private string DescribeNode(GraphRuntimeNode node, GraphExecutionPlan plan, GenerationState state)
     {
         return node.NodeKind switch
@@ -92,8 +104,10 @@ internal sealed partial class FinalCodePreviewGenerator
             NodeKind.MouseMove => $"mouse_move({ResolveVectorInputExpression(plan, node, "position", node.PositionX, node.PositionY, state)})",
             NodeKind.GetMousePosition => "get_mouse_position() -> position, result",
             NodeKind.Keyboard => FormatRepeat(node, $"keyboard_{FormatMode(node.OperationMode)}({Quote(node.Key ?? string.Empty)})"),
-            NodeKind.ScrollWheel => $"scroll({node.ScrollAction})",
-            NodeKind.StartProgram => $"start_program({Quote(node.ProgramPath ?? string.Empty)})",
+            NodeKind.ScrollWheel => FormatScroll(node),
+            NodeKind.StartProgram => $"start_program({Quote(node.ProgramPath ?? string.Empty)}, " +
+                $"timeout_ms: {(node.WaitTimeoutMs > 0 ? node.WaitTimeoutMs : StartProgramNodeViewModel.DefaultTimeoutMs)}, " +
+                $"retries: {(node.FailureAction == ProgramStartFailureAction.Retry ? Math.Max(0, node.RetryCount) : 0)})",
             NodeKind.KeyChord => FormatRepeat(node, $"key_chord_{FormatMode(node.OperationMode)}({Quote(node.Text ?? string.Empty)})"),
             NodeKind.SelectWindow => $"select_window({ResolveStringInputExpression(plan, node, "process_name", node.ProcessName ?? string.Empty, state)})",
             NodeKind.WaitWindow => $"wait_window({ResolveStringInputExpression(plan, node, "process_name", node.Text ?? string.Empty, state)}, {WaitOptions(plan, node, state)})",
@@ -101,8 +115,10 @@ internal sealed partial class FinalCodePreviewGenerator
             NodeKind.WindowExists => $"window_exists({ResolveStringInputExpression(plan, node, "process_name", node.Text ?? string.Empty, state)})",
             NodeKind.GetForegroundWindow => "get_foreground_window()",
             NodeKind.FindImage or NodeKind.WaitImage or NodeKind.WaitImageDisappear => DescribeImageNode(plan, node, state),
-            NodeKind.ShowMessage => $"show_message({ResolveStringInputExpression(plan, node, "text", node.Text ?? string.Empty, state)})",
-            NodeKind.SaveScreenshot => $"save_screenshot({ResolveStringInputExpression(plan, node, "path", node.Text ?? string.Empty, state)})",
+            NodeKind.ShowMessage => $"show_message({ResolveStringInputExpression(plan, node, "text", node.Text ?? string.Empty, state)}, " +
+                $"title: {Quote(string.IsNullOrWhiteSpace(node.Text2) ? "自动化提示" : node.Text2)}, on_dismiss: cancel_run)",
+            NodeKind.SaveScreenshot => $"save_screenshot({(string.Equals(node.Text2, "Manual", StringComparison.OrdinalIgnoreCase)
+                ? ResolveStringInputExpression(plan, node, "path", node.Text ?? "", state) : "auto_path()")})",
             NodeKind.Increment or NodeKind.Decrement when node.Variable is { } counter =>
                 $"{(node.NodeKind == NodeKind.Increment ? "++" : "--")}{counter.Scope}.{counter.Name}",
             NodeKind.SetVariable when node.Variable is { } variable =>
@@ -132,8 +148,9 @@ internal sealed partial class FinalCodePreviewGenerator
             _ => "find_image",
         };
         string target = ResolveStringInputExpression(plan, node, "image_path", (wait ? node.Text : node.ImagePath) ?? "", state);
-        bool manual = wait ? string.Equals(node.Text2, nameof(ImageSearchSourceMode.ManualImage), StringComparison.OrdinalIgnoreCase)
-            : node.ImageSearchSourceMode == ImageSearchSourceMode.ManualImage;
+        var mode = wait ? ImageSearchSources.Parse(node.Text2) : node.ImageSearchSourceMode;
+        if (!ImageSearchSources.IsValid(mode)) return $"{operation}(error: {ImageSearchSources.Error})";
+        bool manual = mode == ImageSearchSourceMode.ManualImage;
         string source = manual ? ResolveStringInputExpression(plan, node, "source_image_path",
             (wait ? node.Text3 : node.SourceImagePath) ?? "", state) : "screen";
         int fallback = GraphCore.WaitInputs.ThresholdOrDefault(wait ? node.Number3 : node.SimilarityThresholdPercent);
@@ -142,7 +159,8 @@ internal sealed partial class FinalCodePreviewGenerator
         string region = plan.Index.HasInputConnection(node.Id, GraphCore.WaitInputs.Region)
             ? ", region: " + ResolveValueExpression(plan, node, GraphCore.WaitInputs.Region, "none", state)
             : node.UseFindImageRegion ? FormattableString.Invariant($", region: ({node.FindImageRegionX}, {node.FindImageRegionY}, {node.FindImageRegionWidth}, {node.FindImageRegionHeight})") : "";
-        return $"{operation}(target: {target}, source: {source}{timing}, threshold_percent: {threshold}{region})";
+        string options = wait ? "" : $", algorithm: {node.FindImageAlgorithm}, multi_scale: {(node.FindImageMultiScale ? "true" : "false")}, max_matches: {node.FindImageMaxMatches}";
+        return $"{operation}(target: {target}, source: {source}{timing}, threshold_percent: {threshold}{region}{options})";
     }
 
     private static string NormalizeCompareOp(string? op) => GraphCore.ValueComparison.Resolve(op).Symbol;
@@ -150,12 +168,24 @@ internal sealed partial class FinalCodePreviewGenerator
     private static string FormatNode(GraphRuntimeNode node) =>
         string.IsNullOrWhiteSpace(node.NodeNumber) ? node.Title : $"{node.Title} {node.NodeNumber}";
 
+    private static string FormatScroll(GraphRuntimeNode node)
+    {
+        if (node.ScrollAction is ScrollWheelAction.Press or ScrollWheelAction.Release)
+            return $"scroll({node.ScrollAction})";
+        int interval = node.ScrollInterval > 0 ? node.ScrollInterval : 100;
+        int speed = node.ScrollSpeed > 0 ? node.ScrollSpeed : 120;
+        int duration = node.ScrollDuration >= 0 ? node.ScrollDuration : 1000;
+        return FlowSemantics.IsUnlimited(node)
+            ? $"repeat_forever(interval: {interval}ms) {{ scroll({node.ScrollAction}, speed: {speed}); }}"
+            : $"scroll({node.ScrollAction}, speed: {speed}, interval_ms: {interval}, duration_ms: {duration})";
+    }
+
     private static string FormatRepeat(GraphRuntimeNode node, string expression)
     {
         int interval = Math.Max(1, node.TriggerIntervalMs);
         return node.TriggerCount switch
         {
-            1 when interval == 1000 => expression,
+            1 => expression,
             0 => $"repeat_forever(interval: {interval}ms) {{ {expression}; }}",
             _ => $"repeat({Math.Max(1, node.TriggerCount)}, interval: {interval}ms) {{ {expression}; }}",
         };
@@ -249,10 +279,10 @@ internal sealed partial class FinalCodePreviewGenerator
             return counts.GetValueOrDefault(sourceId);
         }
 
-        public IReadOnlyDictionary<string, GraphExecutionPlan> FunctionPlans { get; } = functionPlans;
+        public RuntimeAssetLibrary Assets { get; } = new(functionPlans, customEvents);
         public IReadOnlyDictionary<string, string> FunctionNames { get; } = functionNames;
-        public IReadOnlyDictionary<string, RuntimeCustomEventTarget> CustomEvents { get; } = customEvents;
-        public HashSet<string> CallStack { get; } = new(StringComparer.Ordinal);
+        public HashSet<CallId> CallStack { get; } = [];
+        public (string Scope, string Node)? ReturnBefore { get; set; }
         public int LineCount { get; set; }
         public bool LastLineWasBlank { get; set; }
     }

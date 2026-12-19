@@ -6,13 +6,19 @@ namespace AutomationStudioWpf.Interaction;
 internal sealed class HotkeySequence(Action<ScriptHotkeyTrigger> trigger)
 {
     private sealed record Pending(long First, int Count, int WaitMs, HotkeyBinding? Exact,
-        HashSet<string>? Cancelled = null);
+        HashSet<string>? Cancelled = null, bool StopForRun = false)
+    {
+        // WaitMs belongs to the group, not to each competing binding.
+        internal bool CanAdvance(HotkeyBinding next, long now) =>
+            next.Count > Count && now - First < next.WindowMs && Cancelled?.Contains(next.Asset.Id) != true;
+    }
+
     private readonly Dictionary<HotkeyAddress, Pending> _pending = [];
     private Dictionary<HotkeyAddress, HotkeyBinding[]> _bindings = [];
     private readonly Dictionary<string, HotkeyBinding> _starts = new(StringComparer.Ordinal);
     private Func<ContentAssetViewModel, bool> _running = _ => false;
 
-    private long _epoch;
+    private long _epoch, _now; // Press/Flush event time; never mix timer time into queued presses.
     public bool HasPending => _pending.Count != 0;
     internal int PendingCount(HotkeyAddress key) => _pending.GetValueOrDefault(key)?.Count ?? 0;
     public void Cancel()
@@ -25,6 +31,7 @@ internal sealed class HotkeySequence(Action<ScriptHotkeyTrigger> trigger)
     {
         _epoch++;
         foreach (var key in _pending.Keys.Where(IsStart).ToArray()) _pending.Remove(key);
+        ReconcileStops();
     }
 
     public void Replace(IEnumerable<HotkeyBinding> bindings, Func<ContentAssetViewModel, bool> running, bool keepPending = false)
@@ -43,8 +50,7 @@ internal sealed class HotkeySequence(Action<ScriptHotkeyTrigger> trigger)
             foreach (var start in next.Where(b => b.Action == ScriptHotkeyAction.Start))
                 _starts[start.Asset.Id] = start;
         }
-        foreach (var address in _pending.Keys.ToArray())
-            if (!Handles(address)) _pending.Remove(address);
+        ReconcileStops();
     }
 
     public bool HasKey(HotkeyAddress address) => _bindings.ContainsKey(address);
@@ -53,15 +59,34 @@ internal sealed class HotkeySequence(Action<ScriptHotkeyTrigger> trigger)
     public bool HasStart(ContentAssetViewModel saved) =>
         _starts.TryGetValue(saved.Id, out var binding) && ReferenceEquals(saved, binding.Asset);
 
-    public bool Handles(HotkeyAddress address) =>
+    public bool Handles(HotkeyAddress address, long? now = null) =>
         _bindings.TryGetValue(address, out var matches) && matches.Any(b =>
-            b.Action == ScriptHotkeyAction.Start || _running(b.Asset) || HasPendingStart(b.Asset));
+            b.Action == ScriptHotkeyAction.Start || _running(b.Asset) || HasPendingStart(b.Asset, now ?? _now));
 
-    private bool HasPendingStart(ContentAssetViewModel asset) =>
+    private bool HasPendingStart(ContentAssetViewModel asset, long now) =>
         _starts.TryGetValue(asset.Id, out var start) &&
         _pending.TryGetValue(start.Address, out var gesture) &&
-        gesture.Cancelled?.Contains(asset.Id) != true &&
-        (gesture.Exact?.Asset.Id == asset.Id || (gesture.Exact == null && start.Count > gesture.Count));
+        (gesture.Exact?.Asset.Id == asset.Id || (gesture.Exact == null && gesture.CanAdvance(start, now)));
+
+    // Partial stops target either an eligible gesture or its active run.
+    // Never let an expired, cancelled or losing gesture donate taps to the
+    // next run. Transfer ownership before a callback can re-enter Replace.
+    private void ReconcileStops(HotkeyBinding? launching = null)
+    {
+        if (_pending.Count == 0) return;
+        foreach (var (key, prior) in _pending.ToArray())
+        {
+            if (!_bindings.TryGetValue(key, out var group)) { _pending.Remove(key); continue; }
+            if (group[0].Action != ScriptHotkeyAction.Stop) continue;
+            var asset = group[0].Asset;
+            if (launching?.Asset.Id == asset.Id || _running(asset))
+            {
+                if (!prior.StopForRun) _pending[key] = prior with { StopForRun = true };
+            }
+            else if (prior.StopForRun || !HasPendingStart(asset, _now))
+                _pending.Remove(key);
+        }
+    }
 
     private void CancelStart(ContentAssetViewModel asset)
     {
@@ -69,28 +94,28 @@ internal sealed class HotkeySequence(Action<ScriptHotkeyTrigger> trigger)
             !_pending.TryGetValue(start.Address, out var gesture)) return;
         // An earned match wins. Otherwise preserve a shorter partial gesture:
         // stopping a triple must not swallow the first tap of a double.
-        bool shorter = _bindings[start.Address].Any(b => b.Count > gesture.Count &&
-            b.Count < start.Count && gesture.Cancelled?.Contains(b.Asset.Id) != true);
-        if (gesture.Exact?.Asset.Id == asset.Id ||
-            gesture.Exact == null && start.Count > gesture.Count && !shorter)
+        bool earned = gesture.Exact?.Asset.Id == asset.Id;
+        if (!earned && !gesture.CanAdvance(start, _now)) return;
+        bool shorter = _bindings[start.Address].Any(b => b.Count < start.Count && gesture.CanAdvance(b, _now));
+        if (earned || gesture.Exact == null && !shorter)
         {
             _pending.Remove(start.Address);
             return;
         }
         // Preserve another script's earned match and its independent longer
         // alternatives. Never use pre-stop taps to restart the stopped script.
-        if (start.Count <= gesture.Count) return;
         var cancelled = gesture.Cancelled ?? new(StringComparer.Ordinal);
         cancelled.Add(asset.Id);
         // When the only longer alternative is gone, the earned match is
         // ready. Dispatch on the next flush/press, after the stop callback.
-        int wait = _bindings[start.Address].Where(b => b.Count > gesture.Count && !cancelled.Contains(b.Asset.Id))
+        int wait = _bindings[start.Address].Where(b => b.Asset.Id != asset.Id && gesture.CanAdvance(b, _now))
             .Select(b => b.WindowMs).DefaultIfEmpty().Max();
         _pending[start.Address] = gesture with { Cancelled = cancelled, WaitMs = wait };
     }
 
     public void Press(HotkeyAddress address, long now)
     {
+        _now = now;
         if (!_bindings.TryGetValue(address, out var candidates)) return;
         if (_pending.TryGetValue(address, out var prior) && now - prior.First >= prior.WaitMs)
         {
@@ -102,30 +127,36 @@ internal sealed class HotkeySequence(Action<ScriptHotkeyTrigger> trigger)
         }
 
         var first = candidates[0];
-        if (first.Action == ScriptHotkeyAction.Stop && !_running(first.Asset) && !HasPendingStart(first.Asset))
+        bool stopForRun = first.Action == ScriptHotkeyAction.Stop && _running(first.Asset);
+        if (first.Action == ScriptHotkeyAction.Stop && !stopForRun && !HasPendingStart(first.Asset, now))
         {
             _pending.Remove(address);
             return;
         }
         int count = (prior?.Count ?? 0) + 1;
         long started = prior?.First ?? now;
-        long elapsed = now - started;
         int wait = 0;
         HotkeyBinding? exact = null;
         foreach (var candidate in candidates)
         {
-            if (elapsed >= candidate.WindowMs || prior?.Cancelled?.Contains(candidate.Asset.Id) == true) continue;
+            if (prior != null && !prior.CanAdvance(candidate, now)) continue;
             if (candidate.Count == count) exact = candidate;
             else if (candidate.Count > count) wait = Math.Max(wait, candidate.WindowMs);
         }
         // Remember only matches earned in their own window. Waiting for a slower
         // triple must not resurrect a double that arrived after its deadline.
-        if (wait > 0) _pending[address] = new Pending(started, count, wait, exact, prior?.Cancelled);
+        if (wait > 0)
+        {
+            _pending[address] = new Pending(started, count, wait, exact, prior?.Cancelled, stopForRun);
+            if (first.Action == ScriptHotkeyAction.Start && _pending.Count > 1) ReconcileStops();
+        }
         else Finish(address, exact);
     }
 
     public void Flush(long now)
     {
+        _now = now;
+        ReconcileStops();
         if (_pending.Count == 0) return;
         foreach (var (key, state) in _pending.ToArray())
         {
@@ -137,13 +168,10 @@ internal sealed class HotkeySequence(Action<ScriptHotkeyTrigger> trigger)
     private void Finish(HotkeyAddress address, HotkeyBinding? binding)
     {
         _pending.Remove(address);
-        if (binding == null) return;
-        if (binding.Action == ScriptHotkeyAction.Stop)
-        {
-            // The address can serve several scripts. Only cancel the matching script's start.
-            CancelStart(binding.Asset);
-            if (!_running(binding.Asset)) return;
-        }
-        trigger(new ScriptHotkeyTrigger(binding.Asset, binding.Action));
+        if (binding?.Action == ScriptHotkeyAction.Stop) CancelStart(binding.Asset);
+        ReconcileStops(binding?.Action == ScriptHotkeyAction.Start ? binding : null);
+        if (binding == null || binding.Action == ScriptHotkeyAction.Stop && !_running(binding.Asset)) return;
+        try { trigger(new ScriptHotkeyTrigger(binding.Asset, binding.Action)); }
+        finally { ReconcileStops(); }
     }
 }

@@ -61,10 +61,8 @@ internal sealed class ScriptHotkeyPlan
     internal static IEnumerable<HotkeyBinding> Conflicts(IEnumerable<ContentAssetViewModel> assets,
         string editingId, ScriptHotkeyAction action, HotkeyEdit input)
     {
-        var key = new ScriptHotkeySettings();
-        input.CopyKey(key);
-        if (HotkeyAddress.Resolve(key) is not { } address ||
-            !int.TryParse(input.Count, out int count) || count < 1) yield break;
+        var key = input.Read();
+        if (HotkeyAddress.Resolve(key) is not { } address) yield break;
         foreach (var other in assets)
         {
             if (other.Id == editingId || other.Kind != ContentAssetKind.Script || other.IsPractice || !other.IsScriptEnabled)
@@ -77,15 +75,8 @@ internal sealed class ScriptHotkeyPlan
 
             HotkeyBinding? Match(ScriptHotkeyAction role, HotkeyEdit? pending, ScriptHotkeySettings saved)
             {
-                if (pending != null)
-                {
-                    saved = new ScriptHotkeySettings();
-                    pending.CopyKey(saved);
-                    if (!int.TryParse(pending.Count, out int n) || n < 1) return null;
-                    saved.PressCount = n;
-                    if (int.TryParse(pending.Milliseconds, out int ms)) saved.TriggerWindowMs = ms;
-                }
-                if (action == ScriptHotkeyAction.Start && role == ScriptHotkeyAction.Start && count != saved.PressCount)
+                if (pending != null) saved = pending.Read();
+                if (action == ScriptHotkeyAction.Start && role == ScriptHotkeyAction.Start && key.PressCount != saved.PressCount)
                     return null;
                 return HotkeyAddress.Resolve(saved) == address
                     ? new(other, role, address, saved.PressCount, saved.TriggerWindowMs) : null;
@@ -95,9 +86,13 @@ internal sealed class ScriptHotkeyPlan
 
     private readonly List<HotkeyIssue> _issues = [];
     private readonly Dictionary<string, string> _blocked = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _invalidGraphs = new(StringComparer.Ordinal);
     public IReadOnlyList<HotkeyIssue> Issues => _issues;
     public IReadOnlyList<HotkeyBinding> Bindings { get; private set; } = [];
-    public string? BlockedReason(ContentAssetViewModel asset) => _blocked.GetValueOrDefault(asset.Id);
+    public string? BlockedReason(ContentAssetViewModel asset) =>
+        _blocked.GetValueOrDefault(asset.Id) ?? _invalidGraphs.GetValueOrDefault(asset.Id);
+    internal bool HasGraphError(ContentAssetViewModel asset) =>
+        !_blocked.ContainsKey(asset.Id) && _invalidGraphs.ContainsKey(asset.Id);
 
     public static ScriptHotkeyPlan Build(IEnumerable<ContentAssetViewModel> assets,
         Func<ContentAssetViewModel, ScriptRunSettings>? proposed = null)
@@ -106,33 +101,34 @@ internal sealed class ScriptHotkeyPlan
         var bindings = new List<HotkeyBinding>();
         var rows = assets.ToArray();
         GraphWorkspaceReadModel? model = null;
-        bool scan = rows.Any(ContinuousInputs.Candidate);
         foreach (var asset in rows)
         {
             if (asset.Kind != ContentAssetKind.Script || !asset.IsScriptEnabled || asset.IsPractice) continue;
             var settings = proposed?.Invoke(asset) ?? asset.RunSettings;
-            if (settings.RequiresStopHotkey)
-                plan.Block(asset, null, $"「{asset.Name}」持续运行时，请另外设置终止热键。");
-            else if (settings.StartHotkey.IsConfigured && ContinuousInputs.NeedsStop(settings))
-            {
-                string? input = asset.PublishedInput;
-                if (input == null && scan)
-                    input = ContinuousInputs.Find(model ??= GraphWorkspaceReadModel.Create(rows), asset.Id);
-                if (input != null) plan.Block(asset, null, ContinuousInputs.Message(asset.Name, input));
-            }
             Add(ScriptHotkeyAction.Start, settings.StartHotkey);
             Add(ScriptHotkeyAction.Stop, settings.StopHotkey);
+            if (plan._blocked.ContainsKey(asset.Id)) continue;
+            if (settings.RequiresStopHotkey)
+                plan.Block(asset, null, $"「{asset.Name}」持续运行时，请另外设置终止热键。");
+            else if (settings.StartHotkey.IsConfigured)
+            {
+                var check = asset.PublishedCheck ?? (asset.EventGraphs.Count == 0 ? default :
+                    ScriptActivation.Check(model ??= GraphWorkspaceReadModel.Create(rows), asset.Id, true));
+                // An invalid graph may still be saved while being repaired.
+                // Reserve the key for conflict checks, but never arm Start.
+                if (check.InvalidGraph != null)
+                    plan._invalidGraphs[asset.Id] = $"「{asset.Name}」未启用启动热键，请先修复图表：{check.InvalidGraph}";
+                else if (check.ContinuousInput is { } input && ContinuousInputs.NeedsStop(settings))
+                    plan.Block(asset, null, ContinuousInputs.Message(asset.Name, input));
+            }
 
             void Add(ScriptHotkeyAction action, ScriptHotkeySettings? hotkey)
             {
-                if (string.IsNullOrWhiteSpace(hotkey?.Key)) return;
-                if (HotkeyAddress.Resolve(hotkey) is not { } key)
-                {
-                    string label = action == ScriptHotkeyAction.Stop ? "终止" : "启动";
-                    plan.Block(asset, null, $"「{asset.Name}」的{label}热键「{hotkey.Key}」无效，请重新设置。");
-                    return;
-                }
-                bindings.Add(new(asset, action, key, hotkey.PressCount, Math.Clamp(hotkey.TriggerWindowMs, 100, 10000)));
+                if (hotkey == null) return;
+                if (ScriptRunEdit.ValidateKey(hotkey, action == ScriptHotkeyAction.Start, out var key) is { } issue)
+                    plan.Block(asset, null, $"「{asset.Name}」的{issue.Message}");
+                else if (key.HasValue)
+                    bindings.Add(new(asset, action, key.Value, hotkey.PressCount, hotkey.TriggerWindowMs));
             }
         }
 
@@ -160,7 +156,8 @@ internal sealed class ScriptHotkeyPlan
                 }
             }
         }
-        plan.Bindings = bindings.Where(b => !plan._blocked.ContainsKey(b.Asset.Id)).ToArray();
+        plan.Bindings = bindings.Where(b => !plan._blocked.ContainsKey(b.Asset.Id) &&
+            (b.Action == ScriptHotkeyAction.Stop || !plan._invalidGraphs.ContainsKey(b.Asset.Id))).ToArray();
         return plan;
     }
 

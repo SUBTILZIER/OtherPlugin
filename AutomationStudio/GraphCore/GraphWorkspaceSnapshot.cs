@@ -49,7 +49,6 @@ internal sealed class GraphNodeSnapshot
 {
     private readonly NodeFileModel _model;
     public bool Disabled => _model.Disabled;
-    internal bool PotentialContinuousInput => ContinuousInputs.Candidate(_model);
 
     public GraphNodeSnapshot(NodeFileModel model)
     {
@@ -108,6 +107,7 @@ public sealed class GraphSnapshot
         EntryRole = entryRole;
         IsPublicToLibrary = isPublicToLibrary;
         _model = GraphModelCopyMapper.Copy(model);
+        foreach (var node in _model.Nodes) InputEffects |= ContinuousInputs.Classify(node);
         Nodes = _model.Nodes
             .Select(node => new GraphNodeSnapshot(node))
             .ToList()
@@ -131,6 +131,7 @@ public sealed class GraphSnapshot
     public GraphEntryRole? EntryRole { get; }
 
     public bool IsPublicToLibrary { get; }
+    internal ContinuousInputs.Effects InputEffects { get; }
 
     internal IReadOnlyList<VariableBinding> Variables => _model.Variables?.AsReadOnly() ?? (IReadOnlyList<VariableBinding>)[];
 

@@ -31,6 +31,7 @@ public partial class MainWindow
     private void InitializeDrafts()
     {
         var recovery = _workspacePersistenceService.Recovery;
+        _workspacePersistenceService.CapturePendingRestores = () => _trash?.PendingRestores();
         _savedStructure = WorkspaceKeys().ToArray();
         _draftTimer.Tick += WriteDraftOnIdle;
         ContentBrowserItems.CollectionChanged += (_, _) => { _contentBrowserIndex = null; RefreshRunEditBadge(); ScheduleDraft(); };
@@ -140,6 +141,8 @@ public partial class MainWindow
     private void RestoreDraft(WorkspaceDraft draft)
     {
         RestoreWorkspace(draft.Library, draft.PendingRunEdits?.Keys.ToHashSet(StringComparer.Ordinal));
+        if (draft.PendingRestores is { Count: > 0 } receipts)
+            Trash.ResumeRestores(receipts, ContentBrowserItems);
         foreach (var asset in ContentBrowserItems.Where(a => a.Kind == ContentAssetKind.Script))
             if (draft.PendingRunEdits?.TryGetValue(asset.Id, out var edit) == true &&
                 edit is { Start: not null, Stop: not null })

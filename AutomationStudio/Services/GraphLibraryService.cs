@@ -131,7 +131,22 @@ public sealed class ScriptHotkeySettings
     public int TriggerWindowMs { get; set; } = 1000;
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(Key) && PressCount > 0;
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(Key) && ValidCount && ValidWindow;
+
+    internal const int MaximumPressCount = 10;
+    internal const int MinimumWindowMs = 100, MaximumWindowMs = 10000;
+    internal bool ValidCount => PressCount is >= 1 and <= MaximumPressCount;
+    internal bool ValidWindow => TriggerWindowMs is >= MinimumWindowMs and <= MaximumWindowMs;
+
+    // A missing key cannot trigger anything. Keep valid presets but repair
+    // dormant legacy blanks. For a real key preserve the literal so the UI
+    // can report the error instead of arming a different gesture.
+    internal void NormalizeUnused()
+    {
+        if (!string.IsNullOrWhiteSpace(Key)) return;
+        if (!ValidCount) PressCount = 1;
+        if (!ValidWindow) TriggerWindowMs = 1000;
+    }
 
     public ScriptHotkeySettings Clone() => new()
     {
@@ -204,10 +219,8 @@ public sealed class ScriptRunSettings
         DurationSeconds = Math.Clamp(DurationSeconds, 0, 59);
         StartHotkey ??= new ScriptHotkeySettings();
         StopHotkey ??= new ScriptHotkeySettings();
-        StartHotkey.PressCount = Math.Max(1, StartHotkey.PressCount);
-        StopHotkey.PressCount = Math.Max(1, StopHotkey.PressCount);
-        StartHotkey.TriggerWindowMs = Math.Clamp(StartHotkey.TriggerWindowMs, 100, 10000);
-        StopHotkey.TriggerWindowMs = Math.Clamp(StopHotkey.TriggerWindowMs, 100, 10000);
+        StartHotkey.NormalizeUnused();
+        StopHotkey.NormalizeUnused();
     }
 }
 

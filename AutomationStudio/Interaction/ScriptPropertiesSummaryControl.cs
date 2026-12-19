@@ -119,15 +119,16 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     private void UpdateEditState(ScriptRunEdit? edit)
     {
-        _feedback?.Refresh(edit ?? ScriptRunEdit.From(_asset.RunSettings));
+        var current = edit ?? ScriptRunEdit.From(_asset.RunSettings);
+        _feedback?.Refresh(current);
         _resetButton.IsEnabled = edit is not null;
-        var problem = edit?.Inspect(_asset.RunSettings, out _, _asset.IsScriptEnabled);
+        var problem = current.Inspect(_asset.RunSettings, out _, _asset.IsScriptEnabled);
         _form.Highlight(problem);
-        if (edit is null) { _statusText.Text = ""; return; }
+        if (edit is null && problem == null) { _statusText.Text = ""; return; }
         var error = problem?.Message;
         SetResource(_statusText, TextBlock.ForegroundProperty, error is null ? "CompileDirtyBorderBrush" : "LogErrorBrush");
         _statusText.Text = error ?? "工作区已暂存，保存全部后更新正式版本。" +
-            (_asset.IsScriptEnabled ? _shortcutHint?.Invoke(edit) : "");
+            (_asset.IsScriptEnabled ? _shortcutHint?.Invoke(current) : "");
     }
 
     internal void ShowInputError(string error)
@@ -223,7 +224,12 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
             _enabledBadgeText.Text = _savedEnabled == null ? (enabled ? "已启用" : "禁止响应") : _asset.ResponseLabel;
             _enabledBadge.ToolTip = _asset.ScriptEnabledToolTip;
             SetResource(_enabledBadge, Border.BackgroundProperty, enabled || changed ? "EditorSectionHeaderAccentBrush" : "EditorDisabledChipBrush");
-            SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, _enabledBadgeText.Text is "响应中" or "已启用" ? "NodeEntryBrush" : "CompileDirtyBorderBrush");
+            SetResource(_enabledBadgeText, TextBlock.ForegroundProperty, _enabledBadgeText.Text switch
+            {
+                "响应中" or "已启用" => "NodeEntryBrush",
+                "热键无效" or "缺终止键" or "热键冲突" or "监听失败" => "LogErrorBrush",
+                _ => "CompileDirtyBorderBrush"
+            });
         }
         finally
         {
@@ -437,7 +443,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
 
     private UIElement HotkeyRow(string title, ScriptHotkeySettings settings, TextBlock keyText, WpfTextBox pressCount, WpfTextBox triggerWindow)
     {
-        keyText.Text = settings.IsConfigured ? settings.Key : "无";
+        keyText.Text = settings.DisplayKey();
         SetResource(keyText, TextBlock.ForegroundProperty, "EditorTextBrush");
         keyText.VerticalAlignment = VerticalAlignment.Center;
         keyText.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -490,7 +496,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         if (_feedback != null) stack.Children.Add(role == ScriptHotkeyAction.Start ? _feedback.Start : _feedback.Stop);
 
         var advanced = new StackPanel();
-        pressCount.ToolTip = "按下次数，至少 1 次。";
+        pressCount.ToolTip = $"按下次数：1～{ScriptHotkeySettings.MaximumPressCount} 次。";
         triggerWindow.ToolTip = "时间窗：100～10000 毫秒。";
         advanced.Children.Add(Row(Label("按下次数", 86), pressCount, Label("次")));
         advanced.Children.Add(Row(Label("触发时间窗", 86), triggerWindow, Label("ms")));
@@ -498,7 +504,7 @@ public sealed class ScriptPropertiesSummaryControl : WpfUserControl
         {
             Header = "连续按键设置",
             Content = advanced,
-            IsExpanded = settings.PressCount > 1,
+            IsExpanded = settings.PressCount != 1 || !settings.ValidWindow,
             ToolTip = "在时间窗内连续按下指定次数才触发。时间窗为 100～10000 毫秒。",
         };
         SetResource(expander, WpfControl.ForegroundProperty, "EditorMutedTextBrush");
